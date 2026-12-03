@@ -136,6 +136,16 @@ class PdfSource(StrEnum):
     ARXIV = "arxiv"
 
 
+class ReferenceFormat(StrEnum):
+    RIS = "ris"
+    BIB = "bib"
+    ENW = "enw"
+    NBIB = "nbib"
+    CSV = "csv"
+    TSV = "tsv"
+    MCP = "mcp"
+
+
 # -----------------------------------------------------------------------------
 # User, Auth & RBAC Models
 # -----------------------------------------------------------------------------
@@ -576,3 +586,145 @@ class ReviewDetail(BaseModel):
     created_by: str
     created_at: str
     updated_at: str
+
+
+# -----------------------------------------------------------------------------
+# Search Batches, Articles & Deduplication Models (Subtask 3)
+# -----------------------------------------------------------------------------
+
+
+class ArticleInput(BaseModel):
+    """Normalized bibliographic record produced by file parsers or direct MCP injection."""
+
+    title: str = Field(min_length=1, max_length=3000)
+    abstract: str = ""
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    journal: str = ""
+    volume: str = ""
+    issue: str = ""
+    pages: str = ""
+    doi: str | None = None
+    pmid: str | None = None
+    arxiv_id: str | None = None
+    url: str = ""
+    language: str = ""
+    publication_type: str = ""
+    keywords: list[str] = Field(default_factory=list)
+    raw_payload: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Article title cannot be empty.")
+        return cleaned
+
+    @field_validator(
+        "abstract",
+        "journal",
+        "volume",
+        "issue",
+        "pages",
+        "url",
+        "language",
+        "publication_type",
+    )
+    @classmethod
+    def _strip_str(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("authors", "keywords")
+    @classmethod
+    def _clean_list(cls, value: list[str]) -> list[str]:
+        return deduplicate_clean_strings(value)
+
+
+class SearchBatchInfo(BaseModel):
+    """Metadata for a single bibliographic import batch (e.g., PubMed, Scopus, IEEE)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    source_name: str
+    search_query: str
+    filename: str
+    file_format: ReferenceFormat
+    records_imported: int
+    created_by: str
+    created_at: str
+
+
+class ArticleRecord(BaseModel):
+    """Persisted article record inside a review (Blind-safe metadata view)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    batch_id: str | None = None
+    title: str
+    normalized_title: str
+    abstract: str
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    journal: str = ""
+    volume: str = ""
+    issue: str = ""
+    pages: str = ""
+    doi: str | None = None
+    pmid: str | None = None
+    arxiv_id: str | None = None
+    url: str = ""
+    language: str = ""
+    publication_type: str = ""
+    keywords: list[str] = Field(default_factory=list)
+    dedup_status: DedupStatus = DedupStatus.UNIQUE
+    duplicate_of_id: str | None = None
+    duplicate_similarity: float | None = None
+    ai_rating: float | None = None
+    stage: ArticleStage = ArticleStage.SCREENING
+    consensus_tiab: ConsensusValue = ConsensusValue.UNDECIDED
+    consensus_fulltext: ConsensusValue = ConsensusValue.UNDECIDED
+    consensus_exclusion_reason: str | None = None
+    labels: list[str] = Field(default_factory=list)
+    pdf_status: PdfStatus = PdfStatus.NONE
+    created_at: str
+
+
+class DeduplicationReport(BaseModel):
+    """Summary returned by automatic or on-demand deduplication runs."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    total_scanned: int
+    auto_resolved_count: int
+    pending_duplicates_count: int
+    unique_remaining_count: int
+    resolved_total_in_review: int
+
+
+class ImportBatchResult(BaseModel):
+    """Result of importing a reference file or direct MCP article list."""
+
+    model_config = ConfigDict(frozen=True)
+
+    batch: SearchBatchInfo
+    imported_count: int
+    skipped_empty_count: int
+    deduplication: DeduplicationReport | None = None
+
+
+class DuplicatePairItem(BaseModel):
+    """Side-by-side comparison item for manual duplicate review (85%–97% or unconfirmed)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    duplicate: ArticleRecord
+    survivor: ArticleRecord
+    similarity: float
+    similarity_pct: float
+    match_reason: str

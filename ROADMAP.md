@@ -8,7 +8,7 @@ O desenvolvimento do **Crivo** está dividido em **10 Subtasks** incrementais e 
   - Setup `uv` no `backend/`, schema relacional completo em modo `WAL`, autenticação `bcrypt` + `PyJWT`, bootstrap da conta `Owner` local, convites/papéis (`Owner`, `Collaborator`, `Reviewer`, `Viewer`, `agent:antigravity`) e testes `pytest`.
 - [x] **Subtask 2 — Revisões, Protocolo Multidisciplinar (PICO/PICOC/RQs) & Critérios**
   - CRUD de revisões, templates de protocolo (`PICO`, `PICOC`, `PECO`, `SPIDER`), Questões de Pesquisa (`RQ`), Critérios `CI`/`CE`, Motivos de Exclusão, Labels e listas de palavras-chave.
-- [ ] **Subtask 3 — Importadores Multi-Formato & Desduplicação Inteligente**
+- [x] **Subtask 3 — Importadores Multi-Formato & Desduplicação Inteligente**
   - Parsers `.ris`, `.bib`, `.enw`, `.nbib` e `.csv` com lotes de busca (*Search Batches*), motor de desduplicação `DOI`/`PMID` + `rapidfuzz`, *Auto-Resolver* e resolução manual lado a lado.
 - [ ] **Subtask 4 — Motor de Triagem (`Blind Mode`), `Compute Ratings` (1–5★) & Estatísticas**
   - Regras estritas de *Blind Mode*, decisões de triagem com citação de evidência, modelo ML local (`TF-IDF + LogisticRegression`), resolução de conflitos, Kappa de Cohen ($\kappa$) e contadores PRISMA 2020 + facetas.
