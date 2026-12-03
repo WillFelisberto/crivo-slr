@@ -1,0 +1,32 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/dist-mcp/
+*.tsbuildinfo
+
+# Local Data & Secrets
+.env
+.env.local
+data/
+*.db
+*.db-shm
+*.db-wal
+uploads/
+pdfs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
