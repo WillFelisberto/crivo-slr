@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -728,3 +728,279 @@ class DuplicatePairItem(BaseModel):
     similarity: float
     similarity_pct: float
     match_reason: str
+
+
+# -----------------------------------------------------------------------------
+# Screening (Blind Mode), Compute Ratings, Conflicts & Analytics Models (Subtask 4)
+# -----------------------------------------------------------------------------
+
+
+class CriterionCheckStatus(StrEnum):
+    PASS = "pass"
+    FAIL = "fail"
+    UNCLEAR = "unclear"
+
+
+class ScreeningDecisionInput(BaseModel):
+    """Single screening vote submitted by a human reviewer or `agent:antigravity`."""
+
+    article_id: str = Field(min_length=1)
+    decision: DecisionValue
+    exclusion_reason: str | None = None
+    criteria_checks: dict[str, str] = Field(default_factory=dict)
+    labels: list[str] = Field(default_factory=list)
+    notes: str = Field(default="", max_length=10000)
+    evidence_quote: str = Field(default="", max_length=5000)
+    evidence_page: int | None = Field(default=None, ge=1)
+
+    @field_validator("exclusion_reason")
+    @classmethod
+    def _clean_reason(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+    @field_validator("notes", "evidence_quote")
+    @classmethod
+    def _strip_notes(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("labels")
+    @classmethod
+    def _clean_labels(cls, value: list[str]) -> list[str]:
+        return deduplicate_clean_strings(value)
+
+
+class ScreeningDecisionRecord(BaseModel):
+    """Persisted screening vote with reviewer identity metadata."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    article_id: str
+    review_id: str
+    user_id: str
+    username: str
+    display_name: str
+    is_system_agent: bool
+    stage: ScreeningStage
+    decision: DecisionValue
+    exclusion_reason: str | None = None
+    criteria_checks: dict[str, str] = Field(default_factory=dict)
+    labels: list[str] = Field(default_factory=list)
+    notes: str = ""
+    evidence_quote: str = ""
+    evidence_page: int | None = None
+    updated_at: str
+
+
+class ArticleScreeningView(BaseModel):
+    """
+    Blind-aware view of an article for the Workbench and MCP tools.
+    When `blind_mode == True`, `peer_decisions` is always `[]`, `has_conflict` is `None`,
+    and `consensus_tiab` / `consensus_fulltext` are redacted unless finalized into a later stage.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    article: ArticleRecord
+    blind_mode: bool
+    my_tiab_decision: ScreeningDecisionRecord | None = None
+    my_fulltext_decision: ScreeningDecisionRecord | None = None
+    visible_labels: list[str] = Field(default_factory=list)
+    peer_decisions: list[ScreeningDecisionRecord] = Field(default_factory=list)
+    has_conflict: bool | None = None
+
+
+class ScreeningQueueResponse(BaseModel):
+    """Queue payload returned to `agent:antigravity` or human reviewers for blind screening."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    stage: ScreeningStage
+    blind_mode: bool
+    total_undecided: int
+    protocol: ReviewProtocol
+    items: list[ArticleRecord]
+
+
+class WorkbenchFilterParams(BaseModel):
+    """Multi-facet query parameters for the Rayyan-style Workbench."""
+
+    stage: ArticleStage | None = None
+    screening_stage: ScreeningStage = ScreeningStage.TIAB
+    my_decision: Literal["undecided", "include", "exclude", "maybe"] | None = None
+    consensus_filter: Literal[
+        "undecided", "include", "exclude", "maybe", "conflict"
+    ] | None = None
+    reviewer_id: str | None = None
+    reviewer_decision: DecisionValue | None = None
+    min_rating: float | None = Field(default=None, ge=0.5, le=5.0)
+    unrated_only: bool = False
+    dedup_status: DedupStatus | None = None
+    exclusion_reason: str | None = None
+    label: str | None = None
+    pdf_status: PdfStatus | None = None
+    batch_id: str | None = None
+    year: int | None = None
+    year_min: int | None = None
+    year_max: int | None = None
+    journal: str | None = None
+    author: str | None = None
+    language: str | None = None
+    publication_type: str | None = None
+    highlight_term: str | None = None
+    search: str = ""
+    sort_by: Literal[
+        "rating_desc",
+        "rating_asc",
+        "year_desc",
+        "year_asc",
+        "title_asc",
+        "created_asc",
+        "created_desc",
+    ] = "created_asc"
+    limit: int = Field(default=100, ge=1, le=1000)
+    offset: int = Field(default=0, ge=0)
+
+
+class ComputeRatingsReport(BaseModel):
+    """Summary of local TF-IDF + LogisticRegression 0.5–5.0★ rating computation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    trained_on_count: int
+    include_train_count: int
+    exclude_train_count: int
+    articles_rated_count: int
+    rating_distribution: dict[str, int]
+    top_positive_terms: list[str]
+    top_negative_terms: list[str]
+
+
+class ConflictItem(BaseModel):
+    """Disagreement record shown in the Conflicts Hub once `blind_mode == False`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    article: ArticleRecord
+    stage: ScreeningStage
+    conflict_type: Literal["hard_conflict", "maybe_conflict"]
+    decisions: list[ScreeningDecisionRecord]
+
+
+class ReviewerPairAgreement(BaseModel):
+    """Pairwise inter-rater reliability metrics including Cohen's Kappa and Landis & Koch band."""
+
+    model_config = ConfigDict(frozen=True)
+
+    reviewer_a_id: str
+    reviewer_a_name: str
+    reviewer_b_id: str
+    reviewer_b_name: str
+    stage: ScreeningStage
+    overlapping_articles: int
+    agreements_count: int
+    conflicts_count: int
+    percent_agreement: float
+    cohens_kappa: float
+    binary_kappa: float | None = None
+    landis_koch_interpretation: Literal[
+        "poor",
+        "slight",
+        "fair",
+        "moderate",
+        "substantial",
+        "almost_perfect",
+    ]
+    confusion_matrix: dict[str, dict[str, int]]
+
+
+class InterRaterStatsResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    stage: ScreeningStage
+    total_conflicts_open: int
+    pairs: list[ReviewerPairAgreement]
+
+
+class ReviewerProgressFacet(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    user_id: str
+    username: str
+    display_name: str
+    is_system_agent: bool
+    decided: int
+    undecided: int
+    include: int
+    exclude: int
+    maybe: int
+
+
+class BatchFacetCount(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    batch_id: str
+    source_name: str
+    count: int
+
+
+class WorkbenchFacets(BaseModel):
+    """15+ live dynamic sidebar facets for the Rayyan-faithful Workbench."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    blind_mode: bool
+    total_active_articles: int
+    decisions: dict[str, int | None]
+    my_decisions: dict[str, int]
+    reviewer_progress: list[ReviewerProgressFacet]
+    stages: dict[str, int]
+    minimum_rating: dict[str, int]
+    highlights: dict[str, dict[str, int]]
+    duplicates: dict[str, int]
+    exclusion_reasons: dict[str, int]
+    labels: dict[str, int]
+    pdf_status: dict[str, int]
+    batches: list[BatchFacetCount]
+    years: dict[str, int]
+    journals: dict[str, int]
+    authors: dict[str, int]
+    languages: dict[str, int]
+    publication_types: dict[str, int]
+
+
+class PrismaSourceCount(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    source_name: str
+    batches_count: int
+    records_identified: int
+
+
+class PrismaFlowReport(BaseModel):
+    """Complete PRISMA 2020 flow counts + ready-to-export Markdown report."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    review_title: str
+    records_by_source: list[PrismaSourceCount]
+    total_identified: int
+    duplicates_removed: int
+    records_screened: int
+    records_excluded_tiab: int
+    records_pending_tiab: int
+    reports_sought_for_retrieval: int
+    reports_not_retrieved: int
+    reports_assessed_for_eligibility: int
+    reports_excluded_fulltext_total: int
+    reports_excluded_fulltext_by_reason: dict[str, int]
+    studies_included: int
+    markdown: str

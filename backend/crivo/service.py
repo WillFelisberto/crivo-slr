@@ -8,6 +8,13 @@ from typing import Any, Literal
 
 from pydantic import ValidationError as PydanticValidationError
 
+from crivo.analytics import (
+    build_inter_rater_stats,
+    build_prisma_2020_report,
+    compute_workbench_facets,
+    find_stage_conflicts,
+    row_to_decision_record,
+)
 from crivo.auth import AuthService, NotFoundError, PermissionDeniedError, ValidationError
 from crivo.config import CrivoSettings
 from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
@@ -26,7 +33,13 @@ from crivo.models import (
     DEFAULT_EXCLUSION_REASONS,
     ArticleInput,
     ArticleRecord,
+    ArticleScreeningView,
+    ArticleStage,
+    ComputeRatingsReport,
+    ConflictItem,
+    ConsensusValue,
     CriterionItem,
+    DecisionValue,
     DeduplicationReport,
     DedupStatus,
     DuplicatePairItem,
@@ -34,7 +47,10 @@ from crivo.models import (
     HighlightConfig,
     HighlightDimensionGroup,
     ImportBatchResult,
+    InterRaterStatsResponse,
+    PdfStatus,
     Permission,
+    PrismaFlowReport,
     ProtocolFramework,
     ProtocolUpdateRequest,
     ReferenceFormat,
@@ -45,13 +61,20 @@ from crivo.models import (
     ReviewProtocol,
     ReviewRole,
     ReviewSummary,
+    ScreeningDecisionInput,
+    ScreeningDecisionRecord,
+    ScreeningQueueResponse,
+    ScreeningStage,
     SearchBatchInfo,
+    WorkbenchFacets,
+    WorkbenchFilterParams,
     deduplicate_clean_strings,
     normalize_criteria,
     normalize_framework_data,
     normalize_research_questions,
 )
 from crivo.parsers import export_bibtex, export_csv, export_ris, parse_references
+from crivo.ratings import compute_review_ratings
 
 
 def _serialize_protocol_fields(protocol: ReviewProtocol) -> dict[str, str]:
@@ -380,6 +403,8 @@ class CrivoService:
                 "UPDATE reviews SET blind_mode = ?, updated_at = ? WHERE id = ?",
                 (1 if blind_mode else 0, now, review_id),
             )
+            if not blind_mode:
+                self._sync_unanimous_consensus_in_tx(conn, review_id)
             self.db.record_audit(
                 conn,
                 action="review.blind_mode_toggled",
@@ -982,17 +1007,22 @@ class CrivoService:
         ]
 
     def get_article(self, article_id: str, caller_user_id: str) -> ArticleRecord:
-        """Fetch metadata for a single article (requires `VIEW_REVIEW` on its parent review)."""
+        """Fetch Blind-safe metadata for a single article (requires `VIEW_REVIEW`)."""
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM articles WHERE id = ?", (article_id,)
             ).fetchone()
-        if row is None:
-            raise NotFoundError(f"Article '{article_id}' not found.")
+            if row is None:
+                raise NotFoundError(f"Article '{article_id}' not found.")
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (row["review_id"],)
+            ).fetchone()
+            assert rev_row is not None
         self.auth.require_permission(
             row["review_id"], caller_user_id, Permission.VIEW_REVIEW
         )
-        return row_to_article_record(row)
+        record = row_to_article_record(row)
+        return self._redact_article_for_blind_mode(record, bool(rev_row["blind_mode"]))
 
     def list_articles(
         self,
@@ -1032,6 +1062,11 @@ class CrivoService:
         params.extend([max(1, limit), max(0, offset)])
 
         with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
             rows = conn.execute(
                 f"""
                 SELECT * FROM articles
@@ -1041,7 +1076,10 @@ class CrivoService:
                 """,
                 params,
             ).fetchall()
-        return [row_to_article_record(row) for row in rows]
+        return [
+            self._redact_article_for_blind_mode(row_to_article_record(row), is_blind)
+            for row in rows
+        ]
 
     def run_deduplication(
         self,
@@ -1241,3 +1279,1005 @@ class CrivoService:
         if export_format == "csv":
             return export_csv(articles)
         raise ValidationError(f"Unsupported export format '{export_format}'.")
+
+    # -------------------------------------------------------------------------
+    # Screening Engine (`Blind Mode`), `Compute Ratings`, Conflicts & Analytics (Subtask 4)
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _redact_article_for_blind_mode(
+        article: ArticleRecord, blind_mode: bool
+    ) -> ArticleRecord:
+        """Strip any consensus/outcome fields that could leak peer decisions while `blind_mode == True`."""
+        if not blind_mode:
+            return article
+        if article.stage == ArticleStage.FULLTEXT:
+            return article.model_copy(
+                update={
+                    "consensus_fulltext": ConsensusValue.UNDECIDED,
+                    "consensus_exclusion_reason": None,
+                }
+            )
+        return article.model_copy(
+            update={
+                "stage": ArticleStage.SCREENING,
+                "consensus_tiab": ConsensusValue.UNDECIDED,
+                "consensus_fulltext": ConsensusValue.UNDECIDED,
+                "consensus_exclusion_reason": None,
+            }
+        )
+
+    @staticmethod
+    def _sync_unanimous_consensus_in_tx(
+        conn: sqlite3.Connection, review_id: str
+    ) -> None:
+        """
+        When `blind_mode == False`, automatically promote active articles where all active
+        stage reviewers have voted and unanimously agreed (`include` or `exclude`).
+        """
+        for stage_val in ("tiab", "fulltext"):
+            voter_count_row = conn.execute(
+                """
+                SELECT COUNT(DISTINCT user_id) FROM screening_decisions
+                WHERE review_id = ? AND stage = ?
+                """,
+                (review_id, stage_val),
+            ).fetchone()
+            expected_voters = int(voter_count_row[0]) if voter_count_row else 0
+            if expected_voters == 0:
+                continue
+
+            consensus_col = (
+                "consensus_tiab" if stage_val == "tiab" else "consensus_fulltext"
+            )
+            art_rows = conn.execute(
+                f"""
+                SELECT id, stage, {consensus_col} AS current_consensus
+                FROM articles
+                WHERE review_id = ?
+                  AND dedup_status != 'resolved_duplicate'
+                  AND {consensus_col} = 'undecided'
+                """,
+                (review_id,),
+            ).fetchall()
+
+            for ar in art_rows:
+                aid = str(ar["id"])
+                votes = conn.execute(
+                    """
+                    SELECT decision, exclusion_reason
+                    FROM screening_decisions
+                    WHERE article_id = ? AND stage = ?
+                    ORDER BY updated_at DESC
+                    """,
+                    (aid, stage_val),
+                ).fetchall()
+                if len(votes) < expected_voters:
+                    continue
+                distinct_decisions = {str(v["decision"]) for v in votes}
+                if len(distinct_decisions) != 1:
+                    continue
+
+                agreed = next(iter(distinct_decisions))
+                if stage_val == "tiab":
+                    if agreed == "include":
+                        conn.execute(
+                            """
+                            UPDATE articles
+                            SET consensus_tiab = 'include',
+                                stage = CASE WHEN stage = 'screening' THEN 'fulltext' ELSE stage END
+                            WHERE id = ?
+                            """,
+                            (aid,),
+                        )
+                    elif agreed == "exclude":
+                        reason = next(
+                            (v["exclusion_reason"] for v in votes if v["exclusion_reason"]),
+                            None,
+                        )
+                        conn.execute(
+                            """
+                            UPDATE articles
+                            SET consensus_tiab = 'exclude',
+                                stage = 'excluded',
+                                consensus_exclusion_reason = COALESCE(?, consensus_exclusion_reason)
+                            WHERE id = ?
+                            """,
+                            (reason, aid),
+                        )
+                    elif agreed == "maybe":
+                        conn.execute(
+                            "UPDATE articles SET consensus_tiab = 'maybe' WHERE id = ?",
+                            (aid,),
+                        )
+                else:
+                    # fulltext stage
+                    if agreed == "include":
+                        conn.execute(
+                            """
+                            UPDATE articles
+                            SET consensus_fulltext = 'include',
+                                stage = 'included'
+                            WHERE id = ?
+                            """,
+                            (aid,),
+                        )
+                    elif agreed == "exclude":
+                        reason = next(
+                            (v["exclusion_reason"] for v in votes if v["exclusion_reason"]),
+                            "Excluded at full-text",
+                        )
+                        conn.execute(
+                            """
+                            UPDATE articles
+                            SET consensus_fulltext = 'exclude',
+                                stage = 'excluded',
+                                consensus_exclusion_reason = ?
+                            WHERE id = ?
+                            """,
+                            (reason, aid),
+                        )
+
+    def submit_screening_decisions(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        decisions: list[ScreeningDecisionInput | dict[str, Any]],
+    ) -> list[ScreeningDecisionRecord]:
+        """
+        Record or update one or more screening decisions (`tiab` or `fulltext`) for `caller_user_id`.
+        Enforces strict Blind Mode isolation: peer fields and consensus are untouched while `blind_mode == True`.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        if not decisions:
+            raise ValidationError("At least one decision must be provided.")
+
+        parsed_inputs: list[ScreeningDecisionInput] = []
+        for raw in decisions:
+            item = (
+                raw
+                if isinstance(raw, ScreeningDecisionInput)
+                else ScreeningDecisionInput.model_validate(raw)
+            )
+            if (
+                stage == ScreeningStage.FULLTEXT
+                and item.decision == DecisionValue.EXCLUDE
+                and not item.exclusion_reason
+            ):
+                raise ValidationError(
+                    f"Full-text exclusion for article '{item.article_id}' requires an exclusion_reason (PRISMA 2020)."
+                )
+            if (
+                stage == ScreeningStage.FULLTEXT
+                and item.decision == DecisionValue.MAYBE
+            ):
+                raise ValidationError(
+                    "Full-text eligibility decisions must be 'include' or 'exclude' (not 'maybe')."
+                )
+            parsed_inputs.append(item)
+
+        saved_ids: list[str] = []
+        now = utc_now_iso()
+
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode, labels_catalog FROM reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+            catalog_labels: list[str] = json_loads(rev_row["labels_catalog"], default=[])
+            new_catalog_labels = list(catalog_labels)
+
+            for item in parsed_inputs:
+                art_row = conn.execute(
+                    "SELECT id, dedup_status FROM articles WHERE id = ? AND review_id = ?",
+                    (item.article_id, review_id),
+                ).fetchone()
+                if art_row is None:
+                    raise NotFoundError(
+                        f"Article '{item.article_id}' not found in review '{review_id}'."
+                    )
+                if art_row["dedup_status"] == DedupStatus.RESOLVED_DUPLICATE.value:
+                    raise ValidationError(
+                        f"Cannot vote on resolved duplicate article '{item.article_id}'."
+                    )
+
+                existing = conn.execute(
+                    """
+                    SELECT id FROM screening_decisions
+                    WHERE article_id = ? AND user_id = ? AND stage = ?
+                    """,
+                    (item.article_id, caller_user_id, stage.value),
+                ).fetchone()
+
+                dec_id = str(existing["id"]) if existing else new_id()
+                saved_ids.append(dec_id)
+
+                conn.execute(
+                    """
+                    INSERT INTO screening_decisions (
+                        id, article_id, review_id, user_id, stage, decision,
+                        exclusion_reason, criteria_checks, labels, notes,
+                        evidence_quote, evidence_page, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
+                        decision = excluded.decision,
+                        exclusion_reason = excluded.exclusion_reason,
+                        criteria_checks = excluded.criteria_checks,
+                        labels = excluded.labels,
+                        notes = excluded.notes,
+                        evidence_quote = excluded.evidence_quote,
+                        evidence_page = excluded.evidence_page,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        dec_id,
+                        item.article_id,
+                        review_id,
+                        caller_user_id,
+                        stage.value,
+                        item.decision.value,
+                        item.exclusion_reason if item.decision == DecisionValue.EXCLUDE else None,
+                        json_dumps(item.criteria_checks),
+                        json_dumps(item.labels),
+                        item.notes,
+                        item.evidence_quote,
+                        item.evidence_page,
+                        now,
+                    ),
+                )
+                if item.labels:
+                    new_catalog_labels = deduplicate_clean_strings(
+                        [*new_catalog_labels, *item.labels]
+                    )
+
+            if new_catalog_labels != catalog_labels:
+                conn.execute(
+                    "UPDATE reviews SET labels_catalog = ?, updated_at = ? WHERE id = ?",
+                    (json_dumps(new_catalog_labels), now, review_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE reviews SET updated_at = ? WHERE id = ?",
+                    (now, review_id),
+                )
+
+            if not is_blind:
+                # Reset consensus to undecided first for touched articles if a new conflicting vote arrived
+                consensus_col = (
+                    "consensus_tiab"
+                    if stage == ScreeningStage.TIAB
+                    else "consensus_fulltext"
+                )
+                for item in parsed_inputs:
+                    distinct_votes = conn.execute(
+                        "SELECT DISTINCT decision FROM screening_decisions WHERE article_id = ? AND stage = ?",
+                        (item.article_id, stage.value),
+                    ).fetchall()
+                    if len(distinct_votes) > 1:
+                        conn.execute(
+                            f"UPDATE articles SET {consensus_col} = 'undecided' WHERE id = ?",
+                            (item.article_id,),
+                        )
+                self._sync_unanimous_consensus_in_tx(conn, review_id)
+
+            self.db.record_audit(
+                conn,
+                action="screening.decisions_submitted",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "count": len(parsed_inputs),
+                },
+            )
+
+            placeholders = ",".join("?" for _ in saved_ids)
+            out_rows = conn.execute(
+                f"""
+                SELECT sd.*, u.username, u.display_name, u.is_system_agent
+                FROM screening_decisions sd
+                JOIN users u ON u.id = sd.user_id
+                WHERE sd.id IN ({placeholders})
+                """,
+                saved_ids,
+            ).fetchall()
+
+        by_id = {str(r["id"]): row_to_decision_record(r) for r in out_rows}
+        return [by_id[sid] for sid in saved_ids]
+
+    def get_screening_queue(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> ScreeningQueueResponse:
+        """
+        Return undecided articles for `caller_user_id` (human or `agent:antigravity`)
+        with the review protocol and ZERO leakage of peer votes while `blind_mode == True`.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        review = self.get_review(review_id, caller_user_id)
+
+        stage_filter_sql = ""
+        stage_params: list[Any] = []
+        if stage == ScreeningStage.FULLTEXT:
+            stage_filter_sql = "AND a.stage IN ('fulltext', 'included')"
+
+        with self.db.connect() as conn:
+            total_undecided = int(
+                conn.execute(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM articles a
+                    LEFT JOIN screening_decisions sd
+                        ON sd.article_id = a.id AND sd.user_id = ? AND sd.stage = ?
+                    WHERE a.review_id = ?
+                      AND a.dedup_status != 'resolved_duplicate'
+                      {stage_filter_sql}
+                      AND sd.id IS NULL
+                    """,
+                    [caller_user_id, stage.value, review_id, *stage_params],
+                ).fetchone()[0]
+            )
+
+            rows = conn.execute(
+                f"""
+                SELECT a.*
+                FROM articles a
+                LEFT JOIN screening_decisions sd
+                    ON sd.article_id = a.id AND sd.user_id = ? AND sd.stage = ?
+                WHERE a.review_id = ?
+                  AND a.dedup_status != 'resolved_duplicate'
+                  {stage_filter_sql}
+                  AND sd.id IS NULL
+                ORDER BY a.ai_rating DESC NULLS LAST, a.created_at ASC, a.id ASC
+                LIMIT ? OFFSET ?
+                """,
+                [
+                    caller_user_id,
+                    stage.value,
+                    review_id,
+                    *stage_params,
+                    max(1, limit),
+                    max(0, offset),
+                ],
+            ).fetchall()
+
+        items = [
+            self._redact_article_for_blind_mode(
+                row_to_article_record(r), review.blind_mode
+            )
+            for r in rows
+        ]
+        return ScreeningQueueResponse(
+            review_id=review_id,
+            stage=stage,
+            blind_mode=review.blind_mode,
+            total_undecided=total_undecided,
+            protocol=review.protocol,
+            items=items,
+        )
+
+    def get_article_screening_view(
+        self, article_id: str, caller_user_id: str
+    ) -> ArticleScreeningView:
+        """
+        Return full Workbench reader view for a single article.
+        Strictly enforces `blind_mode`: hides all peer decisions, peer labels, and conflict status when `True`.
+        """
+        with self.db.connect() as conn:
+            art_row = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            if art_row is None:
+                raise NotFoundError(f"Article '{article_id}' not found.")
+
+            review_id = str(art_row["review_id"])
+            self.auth.require_permission(
+                review_id, caller_user_id, Permission.VIEW_REVIEW
+            )
+
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+
+            if is_blind:
+                dec_rows = conn.execute(
+                    """
+                    SELECT sd.*, u.username, u.display_name, u.is_system_agent
+                    FROM screening_decisions sd
+                    JOIN users u ON u.id = sd.user_id
+                    WHERE sd.article_id = ? AND sd.user_id = ?
+                    ORDER BY sd.updated_at ASC
+                    """,
+                    (article_id, caller_user_id),
+                ).fetchall()
+            else:
+                dec_rows = conn.execute(
+                    """
+                    SELECT sd.*, u.username, u.display_name, u.is_system_agent
+                    FROM screening_decisions sd
+                    JOIN users u ON u.id = sd.user_id
+                    WHERE sd.article_id = ?
+                    ORDER BY sd.updated_at ASC
+                    """,
+                    (article_id,),
+                ).fetchall()
+
+        all_decisions = [row_to_decision_record(r) for r in dec_rows]
+        my_tiab = next(
+            (
+                d
+                for d in all_decisions
+                if d.user_id == caller_user_id and d.stage == ScreeningStage.TIAB
+            ),
+            None,
+        )
+        my_ft = next(
+            (
+                d
+                for d in all_decisions
+                if d.user_id == caller_user_id and d.stage == ScreeningStage.FULLTEXT
+            ),
+            None,
+        )
+        peers = (
+            []
+            if is_blind
+            else [d for d in all_decisions if d.user_id != caller_user_id]
+        )
+
+        raw_article = row_to_article_record(art_row)
+        safe_article = self._redact_article_for_blind_mode(raw_article, is_blind)
+
+        visible_labels = list(safe_article.labels)
+        for d in all_decisions:
+            visible_labels.extend(d.labels)
+        visible_labels = deduplicate_clean_strings(visible_labels)
+
+        has_conflict: bool | None = None
+        if not is_blind:
+            tiab_votes = {
+                d.decision for d in all_decisions if d.stage == ScreeningStage.TIAB
+            }
+            ft_votes = {
+                d.decision for d in all_decisions if d.stage == ScreeningStage.FULLTEXT
+            }
+            tiab_conflict = (
+                len(tiab_votes) > 1
+                and safe_article.consensus_tiab == ConsensusValue.UNDECIDED
+            )
+            ft_conflict = (
+                len(ft_votes) > 1
+                and safe_article.consensus_fulltext == ConsensusValue.UNDECIDED
+            )
+            has_conflict = tiab_conflict or ft_conflict
+
+        return ArticleScreeningView(
+            article=safe_article,
+            blind_mode=is_blind,
+            my_tiab_decision=my_tiab,
+            my_fulltext_decision=my_ft,
+            visible_labels=visible_labels,
+            peer_decisions=peers,
+            has_conflict=has_conflict,
+        )
+
+    def query_workbench_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        filters: WorkbenchFilterParams | None = None,
+    ) -> list[ArticleScreeningView]:
+        """Execute multi-facet Rayyan Workbench search while respecting `blind_mode`."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        f = filters or WorkbenchFilterParams()
+
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+
+            if is_blind and f.consensus_filter is not None:
+                raise PermissionDeniedError(
+                    "Consensus and conflict filters are unavailable while Blind Mode is ON.",
+                    code="blind_mode_active",
+                )
+            if is_blind and f.reviewer_id and f.reviewer_id != caller_user_id:
+                raise PermissionDeniedError(
+                    "Cannot filter by another reviewer's votes while Blind Mode is ON.",
+                    code="blind_mode_active",
+                )
+
+            clauses = ["a.review_id = ?"]
+            params: list[Any] = [review_id]
+
+            if f.dedup_status is not None:
+                clauses.append("a.dedup_status = ?")
+                params.append(f.dedup_status.value)
+            else:
+                clauses.append("a.dedup_status != 'resolved_duplicate'")
+
+            if f.stage is not None:
+                if is_blind and f.stage in (ArticleStage.INCLUDED, ArticleStage.EXCLUDED):
+                    raise PermissionDeniedError(
+                        "Final consensus stage filters are unavailable while Blind Mode is ON.",
+                        code="blind_mode_active",
+                    )
+                clauses.append("a.stage = ?")
+                params.append(f.stage.value)
+
+            if f.unrated_only:
+                clauses.append("a.ai_rating IS NULL")
+            elif f.min_rating is not None:
+                clauses.append("a.ai_rating >= ?")
+                params.append(f.min_rating)
+
+            if f.pdf_status is not None:
+                clauses.append("a.pdf_status = ?")
+                params.append(f.pdf_status.value)
+
+            if f.batch_id is not None:
+                clauses.append("a.batch_id = ?")
+                params.append(f.batch_id)
+
+            if f.year is not None:
+                clauses.append("a.year = ?")
+                params.append(f.year)
+            if f.year_min is not None:
+                clauses.append("a.year >= ?")
+                params.append(f.year_min)
+            if f.year_max is not None:
+                clauses.append("a.year <= ?")
+                params.append(f.year_max)
+
+            if f.journal:
+                clauses.append("a.journal = ?")
+                params.append(f.journal)
+            if f.language:
+                clauses.append("a.language = ?")
+                params.append(f.language)
+            if f.publication_type:
+                clauses.append("a.publication_type = ?")
+                params.append(f.publication_type)
+            if f.author:
+                clauses.append("a.authors LIKE ?")
+                params.append(f"%{f.author}%")
+            if f.highlight_term:
+                term_q = f"%{f.highlight_term}%"
+                clauses.append("(a.title LIKE ? OR a.abstract LIKE ?)")
+                params.extend([term_q, term_q])
+            if f.search.strip():
+                sq = f"%{f.search.strip()}%"
+                clauses.append(
+                    "(a.title LIKE ? OR a.abstract LIKE ? OR a.authors LIKE ? OR a.doi LIKE ? OR a.journal LIKE ?)"
+                )
+                params.extend([sq, sq, sq, sq, sq])
+
+            if f.my_decision is not None:
+                if f.my_decision == "undecided":
+                    clauses.append(
+                        """
+                        NOT EXISTS (
+                            SELECT 1 FROM screening_decisions msd
+                            WHERE msd.article_id = a.id AND msd.user_id = ? AND msd.stage = ?
+                        )
+                        """
+                    )
+                    params.extend([caller_user_id, f.screening_stage.value])
+                else:
+                    clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1 FROM screening_decisions msd
+                            WHERE msd.article_id = a.id
+                              AND msd.user_id = ?
+                              AND msd.stage = ?
+                              AND msd.decision = ?
+                        )
+                        """
+                    )
+                    params.extend(
+                        [caller_user_id, f.screening_stage.value, f.my_decision]
+                    )
+
+            if f.reviewer_id is not None:
+                if f.reviewer_decision is not None:
+                    clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1 FROM screening_decisions rsd
+                            WHERE rsd.article_id = a.id
+                              AND rsd.user_id = ?
+                              AND rsd.stage = ?
+                              AND rsd.decision = ?
+                        )
+                        """
+                    )
+                    params.extend(
+                        [
+                            f.reviewer_id,
+                            f.screening_stage.value,
+                            f.reviewer_decision.value,
+                        ]
+                    )
+                else:
+                    clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1 FROM screening_decisions rsd
+                            WHERE rsd.article_id = a.id
+                              AND rsd.user_id = ?
+                              AND rsd.stage = ?
+                        )
+                        """
+                    )
+                    params.extend([f.reviewer_id, f.screening_stage.value])
+
+            if f.consensus_filter is not None and not is_blind:
+                cons_col = (
+                    "a.consensus_tiab"
+                    if f.screening_stage == ScreeningStage.TIAB
+                    else "a.consensus_fulltext"
+                )
+                if f.consensus_filter == "conflict":
+                    clauses.append(
+                        f"""
+                        {cons_col} = 'undecided'
+                        AND (
+                            SELECT COUNT(DISTINCT csd.decision)
+                            FROM screening_decisions csd
+                            WHERE csd.article_id = a.id AND csd.stage = ?
+                        ) > 1
+                        """
+                    )
+                    params.append(f.screening_stage.value)
+                else:
+                    clauses.append(f"{cons_col} = ?")
+                    params.append(f.consensus_filter)
+
+            if f.exclusion_reason:
+                if is_blind:
+                    clauses.append(
+                        """
+                        EXISTS (
+                            SELECT 1 FROM screening_decisions esd
+                            WHERE esd.article_id = a.id
+                              AND esd.user_id = ?
+                              AND esd.exclusion_reason = ?
+                        )
+                        """
+                    )
+                    params.extend([caller_user_id, f.exclusion_reason])
+                else:
+                    clauses.append(
+                        """
+                        (
+                            a.consensus_exclusion_reason = ?
+                            OR EXISTS (
+                                SELECT 1 FROM screening_decisions esd
+                                WHERE esd.article_id = a.id AND esd.exclusion_reason = ?
+                            )
+                        )
+                        """
+                    )
+                    params.extend([f.exclusion_reason, f.exclusion_reason])
+
+            if f.label:
+                label_q = f'%"{f.label}"%'
+                if is_blind:
+                    clauses.append(
+                        """
+                        (
+                            a.labels LIKE ?
+                            OR EXISTS (
+                                SELECT 1 FROM screening_decisions lsd
+                                WHERE lsd.article_id = a.id
+                                  AND lsd.user_id = ?
+                                  AND lsd.labels LIKE ?
+                            )
+                        )
+                        """
+                    )
+                    params.extend([label_q, caller_user_id, label_q])
+                else:
+                    clauses.append(
+                        """
+                        (
+                            a.labels LIKE ?
+                            OR EXISTS (
+                                SELECT 1 FROM screening_decisions lsd
+                                WHERE lsd.article_id = a.id AND lsd.labels LIKE ?
+                            )
+                        )
+                        """
+                    )
+                    params.extend([label_q, label_q])
+
+            order_map = {
+                "rating_desc": "a.ai_rating DESC NULLS LAST, a.created_at ASC",
+                "rating_asc": "a.ai_rating ASC NULLS LAST, a.created_at ASC",
+                "year_desc": "a.year DESC NULLS LAST, a.title ASC",
+                "year_asc": "a.year ASC NULLS LAST, a.title ASC",
+                "title_asc": "a.normalized_title ASC, a.id ASC",
+                "created_asc": "a.created_at ASC, a.id ASC",
+                "created_desc": "a.created_at DESC, a.id DESC",
+            }
+            order_sql = order_map[f.sort_by]
+            where_sql = " AND ".join(clauses)
+            params.extend([f.limit, f.offset])
+
+            art_rows = conn.execute(
+                f"""
+                SELECT a.id FROM articles a
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?
+                """,
+                params,
+            ).fetchall()
+
+        return [
+            self.get_article_screening_view(str(r["id"]), caller_user_id)
+            for r in art_rows
+        ]
+
+    def compute_ai_ratings(
+        self, review_id: str, caller_user_id: str
+    ) -> ComputeRatingsReport:
+        """
+        Train local TF-IDF + LogisticRegression classifier (`0.5`..`5.0` stars).
+        Respects True Blind Mode by training only on `caller_user_id`'s votes while `blind_mode == True`.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+
+        return compute_review_ratings(
+            self.db,
+            review_id,
+            caller_user_id=caller_user_id,
+            blind_mode=is_blind,
+        )
+
+    def get_workbench_facets(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        screening_stage: ScreeningStage = ScreeningStage.TIAB,
+    ) -> WorkbenchFacets:
+        """Return all 15+ live Workbench sidebar facets with strict `blind_mode` protection."""
+        review = self.get_review(review_id, caller_user_id)
+        return compute_workbench_facets(
+            self.db,
+            review_id,
+            caller_user_id=caller_user_id,
+            blind_mode=review.blind_mode,
+            protocol=review.protocol,
+            screening_stage=screening_stage,
+        )
+
+    def get_conflicts(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        only_unresolved: bool = True,
+    ) -> list[ConflictItem]:
+        """Return reviewer disagreements (strictly blocked while `blind_mode == True`)."""
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Conflicts cannot be viewed while Blind Mode is ON. An Owner must turn Blind Mode OFF first.",
+                code="blind_mode_active",
+            )
+        return find_stage_conflicts(
+            self.db, review_id, stage, only_unresolved=only_unresolved
+        )
+
+    def get_inter_rater_stats(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+    ) -> InterRaterStatsResponse:
+        """Compute pairwise % agreement and Cohen's Kappa (strictly blocked while `blind_mode == True`)."""
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Inter-rater statistics (Cohen's Kappa) are hidden while Blind Mode is ON.",
+                code="blind_mode_active",
+            )
+        return build_inter_rater_stats(self.db, review_id, stage)
+
+    def resolve_conflict(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        stage: ScreeningStage,
+        decision: Literal["include", "exclude", "maybe"],
+        exclusion_reason: str | None = None,
+    ) -> ArticleRecord:
+        """
+        Record final consensus decision on a conflicted (or pending) article.
+        Requires `owner` role (`TOGGLE_BLIND_AND_RESOLVE`) and `blind_mode == False`.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.TOGGLE_BLIND_AND_RESOLVE
+        )
+        cleaned_reason = exclusion_reason.strip() if exclusion_reason else None
+        if stage == ScreeningStage.FULLTEXT and decision == "maybe":
+            raise ValidationError("Full-text consensus must be 'include' or 'exclude'.")
+        if (
+            stage == ScreeningStage.FULLTEXT
+            and decision == "exclude"
+            and not cleaned_reason
+        ):
+            raise ValidationError(
+                "Full-text consensus exclusion requires an exclusion_reason for PRISMA 2020."
+            )
+
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            if bool(rev_row["blind_mode"]):
+                raise PermissionDeniedError(
+                    "Turn Blind Mode OFF before resolving consensus conflicts.",
+                    code="blind_mode_active",
+                )
+
+            art_row = conn.execute(
+                "SELECT * FROM articles WHERE id = ? AND review_id = ?",
+                (article_id, review_id),
+            ).fetchone()
+            if art_row is None:
+                raise NotFoundError(
+                    f"Article '{article_id}' not found in review '{review_id}'."
+                )
+
+            if stage == ScreeningStage.TIAB:
+                new_stage = (
+                    ArticleStage.FULLTEXT.value
+                    if decision == "include"
+                    else (
+                        ArticleStage.EXCLUDED.value
+                        if decision == "exclude"
+                        else ArticleStage.SCREENING.value
+                    )
+                )
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET consensus_tiab = ?,
+                        stage = ?,
+                        consensus_exclusion_reason = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        decision,
+                        new_stage,
+                        cleaned_reason if decision == "exclude" else None,
+                        article_id,
+                    ),
+                )
+            else:
+                new_stage = (
+                    ArticleStage.INCLUDED.value
+                    if decision == "include"
+                    else ArticleStage.EXCLUDED.value
+                )
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET consensus_fulltext = ?,
+                        stage = ?,
+                        consensus_exclusion_reason = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        decision,
+                        new_stage,
+                        cleaned_reason if decision == "exclude" else None,
+                        article_id,
+                    ),
+                )
+
+            self.db.record_audit(
+                conn,
+                action="conflict.resolved",
+                target_type="article",
+                target_id=article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "consensus_decision": decision,
+                    "exclusion_reason": cleaned_reason,
+                },
+            )
+            updated = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            assert updated is not None
+            return row_to_article_record(updated)
+
+    def mark_pdf_retrieval_status(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        pdf_status: PdfStatus,
+    ) -> ArticleRecord:
+        """Update `pdf_status` (e.g., marking a sought report `not_retrieved` for PRISMA 2020)."""
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM articles WHERE id = ? AND review_id = ?",
+                (article_id, review_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(
+                    f"Article '{article_id}' not found in review '{review_id}'."
+                )
+            conn.execute(
+                "UPDATE articles SET pdf_status = ? WHERE id = ?",
+                (pdf_status.value, article_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="article.pdf_status_updated",
+                target_type="article",
+                target_id=article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={"pdf_status": pdf_status.value},
+            )
+            updated = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (article_id,)
+            ).fetchone()
+            assert updated is not None
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            return self._redact_article_for_blind_mode(
+                row_to_article_record(updated), bool(rev_row["blind_mode"])
+            )
+
+    def get_prisma_report(
+        self, review_id: str, caller_user_id: str
+    ) -> PrismaFlowReport:
+        """Generate live PRISMA 2020 flow counts + Markdown summary."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return build_prisma_2020_report(self.db, review_id)

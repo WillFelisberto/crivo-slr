@@ -1,0 +1,693 @@
+"""Inter-rater analytics (Cohen's Kappa + Landis & Koch), Conflicts, 15+ Workbench Facets, and PRISMA 2020."""
+
+from __future__ import annotations
+
+from collections import Counter
+from itertools import combinations
+import sqlite3
+from typing import Literal
+
+from crivo.db import Database, json_loads
+from crivo.dedup import row_to_article_record
+from crivo.models import (
+    BatchFacetCount,
+    ConflictItem,
+    DecisionValue,
+    InterRaterStatsResponse,
+    PrismaFlowReport,
+    PrismaSourceCount,
+    ReviewerPairAgreement,
+    ReviewerProgressFacet,
+    ReviewProtocol,
+    ScreeningDecisionRecord,
+    ScreeningStage,
+    WorkbenchFacets,
+)
+
+LandisKochBand = Literal[
+    "poor",
+    "slight",
+    "fair",
+    "moderate",
+    "substantial",
+    "almost_perfect",
+]
+
+
+def interpret_landis_koch(kappa: float) -> LandisKochBand:
+    """Interpret Cohen's Kappa according to Landis & Koch (1977)."""
+    if kappa < 0.0:
+        return "poor"
+    if kappa <= 0.20:
+        return "slight"
+    if kappa <= 0.40:
+        return "fair"
+    if kappa <= 0.60:
+        return "moderate"
+    if kappa <= 0.80:
+        return "substantial"
+    return "almost_perfect"
+
+
+def compute_cohens_kappa(
+    labels_a: list[str],
+    labels_b: list[str],
+    *,
+    categories: tuple[str, ...] = ("include", "exclude", "maybe"),
+) -> tuple[float, float, dict[str, dict[str, int]]]:
+    """
+    Compute multi-category Cohen's Kappa, raw percent agreement, and confusion matrix.
+    Handles degenerate 100% single-class agreement (`p_e == 1.0`) cleanly as `kappa = 1.0`.
+    """
+    n = len(labels_a)
+    matrix: dict[str, dict[str, int]] = {
+        cat_r: {cat_c: 0 for cat_c in categories} for cat_r in categories
+    }
+    if n == 0 or len(labels_b) != n:
+        return 0.0, 0.0, matrix
+
+    agree = 0
+    count_a: Counter[str] = Counter()
+    count_b: Counter[str] = Counter()
+
+    for va, vb in zip(labels_a, labels_b, strict=True):
+        if va in matrix and vb in matrix[va]:
+            matrix[va][vb] += 1
+        if va == vb:
+            agree += 1
+        count_a[va] += 1
+        count_b[vb] += 1
+
+    p_o = agree / n
+    all_cats = set(categories) | set(count_a.keys()) | set(count_b.keys())
+    p_e = sum((count_a[c] / n) * (count_b[c] / n) for c in all_cats)
+
+    if abs(1.0 - p_e) < 1e-12:
+        kappa = 1.0 if abs(1.0 - p_o) < 1e-12 else 0.0
+    else:
+        kappa = (p_o - p_e) / (1.0 - p_e)
+
+    return round(kappa, 4), round(p_o * 100.0, 2), matrix
+
+
+def row_to_decision_record(row: sqlite3.Row) -> ScreeningDecisionRecord:
+    return ScreeningDecisionRecord(
+        id=row["id"],
+        article_id=row["article_id"],
+        review_id=row["review_id"],
+        user_id=row["user_id"],
+        username=row["username"],
+        display_name=row["display_name"],
+        is_system_agent=bool(row["is_system_agent"]),
+        stage=ScreeningStage(row["stage"]),
+        decision=DecisionValue(row["decision"]),
+        exclusion_reason=row["exclusion_reason"],
+        criteria_checks=json_loads(row["criteria_checks"], default={}),
+        labels=json_loads(row["labels"], default=[]),
+        notes=row["notes"] or "",
+        evidence_quote=row["evidence_quote"] or "",
+        evidence_page=row["evidence_page"],
+        updated_at=row["updated_at"],
+    )
+
+
+def find_stage_conflicts(
+    db: Database,
+    review_id: str,
+    stage: ScreeningStage,
+    *,
+    only_unresolved: bool = True,
+) -> list[ConflictItem]:
+    """Identify articles with disagreeing reviewer votes in `stage` (`tiab` or `fulltext`)."""
+    consensus_col = (
+        "consensus_tiab" if stage == ScreeningStage.TIAB else "consensus_fulltext"
+    )
+    with db.connect() as conn:
+        dec_rows = conn.execute(
+            """
+            SELECT
+                sd.*,
+                u.username,
+                u.display_name,
+                u.is_system_agent
+            FROM screening_decisions sd
+            JOIN users u ON u.id = sd.user_id
+            JOIN articles a ON a.id = sd.article_id
+            WHERE sd.review_id = ?
+              AND sd.stage = ?
+              AND a.dedup_status != 'resolved_duplicate'
+            ORDER BY sd.updated_at ASC
+            """,
+            (review_id, stage.value),
+        ).fetchall()
+
+        by_article: dict[str, list[ScreeningDecisionRecord]] = {}
+        for dr in dec_rows:
+            by_article.setdefault(str(dr["article_id"]), []).append(
+                row_to_decision_record(dr)
+            )
+
+        conflict_article_ids = [
+            art_id
+            for art_id, votes in by_article.items()
+            if len({v.decision for v in votes}) > 1
+        ]
+        if not conflict_article_ids:
+            return []
+
+        placeholders = ",".join("?" for _ in conflict_article_ids)
+        art_rows = conn.execute(
+            f"""
+            SELECT * FROM articles
+            WHERE id IN ({placeholders})
+            ORDER BY ai_rating DESC NULLS LAST, created_at ASC
+            """,
+            conflict_article_ids,
+        ).fetchall()
+
+    items: list[ConflictItem] = []
+    for ar in art_rows:
+        if only_unresolved and ar[consensus_col] != "undecided":
+            continue
+        votes = by_article[str(ar["id"])]
+        distinct = {v.decision for v in votes}
+        conflict_type: Literal["hard_conflict", "maybe_conflict"] = (
+            "hard_conflict"
+            if (DecisionValue.INCLUDE in distinct and DecisionValue.EXCLUDE in distinct)
+            else "maybe_conflict"
+        )
+        items.append(
+            ConflictItem(
+                article=row_to_article_record(ar),
+                stage=stage,
+                conflict_type=conflict_type,
+                decisions=votes,
+            )
+        )
+    return items
+
+
+def build_inter_rater_stats(
+    db: Database,
+    review_id: str,
+    stage: ScreeningStage,
+) -> InterRaterStatsResponse:
+    """Compute pairwise % agreement and Cohen's Kappa across all reviewers (human + AI)."""
+    open_conflicts = len(
+        find_stage_conflicts(db, review_id, stage, only_unresolved=True)
+    )
+    with db.connect() as conn:
+        dec_rows = conn.execute(
+            """
+            SELECT
+                sd.article_id,
+                sd.user_id,
+                sd.decision,
+                u.display_name,
+                u.username
+            FROM screening_decisions sd
+            JOIN users u ON u.id = sd.user_id
+            JOIN articles a ON a.id = sd.article_id
+            WHERE sd.review_id = ?
+              AND sd.stage = ?
+              AND a.dedup_status != 'resolved_duplicate'
+            """,
+            (review_id, stage.value),
+        ).fetchall()
+
+    # Map user -> {article_id: decision}
+    user_names: dict[str, str] = {}
+    votes_by_user: dict[str, dict[str, str]] = {}
+    for row in dec_rows:
+        uid = str(row["user_id"])
+        user_names[uid] = f"{row['display_name']} (@{row['username']})"
+        votes_by_user.setdefault(uid, {})[str(row["article_id"])] = str(
+            row["decision"]
+        )
+
+    pairs: list[ReviewerPairAgreement] = []
+    sorted_users = sorted(votes_by_user.keys())
+
+    for uid_a, uid_b in combinations(sorted_users, 2):
+        map_a = votes_by_user[uid_a]
+        map_b = votes_by_user[uid_b]
+        shared_ids = sorted(set(map_a.keys()) & set(map_b.keys()))
+        if not shared_ids:
+            continue
+
+        seq_a = [map_a[aid] for aid in shared_ids]
+        seq_b = [map_b[aid] for aid in shared_ids]
+        kappa, pct_agree, matrix = compute_cohens_kappa(seq_a, seq_b)
+
+        # Binary kappa excluding 'maybe' votes on either side
+        bin_pairs = [
+            (va, vb)
+            for va, vb in zip(seq_a, seq_b, strict=True)
+            if va in ("include", "exclude") and vb in ("include", "exclude")
+        ]
+        binary_kappa: float | None = None
+        if bin_pairs:
+            bin_a = [p[0] for p in bin_pairs]
+            bin_b = [p[1] for p in bin_pairs]
+            binary_kappa, _, _ = compute_cohens_kappa(
+                bin_a, bin_b, categories=("include", "exclude")
+            )
+
+        agreements = sum(1 for va, vb in zip(seq_a, seq_b, strict=True) if va == vb)
+        conflicts = len(shared_ids) - agreements
+
+        pairs.append(
+            ReviewerPairAgreement(
+                reviewer_a_id=uid_a,
+                reviewer_a_name=user_names[uid_a],
+                reviewer_b_id=uid_b,
+                reviewer_b_name=user_names[uid_b],
+                stage=stage,
+                overlapping_articles=len(shared_ids),
+                agreements_count=agreements,
+                conflicts_count=conflicts,
+                percent_agreement=pct_agree,
+                cohens_kappa=kappa,
+                binary_kappa=binary_kappa,
+                landis_koch_interpretation=interpret_landis_koch(kappa),
+                confusion_matrix=matrix,
+            )
+        )
+
+    return InterRaterStatsResponse(
+        review_id=review_id,
+        stage=stage,
+        total_conflicts_open=open_conflicts,
+        pairs=pairs,
+    )
+
+
+def compute_workbench_facets(
+    db: Database,
+    review_id: str,
+    *,
+    caller_user_id: str,
+    blind_mode: bool,
+    protocol: ReviewProtocol,
+    screening_stage: ScreeningStage = ScreeningStage.TIAB,
+) -> WorkbenchFacets:
+    """
+    Compute all 15+ dynamic Rayyan Workbench sidebar facets in a single pass,
+    strictly enforcing True Blind Mode when `blind_mode == True`.
+    """
+    with db.connect() as conn:
+        all_art_rows = conn.execute(
+            "SELECT * FROM articles WHERE review_id = ?",
+            (review_id,),
+        ).fetchall()
+
+        batch_rows = conn.execute(
+            "SELECT id, source_name FROM search_batches WHERE review_id = ? ORDER BY created_at ASC",
+            (review_id,),
+        ).fetchall()
+
+        member_rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.is_system_agent
+            FROM review_members rm
+            JOIN users u ON u.id = rm.user_id
+            WHERE rm.review_id = ?
+            ORDER BY rm.added_at ASC
+            """,
+            (review_id,),
+        ).fetchall()
+
+        if blind_mode:
+            dec_rows = conn.execute(
+                """
+                SELECT article_id, user_id, decision, exclusion_reason, labels
+                FROM screening_decisions
+                WHERE review_id = ? AND stage = ? AND user_id = ?
+                """,
+                (review_id, screening_stage.value, caller_user_id),
+            ).fetchall()
+        else:
+            dec_rows = conn.execute(
+                """
+                SELECT article_id, user_id, decision, exclusion_reason, labels
+                FROM screening_decisions
+                WHERE review_id = ? AND stage = ?
+                """,
+                (review_id, screening_stage.value),
+            ).fetchall()
+
+    # 1. Duplicates facet across ALL rows (including resolved_duplicate)
+    dup_counter: Counter[str] = Counter(
+        {"unique": 0, "pending_duplicate": 0, "resolved_duplicate": 0, "not_duplicate": 0}
+    )
+    active_rows: list[sqlite3.Row] = []
+    for row in all_art_rows:
+        d_status = str(row["dedup_status"])
+        dup_counter[d_status] += 1
+        if d_status != "resolved_duplicate":
+            active_rows.append(row)
+
+    active_ids = {str(r["id"]) for r in active_rows}
+    total_active = len(active_rows)
+
+    # Index decisions on active articles
+    my_votes: dict[str, sqlite3.Row] = {}
+    votes_by_user: dict[str, dict[str, str]] = {}
+    votes_by_article: dict[str, list[sqlite3.Row]] = {}
+
+    for dr in dec_rows:
+        aid = str(dr["article_id"])
+        if aid not in active_ids:
+            continue
+        uid = str(dr["user_id"])
+        votes_by_user.setdefault(uid, {})[aid] = str(dr["decision"])
+        votes_by_article.setdefault(aid, []).append(dr)
+        if uid == caller_user_id:
+            my_votes[aid] = dr
+
+    # 2. My decisions & global decisions (redacted in Blind Mode)
+    my_dec_counts = {
+        "undecided": total_active - len(my_votes),
+        "include": sum(1 for r in my_votes.values() if r["decision"] == "include"),
+        "maybe": sum(1 for r in my_votes.values() if r["decision"] == "maybe"),
+        "exclude": sum(1 for r in my_votes.values() if r["decision"] == "exclude"),
+    }
+
+    consensus_col = (
+        "consensus_tiab"
+        if screening_stage == ScreeningStage.TIAB
+        else "consensus_fulltext"
+    )
+
+    if blind_mode:
+        decisions_facet: dict[str, int | None] = {
+            "undecided": my_dec_counts["undecided"],
+            "include": my_dec_counts["include"],
+            "maybe": my_dec_counts["maybe"],
+            "exclude": my_dec_counts["exclude"],
+            "conflict": None,
+        }
+    else:
+        conflict_count = sum(
+            1
+            for r in active_rows
+            if r[consensus_col] == "undecided"
+            and len({vr["decision"] for vr in votes_by_article.get(str(r["id"]), [])}) > 1
+        )
+        decisions_facet = {
+            "undecided": sum(1 for r in active_rows if r[consensus_col] == "undecided"),
+            "include": sum(1 for r in active_rows if r[consensus_col] == "include"),
+            "maybe": sum(1 for r in active_rows if r[consensus_col] == "maybe"),
+            "exclude": sum(1 for r in active_rows if r[consensus_col] == "exclude"),
+            "conflict": conflict_count,
+        }
+
+    # 3. Reviewer progress (only caller when Blind ON; full team when Blind OFF)
+    reviewer_progress: list[ReviewerProgressFacet] = []
+    for mr in member_rows:
+        uid = str(mr["id"])
+        if blind_mode and uid != caller_user_id:
+            continue
+        u_map = votes_by_user.get(uid, {})
+        reviewer_progress.append(
+            ReviewerProgressFacet(
+                user_id=uid,
+                username=mr["username"],
+                display_name=mr["display_name"],
+                is_system_agent=bool(mr["is_system_agent"]),
+                decided=len(u_map),
+                undecided=total_active - len(u_map),
+                include=sum(1 for v in u_map.values() if v == "include"),
+                exclude=sum(1 for v in u_map.values() if v == "exclude"),
+                maybe=sum(1 for v in u_map.values() if v == "maybe"),
+            )
+        )
+
+    # 4–15. Remaining corpus & metadata facets
+    stage_counter: Counter[str] = Counter(
+        {"screening": 0, "fulltext": 0, "included": 0, "excluded": 0}
+    )
+    rating_buckets = {"5": 0, "4": 0, "3": 0, "2": 0, "1": 0, "unrated": 0}
+    pdf_counter: Counter[str] = Counter({"uploaded": 0, "none": 0, "not_retrieved": 0})
+    batch_counter: Counter[str] = Counter()
+    year_counter: Counter[str] = Counter()
+    journal_counter: Counter[str] = Counter()
+    author_counter: Counter[str] = Counter()
+    language_counter: Counter[str] = Counter()
+    pubtype_counter: Counter[str] = Counter()
+    reason_counter: Counter[str] = Counter()
+    label_counter: Counter[str] = Counter()
+
+    inc_kw_counts: dict[str, int] = {kw: 0 for kw in protocol.keywords_include}
+    exc_kw_counts: dict[str, int] = {kw: 0 for kw in protocol.keywords_exclude}
+    dim_term_counts: dict[str, int] = {}
+    dim_terms_flat: list[tuple[str, str]] = []
+    for dim_key, dim in protocol.framework_data.items():
+        for term in dim.terms:
+            composite_key = f"{dim_key}:{term}"
+            dim_term_counts[composite_key] = 0
+            dim_terms_flat.append((composite_key, term.casefold()))
+
+    inc_kw_folded = [(kw, kw.casefold()) for kw in protocol.keywords_include]
+    exc_kw_folded = [(kw, kw.casefold()) for kw in protocol.keywords_exclude]
+
+    for row in active_rows:
+        aid = str(row["id"])
+        # In Blind Mode, keep stage masked to 'screening' if TIAB is not yet public, unless already in fulltext
+        art_stage = str(row["stage"])
+        if blind_mode and art_stage in ("included", "excluded") and row["consensus_fulltext"] == "undecided":
+            stage_counter["screening"] += 1
+        else:
+            stage_counter[art_stage] += 1
+
+        rating = row["ai_rating"]
+        if rating is None:
+            rating_buckets["unrated"] += 1
+        else:
+            r_val = float(rating)
+            if r_val >= 4.5:
+                rating_buckets["5"] += 1
+            if r_val >= 4.0:
+                rating_buckets["4"] += 1
+            if r_val >= 3.0:
+                rating_buckets["3"] += 1
+            if r_val >= 2.0:
+                rating_buckets["2"] += 1
+            if r_val >= 0.5:
+                rating_buckets["1"] += 1
+
+        pdf_counter[str(row["pdf_status"])] += 1
+        if row["batch_id"]:
+            batch_counter[str(row["batch_id"])] += 1
+        if row["year"] is not None:
+            year_counter[str(row["year"])] += 1
+        if row["journal"]:
+            journal_counter[str(row["journal"])] += 1
+        for author in json_loads(row["authors"], default=[]):
+            author_counter[str(author)] += 1
+        if row["language"]:
+            language_counter[str(row["language"])] += 1
+        if row["publication_type"]:
+            pubtype_counter[str(row["publication_type"])] += 1
+
+        # Highlight matches across title + abstract
+        haystack = f"{row['title']} {row['abstract']}".casefold()
+        for kw, kw_fold in inc_kw_folded:
+            if kw_fold in haystack:
+                inc_kw_counts[kw] += 1
+        for kw, kw_fold in exc_kw_folded:
+            if kw_fold in haystack:
+                exc_kw_counts[kw] += 1
+        for comp_key, term_fold in dim_terms_flat:
+            if term_fold in haystack:
+                dim_term_counts[comp_key] += 1
+
+        # Labels & Exclusion reasons (strictly scoped to caller's votes when Blind ON)
+        art_labels = set(json_loads(row["labels"], default=[]))
+        for vr in votes_by_article.get(aid, []):
+            for lb in json_loads(vr["labels"], default=[]):
+                art_labels.add(str(lb))
+            if vr["exclusion_reason"]:
+                reason_counter[str(vr["exclusion_reason"])] += 1
+        if not blind_mode and row["consensus_exclusion_reason"]:
+            reason_counter.setdefault(str(row["consensus_exclusion_reason"]), 0)
+        for lb in art_labels:
+            label_counter[lb] += 1
+
+    batches_facet = [
+        BatchFacetCount(
+            batch_id=str(br["id"]),
+            source_name=str(br["source_name"]),
+            count=batch_counter.get(str(br["id"]), 0),
+        )
+        for br in batch_rows
+    ]
+
+    sorted_years = dict(
+        sorted(year_counter.items(), key=lambda kv: kv[0], reverse=True)
+    )
+
+    return WorkbenchFacets(
+        review_id=review_id,
+        blind_mode=blind_mode,
+        total_active_articles=total_active,
+        decisions=decisions_facet,
+        my_decisions=my_dec_counts,
+        reviewer_progress=reviewer_progress,
+        stages=dict(stage_counter),
+        minimum_rating=rating_buckets,
+        highlights={
+            "include": inc_kw_counts,
+            "exclude": exc_kw_counts,
+            "dimensions": dim_term_counts,
+        },
+        duplicates=dict(dup_counter),
+        exclusion_reasons=dict(reason_counter.most_common(50)),
+        labels=dict(label_counter.most_common(50)),
+        pdf_status=dict(pdf_counter),
+        batches=batches_facet,
+        years=sorted_years,
+        journals=dict(journal_counter.most_common(30)),
+        authors=dict(author_counter.most_common(30)),
+        languages=dict(language_counter.most_common(20)),
+        publication_types=dict(pubtype_counter.most_common(20)),
+    )
+
+
+def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
+    """Compute official PRISMA 2020 flow counts and render an export-ready Markdown report."""
+    with db.connect() as conn:
+        rev_row = conn.execute(
+            "SELECT title FROM reviews WHERE id = ?", (review_id,)
+        ).fetchone()
+        review_title = str(rev_row["title"]) if rev_row else review_id
+
+        source_rows = conn.execute(
+            """
+            SELECT
+                source_name,
+                COUNT(*) AS batches_count,
+                COALESCE(SUM(records_imported), 0) AS records_identified
+            FROM search_batches
+            WHERE review_id = ?
+            GROUP BY source_name
+            ORDER BY records_identified DESC, source_name ASC
+            """,
+            (review_id,),
+        ).fetchall()
+
+        art_rows = conn.execute(
+            "SELECT * FROM articles WHERE review_id = ?",
+            (review_id,),
+        ).fetchall()
+
+    records_by_source = [
+        PrismaSourceCount(
+            source_name=str(sr["source_name"]),
+            batches_count=int(sr["batches_count"]),
+            records_identified=int(sr["records_identified"]),
+        )
+        for sr in source_rows
+    ]
+
+    total_identified = len(art_rows)
+    duplicates_removed = sum(
+        1 for r in art_rows if r["dedup_status"] == "resolved_duplicate"
+    )
+    active = [r for r in art_rows if r["dedup_status"] != "resolved_duplicate"]
+    records_screened = len(active)
+
+    records_excluded_tiab = sum(
+        1
+        for r in active
+        if r["consensus_tiab"] == "exclude"
+        or (r["stage"] == "excluded" and r["consensus_fulltext"] == "undecided")
+    )
+    sought_rows = [
+        r
+        for r in active
+        if r["stage"] in ("fulltext", "included")
+        or r["consensus_tiab"] == "include"
+        or r["consensus_fulltext"] in ("include", "exclude")
+    ]
+    reports_sought = len(sought_rows)
+    records_pending_tiab = max(
+        0, records_screened - records_excluded_tiab - reports_sought
+    )
+
+    reports_not_retrieved = sum(
+        1 for r in sought_rows if r["pdf_status"] == "not_retrieved"
+    )
+    eligible_rows = [
+        r for r in sought_rows if r["pdf_status"] != "not_retrieved"
+    ]
+    reports_assessed = len(eligible_rows)
+
+    ft_excluded_rows = [
+        r
+        for r in eligible_rows
+        if r["consensus_fulltext"] == "exclude"
+        or (r["stage"] == "excluded" and r["consensus_tiab"] == "include")
+    ]
+    reasons_counter: Counter[str] = Counter()
+    for r in ft_excluded_rows:
+        reason = str(r["consensus_exclusion_reason"] or "Unspecified reason")
+        reasons_counter[reason] += 1
+
+    studies_included = sum(
+        1
+        for r in eligible_rows
+        if r["stage"] == "included" or r["consensus_fulltext"] == "include"
+    )
+
+    sources_md = (
+        "\n".join(
+            f"  - {s.source_name}: **{s.records_identified}** ({s.batches_count} batch(es))"
+            for s in records_by_source
+        )
+        or "  - None imported yet"
+    )
+    reasons_md = (
+        "\n".join(
+            f"  - {reason}: **{count}**"
+            for reason, count in reasons_counter.most_common()
+        )
+        or "  - None"
+    )
+
+    markdown = (
+        f"# PRISMA 2020 Flow Summary — {review_title}\n\n"
+        f"## 1. Identification\n"
+        f"- Records identified from databases/registers: **{total_identified}**\n"
+        f"{sources_md}\n"
+        f"- Duplicate records removed before screening: **{duplicates_removed}**\n\n"
+        f"## 2. Screening\n"
+        f"- Records screened (Title/Abstract): **{records_screened}**\n"
+        f"- Records excluded (Title/Abstract): **{records_excluded_tiab}**\n"
+        f"- Records pending TIAB screening/consensus: **{records_pending_tiab}**\n"
+        f"- Reports sought for retrieval (Full-Text): **{reports_sought}**\n"
+        f"- Reports not retrieved: **{reports_not_retrieved}**\n\n"
+        f"## 3. Eligibility & Included\n"
+        f"- Reports assessed for eligibility: **{reports_assessed}**\n"
+        f"- Full-text reports excluded: **{len(ft_excluded_rows)}**\n"
+        f"{reasons_md}\n"
+        f"- **Studies included in review: {studies_included}**\n"
+    )
+
+    return PrismaFlowReport(
+        review_id=review_id,
+        review_title=review_title,
+        records_by_source=records_by_source,
+        total_identified=total_identified,
+        duplicates_removed=duplicates_removed,
+        records_screened=records_screened,
+        records_excluded_tiab=records_excluded_tiab,
+        records_pending_tiab=records_pending_tiab,
+        reports_sought_for_retrieval=reports_sought,
+        reports_not_retrieved=reports_not_retrieved,
+        reports_assessed_for_eligibility=reports_assessed,
+        reports_excluded_fulltext_total=len(ft_excluded_rows),
+        reports_excluded_fulltext_by_reason=dict(reasons_counter.most_common()),
+        studies_included=studies_included,
+        markdown=markdown,
+    )
