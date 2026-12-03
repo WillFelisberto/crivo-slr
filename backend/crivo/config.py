@@ -1,0 +1,96 @@
+"""Runtime configuration for Crivo (local Antigravity mode and Docker multi-user mode)."""
+
+from __future__ import annotations
+
+import os
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DATA_DIR = DEFAULT_REPO_ROOT / "data"
+
+AGENT_USER_ID = "user_agent_antigravity"
+AGENT_USERNAME = "agent:antigravity"
+AGENT_EMAIL = "antigravity@crivo.agent"
+AGENT_DISPLAY_NAME = "Antigravity (AI Reviewer)"
+
+LOCAL_OWNER_DEFAULT_ID = "user_local_owner"
+
+
+def _resolve_jwt_secret(data_dir: Path, explicit_secret: str | None = None) -> str:
+    """Resolve JWT signing key from argument, env var, or persistent local file (>=32 bytes)."""
+    candidate = (explicit_secret or os.getenv("CRIVO_JWT_SECRET") or "").strip()
+    if candidate:
+        if len(candidate.encode("utf-8")) < 32:
+            # Pad deterministically only if user supplied a short dev secret to satisfy RFC 7518 HS256 >= 256-bit key
+            return candidate.ljust(32, "0")
+        return candidate
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    secret_file = data_dir / ".jwt_secret"
+    if secret_file.exists():
+        stored = secret_file.read_text(encoding="utf-8").strip()
+        if len(stored.encode("utf-8")) >= 32:
+            return stored
+
+    generated = secrets.token_hex(32)
+    secret_file.write_text(generated, encoding="utf-8")
+    return generated
+
+
+@dataclass(frozen=True, slots=True)
+class CrivoSettings:
+    """Immutable configuration container for database, storage, JWT, and bootstrap accounts."""
+
+    data_dir: Path
+    db_path: Path
+    pdfs_dir: Path
+    jwt_secret: str
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
+    owner_username: str = "owner"
+    owner_email: str = "owner@crivo.local"
+    owner_display_name: str = "Local Owner"
+    owner_password: str = "crivo-local-owner"
+
+    @classmethod
+    def from_env(
+        cls,
+        *,
+        data_dir: Path | str | None = None,
+        db_path: Path | str | None = None,
+        jwt_secret: str | None = None,
+        jwt_expire_minutes: int | None = None,
+    ) -> CrivoSettings:
+        resolved_data_dir = Path(
+            data_dir or os.getenv("CRIVO_DATA_DIR") or DEFAULT_DATA_DIR
+        ).resolve()
+        resolved_data_dir.mkdir(parents=True, exist_ok=True)
+
+        resolved_db_path = Path(
+            db_path or os.getenv("CRIVO_DB_PATH") or (resolved_data_dir / "crivo.db")
+        ).resolve()
+        resolved_db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        resolved_pdfs_dir = (resolved_data_dir / "pdfs").resolve()
+        resolved_pdfs_dir.mkdir(parents=True, exist_ok=True)
+
+        expire_minutes = (
+            jwt_expire_minutes
+            if jwt_expire_minutes is not None
+            else int(os.getenv("CRIVO_JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
+        )
+
+        return cls(
+            data_dir=resolved_data_dir,
+            db_path=resolved_db_path,
+            pdfs_dir=resolved_pdfs_dir,
+            jwt_secret=_resolve_jwt_secret(resolved_data_dir, jwt_secret),
+            jwt_algorithm=os.getenv("CRIVO_JWT_ALGORITHM", "HS256"),
+            jwt_expire_minutes=expire_minutes,
+            owner_username=os.getenv("CRIVO_OWNER_USERNAME", "owner").strip(),
+            owner_email=os.getenv("CRIVO_OWNER_EMAIL", "owner@crivo.local").strip(),
+            owner_display_name=os.getenv("CRIVO_OWNER_DISPLAY_NAME", "Local Owner").strip(),
+            owner_password=os.getenv("CRIVO_OWNER_PASSWORD", "crivo-local-owner"),
+        )

@@ -1,0 +1,358 @@
+"""SQLite WAL connection manager, full 10-table relational schema, and audit logging."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from crivo.models import AuditLogEntry
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    is_system_agent INTEGER NOT NULL DEFAULT 0 CHECK (is_system_agent IN (0, 1)),
+    is_local_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_local_owner IN (0, 1)),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    framework TEXT NOT NULL DEFAULT 'PICO'
+        CHECK (framework IN ('PICO', 'PICOC', 'PECO', 'SPIDER', 'FREE')),
+    framework_data TEXT NOT NULL DEFAULT '{}',
+    research_questions TEXT NOT NULL DEFAULT '[]',
+    inclusion_criteria TEXT NOT NULL DEFAULT '[]',
+    exclusion_criteria TEXT NOT NULL DEFAULT '[]',
+    exclusion_reasons TEXT NOT NULL DEFAULT '[]',
+    labels_catalog TEXT NOT NULL DEFAULT '[]',
+    keywords_include TEXT NOT NULL DEFAULT '[]',
+    keywords_exclude TEXT NOT NULL DEFAULT '[]',
+    blind_mode INTEGER NOT NULL DEFAULT 1 CHECK (blind_mode IN (0, 1)),
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_members (
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'collaborator', 'reviewer', 'viewer')),
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (review_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS search_batches (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    source_name TEXT NOT NULL,
+    search_query TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    file_format TEXT NOT NULL DEFAULT '',
+    records_imported INTEGER NOT NULL DEFAULT 0 CHECK (records_imported >= 0),
+    created_by TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS articles (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    batch_id TEXT REFERENCES search_batches(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL DEFAULT '',
+    abstract TEXT NOT NULL DEFAULT '',
+    authors TEXT NOT NULL DEFAULT '[]',
+    year INTEGER,
+    journal TEXT NOT NULL DEFAULT '',
+    volume TEXT NOT NULL DEFAULT '',
+    issue TEXT NOT NULL DEFAULT '',
+    pages TEXT NOT NULL DEFAULT '',
+    doi TEXT,
+    pmid TEXT,
+    arxiv_id TEXT,
+    url TEXT NOT NULL DEFAULT '',
+    language TEXT NOT NULL DEFAULT '',
+    publication_type TEXT NOT NULL DEFAULT '',
+    keywords TEXT NOT NULL DEFAULT '[]',
+    raw_payload TEXT NOT NULL DEFAULT '{}',
+    dedup_status TEXT NOT NULL DEFAULT 'unique'
+        CHECK (dedup_status IN ('unique', 'pending_duplicate', 'resolved_duplicate', 'not_duplicate')),
+    duplicate_of_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+    duplicate_similarity REAL,
+    ai_rating REAL CHECK (ai_rating IS NULL OR (ai_rating >= 0.5 AND ai_rating <= 5.0)),
+    stage TEXT NOT NULL DEFAULT 'screening'
+        CHECK (stage IN ('screening', 'fulltext', 'included', 'excluded')),
+    consensus_tiab TEXT NOT NULL DEFAULT 'undecided'
+        CHECK (consensus_tiab IN ('undecided', 'include', 'exclude', 'maybe')),
+    consensus_fulltext TEXT NOT NULL DEFAULT 'undecided'
+        CHECK (consensus_fulltext IN ('undecided', 'include', 'exclude')),
+    consensus_exclusion_reason TEXT,
+    labels TEXT NOT NULL DEFAULT '[]',
+    pdf_status TEXT NOT NULL DEFAULT 'none'
+        CHECK (pdf_status IN ('none', 'uploaded', 'not_retrieved')),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS screening_decisions (
+    id TEXT PRIMARY KEY,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+    decision TEXT NOT NULL CHECK (decision IN ('include', 'exclude', 'maybe')),
+    exclusion_reason TEXT,
+    criteria_checks TEXT NOT NULL DEFAULT '{}',
+    labels TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    evidence_quote TEXT NOT NULL DEFAULT '',
+    evidence_page INTEGER,
+    updated_at TEXT NOT NULL,
+    UNIQUE (article_id, user_id, stage)
+);
+
+CREATE TABLE IF NOT EXISTS article_pdfs (
+    id TEXT PRIMARY KEY,
+    article_id TEXT NOT NULL UNIQUE REFERENCES articles(id) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    original_filename TEXT NOT NULL,
+    source TEXT NOT NULL
+        CHECK (source IN ('upload', 'unpaywall', 'openalex', 'europepmc', 'arxiv')),
+    page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+    extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS extraction_schemas (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL UNIQUE REFERENCES reviews(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS extractions (
+    id TEXT PRIMARY KEY,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    is_consensus INTEGER NOT NULL DEFAULT 0 CHECK (is_consensus IN (0, 1)),
+    values_json TEXT NOT NULL DEFAULT '{}',
+    quality_total_score REAL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (article_id, user_id, is_consensus)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    review_id TEXT REFERENCES reviews(id) ON DELETE CASCADE,
+    user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
+CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
+CREATE INDEX IF NOT EXISTS idx_articles_review_dedup ON articles(review_id, dedup_status);
+CREATE INDEX IF NOT EXISTS idx_articles_review_doi ON articles(review_id, doi);
+CREATE INDEX IF NOT EXISTS idx_articles_review_pmid ON articles(review_id, pmid);
+CREATE INDEX IF NOT EXISTS idx_articles_review_rating ON articles(review_id, ai_rating DESC);
+CREATE INDEX IF NOT EXISTS idx_decisions_review_stage ON screening_decisions(review_id, stage);
+CREATE INDEX IF NOT EXISTS idx_decisions_article_user ON screening_decisions(article_id, user_id, stage);
+CREATE INDEX IF NOT EXISTS idx_extractions_review_article ON extractions(review_id, article_id);
+CREATE INDEX IF NOT EXISTS idx_audit_log_review_created ON audit_log(review_id, created_at DESC);
+"""
+
+EXPECTED_TABLES: frozenset[str] = frozenset(
+    {
+        "users",
+        "reviews",
+        "review_members",
+        "search_batches",
+        "articles",
+        "screening_decisions",
+        "article_pdfs",
+        "extraction_schemas",
+        "extractions",
+        "audit_log",
+    }
+)
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp in ISO-8601 format."""
+    return datetime.now(UTC).isoformat()
+
+
+def new_id() -> str:
+    """Generate a random UUIDv4 string identifier."""
+    return str(uuid.uuid4())
+
+
+def json_dumps(value: Any) -> str:
+    """Serialize Python structures to compact UTF-8 JSON."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def json_loads(raw: str | None, default: Any = None) -> Any:
+    """Parse JSON column safely, returning default when empty."""
+    if not raw:
+        return default
+    return json.loads(raw)
+
+
+class Database:
+    """Concurrent-safe SQLite database manager configured in WAL mode."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _open_raw_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=5.0,
+            isolation_level="DEFERRED",
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA busy_timeout = 5000;")
+        return conn
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield a WAL-enabled connection that commits on exit, rolls back on error, and closes."""
+        conn = self._open_raw_connection()
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        """Create all 10 tables and indexes idempotently with WAL mode active."""
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+            # Re-assert foreign_keys after executescript (SQLite resets transaction state in scripts)
+            conn.execute("PRAGMA foreign_keys = ON;")
+
+    def get_pragmas(self) -> dict[str, Any]:
+        """Inspect active SQLite connection pragmas (used in health checks and tests)."""
+        with self.connect() as conn:
+            journal_mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+            foreign_keys = conn.execute("PRAGMA foreign_keys;").fetchone()[0]
+            busy_timeout = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+            return {
+                "journal_mode": str(journal_mode).lower(),
+                "foreign_keys": int(foreign_keys),
+                "busy_timeout": int(busy_timeout),
+            }
+
+    def list_tables(self) -> set[str]:
+        """Return user-defined table names present in the SQLite catalog."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';"
+            ).fetchall()
+            return {str(row["name"]) for row in rows}
+
+    @staticmethod
+    def record_audit(
+        conn: sqlite3.Connection,
+        *,
+        action: str,
+        target_type: str,
+        target_id: str,
+        user_id: str | None = None,
+        review_id: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> AuditLogEntry:
+        """Append an immutable audit log record inside an active DB transaction."""
+        entry_id = new_id()
+        created_at = utc_now_iso()
+        payload = details or {}
+        conn.execute(
+            """
+            INSERT INTO audit_log (
+                id, review_id, user_id, action, target_type, target_id, details_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry_id,
+                review_id,
+                user_id,
+                action,
+                target_type,
+                target_id,
+                json_dumps(payload),
+                created_at,
+            ),
+        )
+        return AuditLogEntry(
+            id=entry_id,
+            review_id=review_id,
+            user_id=user_id,
+            action=action,
+            target_type=target_type,
+            target_id=target_id,
+            details=payload,
+            created_at=created_at,
+        )
+
+    def list_audit_logs(
+        self, *, review_id: str | None = None, limit: int = 100
+    ) -> list[AuditLogEntry]:
+        """Retrieve recent audit log entries (optionally scoped to a single review)."""
+        with self.connect() as conn:
+            if review_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM audit_log
+                    WHERE review_id = ?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (review_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM audit_log
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [
+            AuditLogEntry(
+                id=row["id"],
+                review_id=row["review_id"],
+                user_id=row["user_id"],
+                action=row["action"],
+                target_type=row["target_type"],
+                target_id=row["target_id"],
+                details=json_loads(row["details_json"], default={}),
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
