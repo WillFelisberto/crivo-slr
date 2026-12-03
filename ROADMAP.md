@@ -6,7 +6,7 @@ O desenvolvimento do **Crivo** está dividido em **10 Subtasks** incrementais e 
   - Estrutura inicial, licença MIT, repositório GitHub e criação das issues/subtasks.
 - [x] **Subtask 1 — Banco SQLite (WAL) + Autenticação JWT & Equipes**
   - Setup `uv` no `backend/`, schema relacional completo em modo `WAL`, autenticação `bcrypt` + `PyJWT`, bootstrap da conta `Owner` local, convites/papéis (`Owner`, `Collaborator`, `Reviewer`, `Viewer`, `agent:antigravity`) e testes `pytest`.
-- [ ] **Subtask 2 — Revisões, Protocolo Multidisciplinar (PICO/PICOC/RQs) & Critérios**
+- [x] **Subtask 2 — Revisões, Protocolo Multidisciplinar (PICO/PICOC/RQs) & Critérios**
   - CRUD de revisões, templates de protocolo (`PICO`, `PICOC`, `PECO`, `SPIDER`), Questões de Pesquisa (`RQ`), Critérios `CI`/`CE`, Motivos de Exclusão, Labels e listas de palavras-chave.
 - [ ] **Subtask 3 — Importadores Multi-Formato & Desduplicação Inteligente**
   - Parsers `.ris`, `.bib`, `.enw`, `.nbib` e `.csv` com lotes de busca (*Search Batches*), motor de desduplicação `DOI`/`PMID` + `rapidfuzz`, *Auto-Resolver* e resolução manual lado a lado.

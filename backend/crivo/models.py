@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class ReviewRole(StrEnum):
@@ -30,6 +30,64 @@ class ProtocolFramework(StrEnum):
     PECO = "PECO"
     SPIDER = "SPIDER"
     FREE = "FREE"
+
+
+FRAMEWORK_DIMENSIONS: dict[ProtocolFramework, tuple[tuple[str, str, str], ...]] = {
+    ProtocolFramework.PICO: (
+        ("population", "Population (P)", "purple"),
+        ("intervention", "Intervention (I)", "blue"),
+        ("comparison", "Comparison (C)", "amber"),
+        ("outcome", "Outcome (O)", "emerald"),
+    ),
+    ProtocolFramework.PICOC: (
+        ("population", "Population (P)", "purple"),
+        ("intervention", "Intervention (I)", "blue"),
+        ("comparison", "Comparison (C)", "amber"),
+        ("outcome", "Outcome (O)", "emerald"),
+        ("context", "Context (C)", "cyan"),
+    ),
+    ProtocolFramework.PECO: (
+        ("population", "Population (P)", "purple"),
+        ("exposure", "Exposure (E)", "blue"),
+        ("comparison", "Comparator (C)", "amber"),
+        ("outcome", "Outcome (O)", "emerald"),
+    ),
+    ProtocolFramework.SPIDER: (
+        ("sample", "Sample (S)", "purple"),
+        ("phenomenon_of_interest", "Phenomenon of Interest (PI)", "blue"),
+        ("design", "Design (D)", "amber"),
+        ("evaluation", "Evaluation (E)", "emerald"),
+        ("research_type", "Research Type (R)", "cyan"),
+    ),
+    ProtocolFramework.FREE: (),
+}
+
+DEFAULT_EXCLUSION_REASONS: tuple[str, ...] = (
+    "Wrong population",
+    "Wrong intervention / method",
+    "Wrong outcome",
+    "Wrong study design",
+    "Out of scope",
+    "Secondary study / review",
+    "No empirical evaluation",
+    "Wrong publication type",
+    "Foreign language",
+)
+
+
+def deduplicate_clean_strings(items: list[str]) -> list[str]:
+    """Strip whitespace, discard empties, and deduplicate case-insensitively while preserving order."""
+    seen: set[str] = set()
+    result: list[str] = []
+    for raw in items:
+        cleaned = str(raw).strip()
+        if not cleaned:
+            continue
+        lowered = cleaned.casefold()
+        if lowered not in seen:
+            seen.add(lowered)
+            result.append(cleaned)
+    return result
 
 
 class DedupStatus(StrEnum):
@@ -76,6 +134,11 @@ class PdfSource(StrEnum):
     OPENALEX = "openalex"
     EUROPEPMC = "europepmc"
     ARXIV = "arxiv"
+
+
+# -----------------------------------------------------------------------------
+# User, Auth & RBAC Models
+# -----------------------------------------------------------------------------
 
 
 class UserPublic(BaseModel):
@@ -177,3 +240,339 @@ class AuditLogEntry(BaseModel):
     target_id: str
     details: dict[str, Any] = Field(default_factory=dict)
     created_at: str
+
+
+# -----------------------------------------------------------------------------
+# Protocol & Review Domain Models (Subtask 2)
+# -----------------------------------------------------------------------------
+
+
+class FrameworkDimension(BaseModel):
+    """Single dimension of PICO / PICOC / PECO / SPIDER / FREE with highlight terms."""
+
+    model_config = ConfigDict(frozen=True)
+
+    label: str = ""
+    description: str = ""
+    terms: list[str] = Field(default_factory=list)
+    color: str = "purple"
+
+    @field_validator("label", "description", "color")
+    @classmethod
+    def _strip_text(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("terms")
+    @classmethod
+    def _clean_terms(cls, value: list[str]) -> list[str]:
+        return deduplicate_clean_strings(value)
+
+
+def normalize_framework_data(
+    framework: ProtocolFramework,
+    raw_data: dict[str, Any] | None,
+) -> dict[str, FrameworkDimension]:
+    """Normalize raw dict/strings into structured FrameworkDimension entries for the chosen framework."""
+    source = raw_data or {}
+    canonical = FRAMEWORK_DIMENSIONS[framework]
+    canonical_map = {key: (label, color) for key, label, color in canonical}
+    palette = ("purple", "blue", "amber", "emerald", "cyan", "indigo")
+
+    normalized: dict[str, FrameworkDimension] = {}
+
+    # Seed canonical dimensions in deterministic order
+    for key, label, default_color in canonical:
+        val = source.get(key)
+        if isinstance(val, FrameworkDimension):
+            normalized[key] = FrameworkDimension(
+                label=val.label or label,
+                description=val.description,
+                terms=val.terms,
+                color=val.color or default_color,
+            )
+        elif isinstance(val, str):
+            normalized[key] = FrameworkDimension(
+                label=label,
+                description=val,
+                terms=[],
+                color=default_color,
+            )
+        elif isinstance(val, dict):
+            normalized[key] = FrameworkDimension(
+                label=str(val.get("label") or label),
+                description=str(val.get("description") or ""),
+                terms=list(val.get("terms") or []),
+                color=str(val.get("color") or default_color),
+            )
+        else:
+            normalized[key] = FrameworkDimension(
+                label=label,
+                description="",
+                terms=[],
+                color=default_color,
+            )
+
+    # Preserve custom dimensions (always allowed in FREE, and preserved if explicitly supplied)
+    extra_idx = len(normalized)
+    for raw_key, val in source.items():
+        key = str(raw_key).strip()
+        if not key or key in canonical_map:
+            continue
+        fallback_color = palette[extra_idx % len(palette)]
+        extra_idx += 1
+        default_label = key.replace("_", " ").title()
+        if isinstance(val, FrameworkDimension):
+            normalized[key] = FrameworkDimension(
+                label=val.label or default_label,
+                description=val.description,
+                terms=val.terms,
+                color=val.color or fallback_color,
+            )
+        elif isinstance(val, str):
+            normalized[key] = FrameworkDimension(
+                label=default_label,
+                description=val,
+                terms=[],
+                color=fallback_color,
+            )
+        elif isinstance(val, dict):
+            normalized[key] = FrameworkDimension(
+                label=str(val.get("label") or default_label),
+                description=str(val.get("description") or ""),
+                terms=list(val.get("terms") or []),
+                color=str(val.get("color") or fallback_color),
+            )
+
+    return normalized
+
+
+class ResearchQuestion(BaseModel):
+    """Research Question (RQ-1..RQ-n) supporting Kitchenham & Scoping Reviews."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = ""
+    question: str = Field(min_length=1, max_length=2000)
+    motivation: str = Field(default="", max_length=2000)
+
+    @field_validator("id", "question", "motivation")
+    @classmethod
+    def _strip_fields(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("question")
+    @classmethod
+    def _ensure_non_empty_question(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Research question text cannot be empty.")
+        return value
+
+
+class CriterionItem(BaseModel):
+    """Numbered Inclusion (`CI-1..n`) or Exclusion (`CE-1..n`) criterion."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code: str = ""
+    text: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("code", "text")
+    @classmethod
+    def _strip_fields(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("text")
+    @classmethod
+    def _ensure_non_empty_text(cls, value: str) -> str:
+        if not value:
+            raise ValueError("Criterion text cannot be empty.")
+        return value
+
+
+def normalize_research_questions(items: list[ResearchQuestion | dict[str, Any]]) -> list[ResearchQuestion]:
+    """Ensure every RQ has a clean unique ID (`RQ-1`, `RQ-2`, ...)."""
+    parsed = [
+        item if isinstance(item, ResearchQuestion) else ResearchQuestion.model_validate(item)
+        for item in items
+    ]
+    seen_ids: set[str] = set()
+    normalized: list[ResearchQuestion] = []
+    for idx, rq in enumerate(parsed, start=1):
+        rq_id = rq.id.upper() if rq.id else f"RQ-{idx}"
+        if rq_id.casefold() in seen_ids:
+            raise ValueError(f"Duplicate research question ID '{rq_id}'.")
+        seen_ids.add(rq_id.casefold())
+        normalized.append(
+            ResearchQuestion(id=rq_id, question=rq.question, motivation=rq.motivation)
+        )
+    return normalized
+
+
+def normalize_criteria(
+    items: list[CriterionItem | dict[str, Any]],
+    *,
+    prefix: str,
+) -> list[CriterionItem]:
+    """Ensure every criterion has a unique code (`CI-1..n` or `CE-1..n`)."""
+    parsed = [
+        item if isinstance(item, CriterionItem) else CriterionItem.model_validate(item)
+        for item in items
+    ]
+    seen_codes: set[str] = set()
+    normalized: list[CriterionItem] = []
+    for idx, crit in enumerate(parsed, start=1):
+        code = crit.code.upper() if crit.code else f"{prefix}-{idx}"
+        if code.casefold() in seen_codes:
+            raise ValueError(f"Duplicate criterion code '{code}'.")
+        seen_codes.add(code.casefold())
+        normalized.append(CriterionItem(code=code, text=crit.text))
+    return normalized
+
+
+class ReviewProtocol(BaseModel):
+    """Full structured SLR / Scoping Review protocol."""
+
+    model_config = ConfigDict(frozen=True)
+
+    framework: ProtocolFramework = ProtocolFramework.PICO
+    framework_data: dict[str, FrameworkDimension] = Field(default_factory=dict)
+    research_questions: list[ResearchQuestion] = Field(default_factory=list)
+    inclusion_criteria: list[CriterionItem] = Field(default_factory=list)
+    exclusion_criteria: list[CriterionItem] = Field(default_factory=list)
+    exclusion_reasons: list[str] = Field(default_factory=list)
+    labels_catalog: list[str] = Field(default_factory=list)
+    keywords_include: list[str] = Field(default_factory=list)
+    keywords_exclude: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_cross_criteria_codes(self) -> ReviewProtocol:
+        inc_codes = {c.code.casefold() for c in self.inclusion_criteria}
+        exc_codes = {c.code.casefold() for c in self.exclusion_criteria}
+        overlap = inc_codes & exc_codes
+        if overlap:
+            dup = sorted(overlap)[0].upper()
+            raise ValueError(
+                f"Criterion code '{dup}' cannot appear in both inclusion and exclusion criteria."
+            )
+        return self
+
+
+class HighlightDimensionGroup(BaseModel):
+    """Structured highlight group for Rayyan Workbench `Highlights: ON | OFF`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    label: str
+    color: str
+    terms: list[str]
+
+
+class HighlightConfig(BaseModel):
+    """Complete highlight configuration consumed by the Workbench reader."""
+
+    model_config = ConfigDict(frozen=True)
+
+    framework: ProtocolFramework
+    include_keywords: list[str]
+    exclude_keywords: list[str]
+    dimensions: list[HighlightDimensionGroup]
+
+
+class ReviewCreateRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=300)
+    description: str = Field(default="", max_length=5000)
+    framework: ProtocolFramework = ProtocolFramework.PICO
+    framework_data: dict[str, Any] = Field(default_factory=dict)
+    research_questions: list[ResearchQuestion | dict[str, Any]] = Field(default_factory=list)
+    inclusion_criteria: list[CriterionItem | dict[str, Any]] = Field(default_factory=list)
+    exclusion_criteria: list[CriterionItem | dict[str, Any]] = Field(default_factory=list)
+    exclusion_reasons: list[str] | None = None
+    labels_catalog: list[str] = Field(default_factory=list)
+    keywords_include: list[str] = Field(default_factory=list)
+    keywords_exclude: list[str] = Field(default_factory=list)
+    blind_mode: bool = True
+    attach_agent: bool = True
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Review title must have at least 2 characters.")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def _strip_description(cls, value: str) -> str:
+        return value.strip()
+
+
+class ReviewMetadataUpdateRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=300)
+    description: str | None = Field(default=None, max_length=5000)
+
+    @field_validator("title")
+    @classmethod
+    def _validate_optional_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("Review title must have at least 2 characters.")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def _strip_optional_description(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+
+class ProtocolUpdateRequest(BaseModel):
+    """Partial or complete protocol update payload."""
+
+    framework: ProtocolFramework | None = None
+    framework_data: dict[str, Any] | None = None
+    research_questions: list[ResearchQuestion | dict[str, Any]] | None = None
+    inclusion_criteria: list[CriterionItem | dict[str, Any]] | None = None
+    exclusion_criteria: list[CriterionItem | dict[str, Any]] | None = None
+    exclusion_reasons: list[str] | None = None
+    labels_catalog: list[str] | None = None
+    keywords_include: list[str] | None = None
+    keywords_exclude: list[str] | None = None
+
+
+class ReviewSummary(BaseModel):
+    """Lightweight review card item for Dashboard and `list_reviews`."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str
+    description: str
+    framework: ProtocolFramework
+    blind_mode: bool
+    my_role: ReviewRole
+    member_count: int
+    total_articles: int
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
+class ReviewDetail(BaseModel):
+    """Full review detail including protocol, Blind Mode status, and team members."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str
+    description: str
+    blind_mode: bool
+    my_role: ReviewRole
+    protocol: ReviewProtocol
+    members: list[ReviewMemberInfo]
+    total_articles: int
+    created_by: str
+    created_at: str
+    updated_at: str
