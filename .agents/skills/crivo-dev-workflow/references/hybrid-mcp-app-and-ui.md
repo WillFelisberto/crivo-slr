@@ -76,3 +76,12 @@ Crivo compiles a **single React + TypeScript codebase** that runs on two surface
   }
   ```
 - Single-file UI bundle (`ui://crivo/app.html`, MIME `text/html;profile=mcp-app`) built via `vite-plugin-singlefile` under 10 MiB.
+
+
+## 5. Extended UI, PDF & CI Capabilities (Issues #7–#9, #12)
+
+- **Click-to-Evidence PDF Sync**: clicking any `evidence_quote` / `evidence_page` badge opens the integrated PDF reader directly at `evidence_page` and highlights the quoted passage.
+- **Bulk Table Actions & `?` Shortcuts Cheatsheet**: multi-row selection checkboxes in the Workbench for batch labeling/decisions, `Space` auto-advance/auto-scroll, and `?` modal listing all keyboard shortcuts.
+- **1-Click Agentic Triggers (`app.sendMessage`)**: in Antigravity's side pane (`hostCapabilities.message`), surface buttons to trigger blind AI screening, Open Access PDF search, and structured PDF data extraction directly.
+- **Audit Log Viewer, PRISMA-S, High-Res `.png` Export & Portable Backup**: dedicated Audit Log timeline tab, `.svg` + `<canvas>` `.png` PRISMA 2020 export (including the *Citation searching / Snowballing* branch), PRISMA-S Markdown/CSV export, and `.crivo.json`/`.zip` backup/restore.
+- **GitHub Actions CI (`.github/workflows/ci.yml`)**: automated `uv run pytest` + `tsc -b` + Vite Web & MCP singlefile builds on push/PR.

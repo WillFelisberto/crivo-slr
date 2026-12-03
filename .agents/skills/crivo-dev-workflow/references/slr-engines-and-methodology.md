@@ -65,3 +65,15 @@ Built-in 1-click schema templates:
   - *Identification*: records per `search_batch` (`databases`), total identified, duplicates removed (`resolved_duplicate`).
   - *Screening*: records screened (`unique` + `not_duplicate`), records excluded at Title/Abstract (`consensus_tiab = 'exclude'`), reports sought for retrieval (`stage IN ('fulltext', 'included', 'excluded')` post-TIAB include), reports not retrieved (`pdf_status = 'not_retrieved'`).
   - *Eligibility & Included*: reports assessed for eligibility, full-text reports excluded **grouped by `consensus_exclusion_reason`**, total studies included in review (`stage = 'included'`).
+
+
+## 7. Extended Methodological Parity (Issues #5, #11 & #12)
+
+- **Bulk PDF Auto-Matcher (`pdf_manager.py`)**: matches multi-file PDF uploads automatically via normalized `DOI`/`PMID`/`arXiv` extracted from PDF text/filename, falling back to `rapidfuzz` title similarity (`>= 0.85`).
+- **Evidence Page Auto-Locator (`pdf_manager.py`)**: locates exact 1-based `evidence_page` inside `extracted_pages_json` whenever an `evidence_quote` is submitted, powering *Click-to-Evidence* PDF jumping in the UI.
+- **4 Built-in Extraction & Quality Templates (`extraction.py`)**: Standard SLR Matrix (`slr_matrix`), Kitchenham SE Checklist (`kitchenham_qa`), Cochrane RoB 2 (`cochrane_rob2`), and **Newcastle-Ottawa Scale (`newcastle_ottawa`, 0–9★)**, plus `.csv`/`.json` Extraction Matrix export.
+- **XML Parser, Snowballing, Quorum/Pilot, PRISMA-S & Backup (Subtask 5B / Issue #11)**:
+  - `.xml` parser for PubMed XML and EndNote XML.
+  - OpenAlex *backward* (referenced works) and *forward* (citing works) *Snowballing* tracked under PRISMA 2020's *Identification via other methods (Citation searching)* branch.
+  - Configurable `required_reviewers` quorum (e.g., 2 votes settle consensus on 3+ member teams, with 3rd reviewer acting as *Tie-Breaker*) and reproducible `Calibration Sample` pilot batches.
+  - Automatic **PRISMA-S** search strategy appendix table and full portable `.crivo.json` / `.zip` Review Backup & Restore.

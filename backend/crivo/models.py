@@ -1004,3 +1004,199 @@ class PrismaFlowReport(BaseModel):
     reports_excluded_fulltext_by_reason: dict[str, int]
     studies_included: int
     markdown: str
+
+
+# -----------------------------------------------------------------------------
+# Full-Text PDF, Open Access, Dynamic Extraction & Quality Models (Subtask 5)
+# -----------------------------------------------------------------------------
+
+
+class PdfPageText(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    page: int = Field(ge=1)
+    text: str
+
+
+class ArticlePdfInfo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    article_id: str
+    original_filename: str
+    source: PdfSource
+    page_count: int
+    created_at: str
+
+
+class ArticleFullTextResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    title: str
+    original_filename: str
+    source: PdfSource
+    page_count: int
+    pages: list[PdfPageText]
+
+
+class EvidenceLocationMatch(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    found: bool
+    page: int | None = None
+    matched_snippet: str = ""
+
+
+class BulkPdfMatchEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    filename: str
+    article_id: str
+    article_title: str
+    match_method: Literal["exact_doi", "exact_pmid", "exact_arxiv", "fuzzy_title"]
+    confidence: float
+
+
+class BulkPdfUnmatchedEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    filename: str
+    reason: str
+
+
+class BulkPdfUploadReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    total_files: int
+    matched_count: int
+    matched: list[BulkPdfMatchEntry]
+    unmatched: list[BulkPdfUnmatchedEntry]
+
+
+class OpenAccessItemResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    title: str
+    status: Literal["downloaded", "already_uploaded", "not_found", "error"]
+    source: PdfSource | None = None
+    detail: str = ""
+
+
+class OpenAccessFetchReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    attempted_count: int
+    downloaded_count: int
+    already_uploaded_count: int
+    not_found_count: int
+    results: list[OpenAccessItemResult]
+
+
+class ExtractionFieldType(StrEnum):
+    TEXT = "text"
+    TEXTAREA = "textarea"
+    NUMBER = "number"
+    SELECT = "select"
+    MULTI_SELECT = "multi_select"
+    BOOLEAN = "boolean"
+
+
+class ExtractionSectionType(StrEnum):
+    EXTRACTION = "extraction"
+    QUALITY = "quality"
+
+
+class ExtractionTemplateId(StrEnum):
+    SLR_MATRIX = "slr_matrix"
+    KITCHENHAM_QA = "kitchenham_qa"
+    COCHRANE_ROB2 = "cochrane_rob2"
+    NEWCASTLE_OTTAWA = "newcastle_ottawa"
+
+
+class ExtractionFieldDef(BaseModel):
+    """Single field definition in a review's dynamic Extraction & Quality form."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str = Field(min_length=1, max_length=80)
+    label: str = Field(min_length=1, max_length=300)
+    section: ExtractionSectionType = ExtractionSectionType.EXTRACTION
+    field_type: ExtractionFieldType = ExtractionFieldType.TEXTAREA
+    description: str = Field(default="", max_length=1000)
+    required: bool = False
+    options: list[str] = Field(default_factory=list)
+    option_scores: dict[str, float] = Field(default_factory=dict)
+
+    @field_validator("id", "label", "description")
+    @classmethod
+    def _clean_str(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("options")
+    @classmethod
+    def _clean_opts(cls, value: list[str]) -> list[str]:
+        return deduplicate_clean_strings(value)
+
+
+class ExtractionSchemaRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    version: int
+    fields: list[ExtractionFieldDef]
+    max_quality_score: float
+    updated_at: str
+
+
+class ExtractionFieldValue(BaseModel):
+    """Extracted datum with verbatim quote and 1-based PDF page provenance."""
+
+    model_config = ConfigDict(frozen=True)
+
+    value: Any = None
+    evidence_quote: str = Field(default="", max_length=5000)
+    evidence_page: int | None = Field(default=None, ge=1)
+    notes: str = Field(default="", max_length=5000)
+
+    @field_validator("evidence_quote", "notes")
+    @classmethod
+    def _strip_txt(cls, value: str) -> str:
+        return value.strip()
+
+
+class ExtractionRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    article_id: str
+    review_id: str
+    user_id: str
+    username: str
+    display_name: str
+    is_system_agent: bool
+    is_consensus: bool
+    values: dict[str, ExtractionFieldValue]
+    quality_total_score: float | None = None
+    updated_at: str
+
+
+class ArticleExtractionsView(BaseModel):
+    """
+    Blind-aware view of structured extractions for an article.
+    While `blind_mode == True`, `peer_extractions` is `[]` and `consensus_extraction` is `None`.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    review_id: str
+    blind_mode: bool
+    schema_def: ExtractionSchemaRecord | None = None
+    my_extraction: ExtractionRecord | None = None
+    peer_extractions: list[ExtractionRecord] = Field(default_factory=list)
+    consensus_extraction: ExtractionRecord | None = None

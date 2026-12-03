@@ -31,10 +31,14 @@ from crivo.dedup import (
 )
 from crivo.models import (
     DEFAULT_EXCLUSION_REASONS,
+    ArticleExtractionsView,
+    ArticleFullTextResponse,
     ArticleInput,
+    ArticlePdfInfo,
     ArticleRecord,
     ArticleScreeningView,
     ArticleStage,
+    BulkPdfUploadReport,
     ComputeRatingsReport,
     ConflictItem,
     ConsensusValue,
@@ -43,11 +47,18 @@ from crivo.models import (
     DeduplicationReport,
     DedupStatus,
     DuplicatePairItem,
+    EvidenceLocationMatch,
+    ExtractionFieldDef,
+    ExtractionRecord,
+    ExtractionSchemaRecord,
+    ExtractionTemplateId,
     FrameworkDimension,
     HighlightConfig,
     HighlightDimensionGroup,
     ImportBatchResult,
     InterRaterStatsResponse,
+    OpenAccessFetchReport,
+    PdfSource,
     PdfStatus,
     Permission,
     PrismaFlowReport,
@@ -73,7 +84,23 @@ from crivo.models import (
     normalize_framework_data,
     normalize_research_questions,
 )
+from crivo.extraction import (
+    apply_templates_to_review,
+    build_article_extractions_view,
+    get_review_extraction_schema,
+    render_extraction_matrix_export,
+    save_review_extraction_schema,
+    upsert_extraction_record,
+)
 from crivo.parsers import export_bibtex, export_csv, export_ris, parse_references
+from crivo.pdf_manager import (
+    attach_pdf_to_article,
+    bulk_match_and_attach_pdfs,
+    fetch_open_access_pdfs_for_review,
+    get_article_pdf_file_info,
+    locate_quote_for_article,
+    read_article_fulltext,
+)
 from crivo.ratings import compute_review_ratings
 
 
@@ -1458,6 +1485,11 @@ class CrivoService:
                 raise ValidationError(
                     "Full-text eligibility decisions must be 'include' or 'exclude' (not 'maybe')."
                 )
+            # Click-to-Evidence: auto-resolve PDF page when a quote is given without a page
+            if item.evidence_quote and item.evidence_page is None:
+                loc = locate_quote_for_article(self.db, item.article_id, item.evidence_quote)
+                if loc.found and loc.page is not None:
+                    item = item.model_copy(update={"evidence_page": loc.page})
             parsed_inputs.append(item)
 
         saved_ids: list[str] = []
@@ -2281,3 +2313,234 @@ class CrivoService:
         """Generate live PRISMA 2020 flow counts + Markdown summary."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
         return build_prisma_2020_report(self.db, review_id)
+
+    # -------------------------------------------------------------------------
+    # Full-Text PDF, Bulk Match, Open Access, Extraction & Quality (Subtask 5)
+    # -------------------------------------------------------------------------
+
+    def upload_article_pdf(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        filename: str,
+        pdf_bytes: bytes,
+        source: PdfSource = PdfSource.UPLOAD,
+    ) -> ArticlePdfInfo:
+        """Attach a PDF to a specific article and extract paginated text via PyMuPDF."""
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        return attach_pdf_to_article(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            article_id=article_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            source=source,
+            actor_user_id=caller_user_id,
+        )
+
+    def bulk_upload_pdfs(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        files: list[tuple[str, bytes]],
+    ) -> BulkPdfUploadReport:
+        """Auto-match multiple uploaded PDFs by DOI/PMID/arXiv or fuzzy title and attach them."""
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        return bulk_match_and_attach_pdfs(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            files=files,
+            actor_user_id=caller_user_id,
+        )
+
+    def get_article_fulltext(
+        self,
+        article_id: str,
+        caller_user_id: str,
+        *,
+        pages: list[int] | None = None,
+    ) -> ArticleFullTextResponse:
+        """Return paginated plain text of an attached PDF (requires `VIEW_REVIEW`)."""
+        art = self.get_article(article_id, caller_user_id)
+        self.auth.require_permission(
+            art.review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        return read_article_fulltext(self.db, article_id, pages=pages)
+
+    def get_article_pdf_file(
+        self, article_id: str, caller_user_id: str
+    ) -> tuple[Path, str, PdfSource, int]:
+        """Return `(path, original_filename, source, page_count)` for PDF streaming."""
+        art = self.get_article(article_id, caller_user_id)
+        self.auth.require_permission(
+            art.review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        return get_article_pdf_file_info(self.db, article_id)
+
+    def locate_evidence_quote(
+        self, article_id: str, caller_user_id: str, *, quote: str
+    ) -> EvidenceLocationMatch:
+        """Locate the 1-based PDF page containing `quote` (*Click-to-Evidence* support)."""
+        art = self.get_article(article_id, caller_user_id)
+        self.auth.require_permission(
+            art.review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        return locate_quote_for_article(self.db, article_id, quote)
+
+    def fetch_open_access_pdfs(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_ids: list[str] | None = None,
+        unpaywall_email: str = "crivo@open-slr.org",
+        http_client: Any = None,
+    ) -> OpenAccessFetchReport:
+        """Automatically retrieve free Open Access PDFs across arXiv, Unpaywall, OpenAlex, and Europe PMC."""
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        return fetch_open_access_pdfs_for_review(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            article_ids=article_ids,
+            unpaywall_email=unpaywall_email,
+            http_client=http_client,
+            actor_user_id=caller_user_id,
+        )
+
+    def get_extraction_schema(
+        self, review_id: str, caller_user_id: str
+    ) -> ExtractionSchemaRecord | None:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return get_review_extraction_schema(self.db, review_id)
+
+    def save_extraction_schema(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        fields: list[ExtractionFieldDef | dict[str, Any]],
+    ) -> ExtractionSchemaRecord:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.EDIT_PROTOCOL
+        )
+        return save_review_extraction_schema(
+            self.db,
+            review_id,
+            fields=fields,
+            actor_user_id=caller_user_id,
+        )
+
+    def apply_extraction_templates(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        templates: list[ExtractionTemplateId | str],
+        append_to_existing: bool = False,
+    ) -> ExtractionSchemaRecord:
+        """Apply 1-click extraction/quality templates (`slr_matrix`, `kitchenham_qa`, `cochrane_rob2`, `newcastle_ottawa`)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.EDIT_PROTOCOL
+        )
+        return apply_templates_to_review(
+            self.db,
+            review_id,
+            templates=templates,
+            append_to_existing=append_to_existing,
+            actor_user_id=caller_user_id,
+        )
+
+    def submit_extraction(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        values: dict[str, Any],
+    ) -> ExtractionRecord:
+        """Submit blind-isolated structured data extraction + quality scores for `caller_user_id`."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return upsert_extraction_record(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            user_id=caller_user_id,
+            values=values,
+            is_consensus=False,
+        )
+
+    def save_consensus_extraction(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        values: dict[str, Any],
+    ) -> ExtractionRecord:
+        """Save final consolidated consensus extraction (requires `owner` role and `blind_mode == False`)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.TOGGLE_BLIND_AND_RESOLVE
+        )
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Turn Blind Mode OFF before consolidating consensus extractions.",
+                code="blind_mode_active",
+            )
+        return upsert_extraction_record(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            user_id=caller_user_id,
+            values=values,
+            is_consensus=True,
+        )
+
+    def get_article_extractions(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+    ) -> ArticleExtractionsView:
+        """Return blind-aware extractions for an article (hiding peer & consensus rows while `blind_mode == True`)."""
+        review = self.get_review(review_id, caller_user_id)
+        return build_article_extractions_view(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            caller_user_id=caller_user_id,
+            blind_mode=review.blind_mode,
+        )
+
+    def export_extraction_matrix(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        export_format: Literal["csv", "json"] = "csv",
+        consensus_only: bool = False,
+    ) -> str:
+        """Export structured Data Extraction + Quality matrix in `.csv` or `.json` (strictly Blind-safe)."""
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode and consensus_only:
+            raise PermissionDeniedError(
+                "Consensus matrix export is unavailable while Blind Mode is ON.",
+                code="blind_mode_active",
+            )
+        return render_extraction_matrix_export(
+            self.db,
+            review_id=review_id,
+            caller_user_id=caller_user_id,
+            blind_mode=review.blind_mode,
+            export_format=export_format,
+            consensus_only=consensus_only,
+        )
