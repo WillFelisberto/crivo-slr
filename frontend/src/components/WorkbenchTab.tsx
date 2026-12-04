@@ -139,6 +139,35 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('crivo_wb_sidebar_w'));
+      return saved >= 190 && saved <= 420 ? saved : 256;
+    } catch {
+      return 256;
+    }
+  });
+  const [tableHeight, setTableHeight] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('crivo_wb_table_h'));
+      return saved >= 140 && saved <= 560 ? saved : 240;
+    } catch {
+      return 240;
+    }
+  });
+  const [verticalSplitPct, setVerticalSplitPct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('crivo_wb_split_pct'));
+      return saved >= 26 && saved <= 68 ? saved : 42;
+    } catch {
+      return 42;
+    }
+  });
+  const [activeDrag, setActiveDrag] = useState<'sidebar' | 'horizontal' | 'vertical' | null>(
+    null
+  );
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
 
@@ -158,6 +187,46 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const notesInputRef = useRef<HTMLTextAreaElement | null>(null);
   const bulkPdfInputRef = useRef<HTMLInputElement | null>(null);
   const singlePdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!activeDrag) return;
+    const onPointerMove = (ev: PointerEvent) => {
+      if (activeDrag === 'sidebar') {
+        const next = Math.min(420, Math.max(190, Math.round(ev.clientX - 16)));
+        setSidebarWidth(next);
+      } else if (activeDrag === 'horizontal' && splitContainerRef.current) {
+        const rect = splitContainerRef.current.getBoundingClientRect();
+        const next = Math.min(560, Math.max(140, Math.round(ev.clientY - rect.top)));
+        setTableHeight(next);
+      } else if (activeDrag === 'vertical' && splitContainerRef.current) {
+        const rect = splitContainerRef.current.getBoundingClientRect();
+        if (rect.width > 0) {
+          const pct = Math.min(68, Math.max(26, Math.round(((ev.clientX - rect.left) / rect.width) * 100)));
+          setVerticalSplitPct(pct);
+        }
+      }
+    };
+    const stopDrag = () => {
+      setActiveDrag(null);
+      try {
+        window.localStorage.setItem('crivo_wb_sidebar_w', String(sidebarWidth));
+        window.localStorage.setItem('crivo_wb_table_h', String(tableHeight));
+        window.localStorage.setItem('crivo_wb_split_pct', String(verticalSplitPct));
+      } catch {
+        // ignore storage errors in isolated iframes
+      }
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', stopDrag);
+    window.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('blur', stopDrag);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', stopDrag);
+      window.removeEventListener('pointercancel', stopDrag);
+      window.removeEventListener('blur', stopDrag);
+    };
+  }, [activeDrag, sidebarWidth, tableHeight, verticalSplitPct]);
 
   const highlightRules = useMemo(
     () => buildHighlightRules(review.protocol),
@@ -804,10 +873,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       )}
 
       {/* Main Rayyan Body: Left Facets + List/Reader */}
-      <div className="flex gap-3 items-start">
+      <div className={`flex flex-col md:flex-row gap-1.5 items-stretch ${activeDrag ? 'select-none' : ''}`}>
         {/* 15+ Facets Left Sidebar */}
         {sidebarOpen && facets && (
-          <aside className="w-64 shrink-0 rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 space-y-4 max-h-[78vh] overflow-y-auto text-xs">
+          <>
+            <aside
+              style={{ width: `${sidebarWidth}px` }}
+              className="w-full md:w-auto shrink-0 rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 space-y-4 max-h-[80vh] overflow-y-auto text-xs"
+            >
             <div className="flex items-center justify-between">
               <span className="font-bold text-xs uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
                 {t.wbFacetsTitle} ({facets.total_active_articles})
@@ -1064,23 +1137,47 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 ))}
               </FacetGroup>
             )}
-          </aside>
+            </aside>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize facets sidebar"
+              tabIndex={0}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setActiveDrag('sidebar');
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') setSidebarWidth((w) => Math.max(190, w - 16));
+                if (e.key === 'ArrowRight') setSidebarWidth((w) => Math.min(420, w + 16));
+              }}
+              className="hidden md:flex w-2 cursor-col-resize touch-none items-center justify-center group shrink-0"
+            >
+              <div className="h-12 w-1 rounded-full bg-[var(--crivo-border)] group-hover:bg-teal-700 dark:group-hover:bg-teal-400 transition-colors" />
+            </div>
+          </>
         )}
 
         {/* List + Reader Container (Horizontal Split vs Vertical 3-Column Split) */}
         <div
-          className={`flex-1 min-w-0 grid gap-3 ${
+          ref={splitContainerRef}
+          className={`flex-1 min-w-0 flex ${
             layoutMode === 'horizontal'
-              ? 'grid-cols-1'
-              : 'grid-cols-1 lg:grid-cols-12'
+              ? 'flex-col'
+              : 'flex-col lg:flex-row'
           }`}
         >
           {/* Article Table / Cards */}
           <div
+            style={
+              layoutMode === 'horizontal'
+                ? { height: `${tableHeight}px` }
+                : { flexBasis: `${verticalSplitPct}%` }
+            }
             className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] overflow-hidden ${
               layoutMode === 'horizontal'
-                ? 'max-h-[25vh] overflow-y-auto'
-                : 'lg:col-span-5 max-h-[78vh] overflow-y-auto'
+                ? 'w-full shrink-0 overflow-y-auto'
+                : 'w-full lg:w-auto lg:shrink-0 max-h-[80vh] overflow-y-auto'
             }`}
           >
             {loading ? (
@@ -1092,10 +1189,10 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 {t.wbNoArticles}
               </div>
             ) : (
-              <table className="w-full text-left text-xs">
+              <table className="w-full table-fixed text-left text-xs">
                 <thead className="sticky top-0 bg-[var(--crivo-bg-tertiary)] border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
                   <tr>
-                    <th className="p-2 w-7">
+                    <th className="p-2 w-8">
                       <input
                         type="checkbox"
                         checked={bulkIds.size === articles.length && articles.length > 0}
@@ -1147,10 +1244,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                           />
                         </td>
                         <td className="p-2 font-medium">
-                          <div
-                            className="truncate max-w-[360px] xl:max-w-[560px]"
-                            title={view.article.title}
-                          >
+                          <div className="truncate" title={view.article.title}>
                             {view.article.title}
                           </div>
                         </td>
@@ -1187,13 +1281,49 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             )}
           </div>
 
+          {/* Draggable Splitter between Table and Reader */}
+          {activeView && (
+            <div
+              role="separator"
+              aria-orientation={layoutMode === 'horizontal' ? 'horizontal' : 'vertical'}
+              aria-label="Resize article list and reader"
+              tabIndex={0}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                setActiveDrag(layoutMode === 'horizontal' ? 'horizontal' : 'vertical');
+              }}
+              onKeyDown={(e) => {
+                if (layoutMode === 'horizontal') {
+                  if (e.key === 'ArrowUp') setTableHeight((h) => Math.max(140, h - 20));
+                  if (e.key === 'ArrowDown') setTableHeight((h) => Math.min(560, h + 20));
+                } else {
+                  if (e.key === 'ArrowLeft') setVerticalSplitPct((p) => Math.max(26, p - 4));
+                  if (e.key === 'ArrowRight') setVerticalSplitPct((p) => Math.min(68, p + 4));
+                }
+              }}
+              className={
+                layoutMode === 'horizontal'
+                  ? 'h-3 w-full cursor-row-resize touch-none flex items-center justify-center group shrink-0'
+                  : 'hidden lg:flex w-3 cursor-col-resize touch-none items-center justify-center group shrink-0'
+              }
+            >
+              <div
+                className={
+                  layoutMode === 'horizontal'
+                    ? 'w-16 h-1 rounded-full bg-[var(--crivo-border)] group-hover:bg-teal-700 dark:group-hover:bg-teal-400 transition-colors'
+                    : 'h-16 w-1 rounded-full bg-[var(--crivo-border)] group-hover:bg-teal-700 dark:group-hover:bg-teal-400 transition-colors'
+                }
+              />
+            </div>
+          )}
+
           {/* Detail & Side-by-Side PDF Reader */}
           {activeView && (
             <div
               className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-4 space-y-4 ${
                 layoutMode === 'horizontal'
-                  ? 'max-h-[54vh] overflow-y-auto'
-                  : 'lg:col-span-7 max-h-[78vh] overflow-y-auto'
+                  ? 'flex-1 min-h-[260px] overflow-y-auto'
+                  : 'flex-1 min-w-0 max-h-[80vh] overflow-y-auto'
               }`}
             >
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
