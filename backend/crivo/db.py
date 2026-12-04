@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS articles (
         CHECK (dedup_status IN ('unique', 'pending_duplicate', 'resolved_duplicate', 'not_duplicate')),
     duplicate_of_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
     duplicate_similarity REAL,
+    duplicate_group_id TEXT,
     ai_rating REAL CHECK (ai_rating IS NULL OR (ai_rating >= 0.5 AND ai_rating <= 5.0)),
     stage TEXT NOT NULL DEFAULT 'screening'
         CHECK (stage IN ('screening', 'fulltext', 'included', 'excluded')),
@@ -238,6 +239,24 @@ CREATE TABLE IF NOT EXISTS article_study_links (
 
 CREATE INDEX IF NOT EXISTS idx_article_study_links_review_study ON article_study_links(review_id, study_id);
 CREATE INDEX IF NOT EXISTS idx_article_study_links_article ON article_study_links(article_id);
+
+CREATE TABLE IF NOT EXISTS duplicate_resolution_history (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    survivor_id TEXT NOT NULL,
+    discarded_id TEXT NOT NULL,
+    involved_ids_json TEXT NOT NULL DEFAULT '[]',
+    similarity REAL,
+    match_reason TEXT NOT NULL DEFAULT '',
+    algorithm_version TEXT NOT NULL DEFAULT '1.0',
+    user_id TEXT REFERENCES users(id),
+    timestamp TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    action TEXT NOT NULL DEFAULT 'merge'
+);
+
+CREATE INDEX IF NOT EXISTS idx_dup_history_review ON duplicate_resolution_history(review_id);
+CREATE INDEX IF NOT EXISTS idx_dup_history_discarded ON duplicate_resolution_history(discarded_id);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -254,6 +273,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "audit_log",
         "article_stage_memberships",
         "article_study_links",
+        "duplicate_resolution_history",
     }
 )
 
@@ -328,6 +348,7 @@ class Database:
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
                 ("articles", "fulltext_status", "TEXT NOT NULL DEFAULT 'not_sought' CHECK (fulltext_status IN ('not_sought', 'sought', 'retrieved', 'not_retrieved', 'assessed', 'excluded', 'included'))"),
+                ("articles", "duplicate_group_id", "TEXT"),
             ]
             for table_name, col_name, col_def in migrations:
                 cols = {
