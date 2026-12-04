@@ -12,6 +12,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ImportDedupTab } from './components/ImportDedupTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
+import { WorkbenchTab } from './components/WorkbenchTab';
 import { DICTIONARIES, type Locale } from './i18n';
 import { transport, type SurfaceMode } from './lib/transport';
 import type { ReviewDetail, ReviewSummary, UserPublic } from './types/crivo';
@@ -246,11 +247,17 @@ export const App: React.FC = () => {
                 onReviewChanged={() => openReview(activeReview.id)}
               />
             )}
+            {activeTab === 'workbench' && (
+              <WorkbenchTab
+                t={t}
+                review={activeReview}
+                surfaceMode={surfaceMode}
+              />
+            )}
             {activeTab === 'audit' && (
               <AuditLogTab t={t} reviewId={activeReview.id} />
             )}
-            {(activeTab === 'workbench' ||
-              activeTab === 'extraction' ||
+            {(activeTab === 'extraction' ||
               activeTab === 'conflicts' ||
               activeTab === 'prisma') && (
               <div className="rounded-xl border border-dashed border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-10 text-center space-y-2">

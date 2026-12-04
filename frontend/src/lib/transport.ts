@@ -4,12 +4,19 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import type {
+  ArticleFullTextResponse,
+  ArticleScreeningView,
   AuditLogEntry,
   AuthTokenResponse,
+  BulkPdfUploadReport,
   CalibrationSampleReport,
+  ComputeRatingsReport,
+  DecisionValue,
   DeduplicationReport,
   DuplicatePairItem,
+  EvidenceLocationMatch,
   ImportBatchResult,
+  OpenAccessFetchReport,
   ProtocolFramework,
   ReviewBackupSummary,
   ReviewCreatePayload,
@@ -17,10 +24,14 @@ import type {
   ReviewMemberInfo,
   ReviewRole,
   ReviewSummary,
+  ScreeningDecisionRecord,
+  ScreeningStage,
   SearchBatchInfo,
   SnowballDirection,
   SnowballReport,
   UserPublic,
+  WorkbenchFacets,
+  WorkbenchFilterParams,
 } from '../types/crivo';
 
 const TOKEN_STORAGE_KEY = 'crivo_jwt_token';
@@ -554,6 +565,177 @@ class TransportClient {
       fd.append('title_override', titleOverride.trim());
     }
     return this.http('/api/reviews/restore', { method: 'POST', body: fd });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Workbench, Screening, Compute Ratings & PDFs (Subtask 8)
+  // ---------------------------------------------------------------------------
+
+  public async getFacets(
+    reviewId: string,
+    screeningStage: ScreeningStage = 'tiab'
+  ): Promise<WorkbenchFacets> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_facets', {
+        review_id: reviewId,
+        screening_stage: screeningStage,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/facets?screening_stage=${screeningStage}`);
+  }
+
+  public async queryWorkbench(
+    reviewId: string,
+    filters: WorkbenchFilterParams
+  ): Promise<ArticleScreeningView[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_query_workbench', { review_id: reviewId, filters });
+    }
+    return this.http(`/api/reviews/${reviewId}/workbench/query`, {
+      method: 'POST',
+      body: JSON.stringify(filters),
+    });
+  }
+
+  public async getArticleView(articleId: string): Promise<ArticleScreeningView> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_article_view', { article_id: articleId });
+    }
+    return this.http(`/api/articles/${articleId}`);
+  }
+
+  public async submitDecisions(
+    reviewId: string,
+    stage: ScreeningStage,
+    decisions: Array<{
+      article_id: string;
+      decision: DecisionValue;
+      exclusion_reason?: string | null;
+      labels?: string[];
+      notes?: string;
+      evidence_quote?: string;
+      evidence_page?: number | null;
+    }>
+  ): Promise<ScreeningDecisionRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_submit_decisions', {
+        review_id: reviewId,
+        stage,
+        decisions,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/screening/decisions`, {
+      method: 'POST',
+      body: JSON.stringify({ stage, decisions }),
+    });
+  }
+
+  public async computeRatings(reviewId: string): Promise<ComputeRatingsReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_compute_ratings', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/ratings/compute`, {
+      method: 'POST',
+    });
+  }
+
+  public async uploadArticlePdf(
+    reviewId: string,
+    articleId: string,
+    file: File
+  ): Promise<void> {
+    if (this.mode === 'mcp') {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      await this.mcpCall('app_upload_pdf_base64', {
+        review_id: reviewId,
+        article_id: articleId,
+        filename: file.name,
+        content_base64: btoa(binary),
+      });
+      return;
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    await this.http(`/api/reviews/${reviewId}/articles/${articleId}/pdf`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async bulkUploadPdfs(
+    reviewId: string,
+    files: File[]
+  ): Promise<BulkPdfUploadReport> {
+    if (this.mode === 'mcp') {
+      throw new Error('Bulk multi-PDF upload is available via the Web/Docker interface.');
+    }
+    const fd = new FormData();
+    for (const f of files) {
+      fd.append('files', f);
+    }
+    return this.http(`/api/reviews/${reviewId}/pdfs/bulk`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async fetchOpenAccessPdfs(
+    reviewId: string,
+    articleIds?: string[]
+  ): Promise<OpenAccessFetchReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_fetch_open_access_pdfs', {
+        review_id: reviewId,
+        article_ids: articleIds ?? null,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/pdfs/fetch-open-access`, {
+      method: 'POST',
+      body: JSON.stringify({ article_ids: articleIds ?? null }),
+    });
+  }
+
+  public async getArticleFulltext(
+    articleId: string,
+    pages?: number[]
+  ): Promise<ArticleFullTextResponse> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_article_fulltext', {
+        article_id: articleId,
+        pages: pages ?? null,
+      });
+    }
+    const qs = pages && pages.length ? `?pages=${pages.join(',')}` : '';
+    return this.http(`/api/articles/${articleId}/fulltext${qs}`);
+  }
+
+  public async locateEvidence(
+    articleId: string,
+    quote: string
+  ): Promise<EvidenceLocationMatch> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_locate_evidence', { article_id: articleId, quote });
+    }
+    return this.http(`/api/articles/${articleId}/locate-evidence`, {
+      method: 'POST',
+      body: JSON.stringify({ quote }),
+    });
+  }
+
+  public async fetchPdfBlobUrl(articleId: string): Promise<string | null> {
+    if (this.mode === 'mcp') return null;
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(`/api/articles/${articleId}/pdf`, { headers });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return URL.createObjectURL(blob);
   }
 }
 

@@ -1,0 +1,1535 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  Check,
+  Columns3,
+  FileText,
+  FileUp,
+  HelpCircle,
+  Highlighter,
+  Keyboard,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Rows2,
+  Search,
+  Sparkles,
+  Star,
+  Tag,
+  Upload,
+  X,
+} from 'lucide-react';
+import type { Dictionary } from '../i18n';
+import { transport, type SurfaceMode } from '../lib/transport';
+import type {
+  ArticleFullTextResponse,
+  ArticleScreeningView,
+  DecisionValue,
+  ReviewDetail,
+  ReviewProtocol,
+  ScreeningStage,
+  WorkbenchFacets,
+  WorkbenchFilterParams,
+} from '../types/crivo';
+
+interface WorkbenchTabProps {
+  t: Dictionary;
+  review: ReviewDetail;
+  surfaceMode: SurfaceMode;
+}
+
+interface HighlightRule {
+  term: string;
+  className: string;
+}
+
+const DIMENSION_COLORS: Record<string, string> = {
+  purple: 'bg-purple-500/20 text-purple-300 border border-purple-500/40',
+  blue: 'bg-sky-500/20 text-sky-300 border border-sky-500/40',
+  amber: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
+  emerald: 'bg-teal-500/20 text-teal-300 border border-teal-500/40',
+  cyan: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
+  indigo: 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40',
+};
+
+function buildHighlightRules(protocol: ReviewProtocol): HighlightRule[] {
+  const rules: HighlightRule[] = [];
+  for (const kw of protocol.keywords_include) {
+    if (kw.trim()) {
+      rules.push({
+        term: kw.trim(),
+        className: 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded px-0.5',
+      });
+    }
+  }
+  for (const kw of protocol.keywords_exclude) {
+    if (kw.trim()) {
+      rules.push({
+        term: kw.trim(),
+        className: 'bg-rose-500/25 text-rose-300 border border-rose-500/40 rounded px-0.5',
+      });
+    }
+  }
+  for (const dim of Object.values(protocol.framework_data)) {
+    const cls = DIMENSION_COLORS[dim.color] || DIMENSION_COLORS.purple;
+    for (const term of dim.terms) {
+      if (term.trim()) {
+        rules.push({ term: term.trim(), className: `${cls} rounded px-0.5` });
+      }
+    }
+  }
+  // Longest terms first so multi-word phrases match before single words
+  return rules.sort((a, b) => b.term.length - a.term.length);
+}
+
+function renderHighlightedText(text: string, rules: HighlightRule[], enabled: boolean): React.ReactNode {
+  if (!enabled || !text || rules.length === 0) return text;
+  const escaped = rules.map((r) => r.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+  return parts.map((part, i) => {
+    const matched = rules.find((r) => r.term.toLowerCase() === part.toLowerCase());
+    if (!matched) return <React.Fragment key={i}>{part}</React.Fragment>;
+    return (
+      <mark key={i} className={matched.className}>
+        {part}
+      </mark>
+    );
+  });
+}
+
+function StarRatingDisplay({ rating }: { rating: number | null }) {
+  if (rating === null) {
+    return <span className="text-[11px] text-[var(--crivo-text-tertiary)]">-</span>;
+  }
+  return (
+    <span className="inline-flex items-center gap-0.5 text-amber-400 text-xs font-semibold">
+      <Star className="w-3.5 h-3.5 fill-amber-400" />
+      {rating.toFixed(1)}
+    </span>
+  );
+}
+
+export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
+  t,
+  review,
+  surfaceMode,
+}) => {
+  const canVote = review.my_role !== 'viewer';
+  const canCurate = review.my_role === 'owner' || review.my_role === 'collaborator';
+  const hostCaps = transport.getHostCapabilities();
+
+  const [facets, setFacets] = useState<WorkbenchFacets | null>(null);
+  const [articles, setArticles] = useState<ArticleScreeningView[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const [screeningStage, setScreeningStage] = useState<ScreeningStage>('tiab');
+  const [filters, setFilters] = useState<WorkbenchFilterParams>({
+    screening_stage: 'tiab',
+    sort_by: 'created_asc',
+    limit: 200,
+  });
+  const [searchInput, setSearchInput] = useState('');
+
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [layoutMode, setLayoutMode] = useState<'horizontal' | 'vertical'>('horizontal');
+  const [highlightsOn, setHighlightsOn] = useState(true);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
+
+  // Reader form state for active article
+  const [reasonInput, setReasonInput] = useState('');
+  const [notesInput, setNotesInput] = useState('');
+  const [quoteInput, setQuoteInput] = useState('');
+  const [labelInput, setLabelInput] = useState('');
+
+  // Side-by-side PDF reader state
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [pdfPage, setPdfPage] = useState<number>(1);
+  const [pdfFulltext, setPdfFulltext] = useState<ArticleFullTextResponse | null>(null);
+
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const notesInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const bulkPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const singlePdfInputRef = useRef<HTMLInputElement | null>(null);
+
+  const highlightRules = useMemo(
+    () => buildHighlightRules(review.protocol),
+    [review.protocol]
+  );
+
+  const activeView = articles[selectedIndex] ?? null;
+
+  const loadWorkbench = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [f, list] = await Promise.all([
+        transport.getFacets(review.id, screeningStage),
+        transport.queryWorkbench(review.id, {
+          ...filters,
+          screening_stage: screeningStage,
+        }),
+      ]);
+      setFacets(f);
+      setArticles(list);
+      setSelectedIndex((prev) => (list.length === 0 ? 0 : Math.min(prev, list.length - 1)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load workbench.');
+    } finally {
+      setLoading(false);
+    }
+  }, [review.id, screeningStage, filters]);
+
+  useEffect(() => {
+    void loadWorkbench();
+  }, [loadWorkbench]);
+
+  // Sync reader inputs when active article changes
+  useEffect(() => {
+    if (!activeView) {
+      setReasonInput('');
+      setNotesInput('');
+      setQuoteInput('');
+      return;
+    }
+    const myDec =
+      screeningStage === 'tiab'
+        ? activeView.my_tiab_decision
+        : activeView.my_fulltext_decision;
+    setReasonInput(myDec?.exclusion_reason ?? '');
+    setNotesInput(myDec?.notes ?? '');
+    setQuoteInput(myDec?.evidence_quote ?? '');
+  }, [activeView?.article.id, screeningStage]);
+
+  // Clean up Blob URL when switching articles or closing PDF
+  useEffect(() => {
+    let cancelled = false;
+    let activeUrl: string | null = null;
+
+    if (!pdfOpen || !activeView || activeView.article.pdf_status !== 'uploaded') {
+      setPdfBlobUrl(null);
+      setPdfFulltext(null);
+      return;
+    }
+
+    (async () => {
+      try {
+        if (surfaceMode === 'web') {
+          const url = await transport.fetchPdfBlobUrl(activeView.article.id);
+          if (!cancelled && url) {
+            activeUrl = url;
+            setPdfBlobUrl(url);
+          }
+        }
+        const ft = await transport.getArticleFulltext(activeView.article.id);
+        if (!cancelled) setPdfFulltext(ft);
+      } catch {
+        // Ignore transient PDF load error
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (activeUrl) URL.revokeObjectURL(activeUrl);
+    };
+  }, [pdfOpen, activeView?.article.id, activeView?.article.pdf_status, surfaceMode]);
+
+  const castVote = useCallback(
+    async (
+      decision: DecisionValue,
+      overrideReason?: string,
+      autoAdvance = false
+    ) => {
+      if (!activeView || !canVote) return;
+      const effectiveReason = overrideReason ?? reasonInput;
+      if (
+        screeningStage === 'fulltext' &&
+        decision === 'exclude' &&
+        !effectiveReason.trim()
+      ) {
+        setError('Full-text exclusion requires an exclusion reason (PRISMA 2020).');
+        return;
+      }
+      setError(null);
+      try {
+        const myDec =
+          screeningStage === 'tiab'
+            ? activeView.my_tiab_decision
+            : activeView.my_fulltext_decision;
+        await transport.submitDecisions(review.id, screeningStage, [
+          {
+            article_id: activeView.article.id,
+            decision,
+            exclusion_reason: decision === 'exclude' ? effectiveReason || null : null,
+            labels: myDec?.labels ?? [],
+            notes: notesInput,
+            evidence_quote: quoteInput,
+          },
+        ]);
+        const [updatedView, updatedFacets] = await Promise.all([
+          transport.getArticleView(activeView.article.id),
+          transport.getFacets(review.id, screeningStage),
+        ]);
+        setFacets(updatedFacets);
+        setArticles((prev) =>
+          prev.map((item) =>
+            item.article.id === updatedView.article.id ? updatedView : item
+          )
+        );
+        if (autoAdvance) {
+          const nextIdx = articles.findIndex(
+            (a, idx) =>
+              idx > selectedIndex &&
+              (screeningStage === 'tiab' ? !a.my_tiab_decision : !a.my_fulltext_decision)
+          );
+          if (nextIdx !== -1) {
+            setSelectedIndex(nextIdx);
+          } else if (selectedIndex + 1 < articles.length) {
+            setSelectedIndex(selectedIndex + 1);
+          }
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to submit decision.');
+      }
+    },
+    [
+      activeView,
+      canVote,
+      reasonInput,
+      notesInput,
+      quoteInput,
+      screeningStage,
+      review.id,
+      articles,
+      selectedIndex,
+    ]
+  );
+
+  // Keyboard shortcuts (I, E, M, J/K, 1-9, L, N, H, Space, ?)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
+        return;
+      }
+      if (e.key === 'h' || e.key === 'H') {
+        e.preventDefault();
+        setHighlightsOn((v) => !v);
+        return;
+      }
+      if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.min(articles.length - 1, i + 1));
+        return;
+      }
+      if (e.key === 'k' || e.key === 'K' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.max(0, i - 1));
+        return;
+      }
+      if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        labelInputRef.current?.focus();
+        return;
+      }
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        notesInputRef.current?.focus();
+        return;
+      }
+      if (e.key === 'i' || e.key === 'I') {
+        e.preventDefault();
+        void castVote('include', undefined, false);
+        return;
+      }
+      if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        void castVote('exclude', undefined, false);
+        return;
+      }
+      if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        void castVote('maybe', undefined, false);
+        return;
+      }
+      if (e.key === ' ') {
+        e.preventDefault();
+        const nextIdx = articles.findIndex(
+          (a, idx) =>
+            idx > selectedIndex &&
+            (screeningStage === 'tiab' ? !a.my_tiab_decision : !a.my_fulltext_decision)
+        );
+        if (nextIdx !== -1) setSelectedIndex(nextIdx);
+        return;
+      }
+      if (/^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const reason = review.protocol.exclusion_reasons[idx];
+        if (reason) {
+          e.preventDefault();
+          setReasonInput(reason);
+          void castVote('exclude', reason, false);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [articles, selectedIndex, screeningStage, review.protocol.exclusion_reasons, castVote]);
+
+  const handleAddLabel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeView || !labelInput.trim()) return;
+    const myDec =
+      screeningStage === 'tiab'
+        ? activeView.my_tiab_decision
+        : activeView.my_fulltext_decision;
+    if (!myDec) {
+      setError('Cast a vote (Include/Maybe/Exclude) before attaching labels.');
+      return;
+    }
+    const nextLabels = Array.from(new Set([...myDec.labels, labelInput.trim()]));
+    setLabelInput('');
+    await transport.submitDecisions(review.id, screeningStage, [
+      {
+        article_id: activeView.article.id,
+        decision: myDec.decision,
+        exclusion_reason: myDec.exclusion_reason,
+        labels: nextLabels,
+        notes: notesInput,
+        evidence_quote: quoteInput,
+      },
+    ]);
+    await loadWorkbench();
+  };
+
+  const handleBulkVote = async (decision: DecisionValue) => {
+    if (bulkIds.size === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await transport.submitDecisions(
+        review.id,
+        screeningStage,
+        Array.from(bulkIds).map((id) => ({
+          article_id: id,
+          decision,
+          exclusion_reason:
+            decision === 'exclude'
+              ? reasonInput || review.protocol.exclusion_reasons[0] || 'Out of scope'
+              : null,
+        }))
+      );
+      setBulkIds(new Set());
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk action failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleComputeRatings = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.computeRatings(review.id);
+      setNotice(
+        `ML Compute Ratings: ${rep.articles_rated_count} articles scored (trained on ${rep.trained_on_count} decisions).`
+      );
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Compute Ratings failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFetchOaPdfs = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.fetchOpenAccessPdfs(review.id);
+      setNotice(
+        `Open Access PDFs: ${rep.downloaded_count} downloaded, ${rep.already_uploaded_count} already present, ${rep.not_found_count} not found.`
+      );
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'OA PDF retrieval failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkPdfFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.bulkUploadPdfs(review.id, files);
+      setNotice(
+        `Bulk PDF Upload: ${rep.matched_count}/${rep.total_files} matched & attached.`
+      );
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk PDF upload failed.');
+    } finally {
+      setBusy(false);
+      if (bulkPdfInputRef.current) bulkPdfInputRef.current.value = '';
+    }
+  };
+
+  const handleSinglePdfFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeView) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await transport.uploadArticlePdf(review.id, activeView.article.id, file);
+      setPdfOpen(true);
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF upload failed.');
+    } finally {
+      setBusy(false);
+      if (singlePdfInputRef.current) singlePdfInputRef.current.value = '';
+    }
+  };
+
+  const handleJumpToEvidence = async (quote: string, pageHint: number | null) => {
+    if (!activeView) return;
+    setPdfOpen(true);
+    if (pageHint) {
+      setPdfPage(pageHint);
+      return;
+    }
+    if (quote) {
+      try {
+        const loc = await transport.locateEvidence(activeView.article.id, quote);
+        if (loc.found && loc.page) setPdfPage(loc.page);
+      } catch {
+        // fallback to page 1
+      }
+    }
+  };
+
+  const toggleFacet = (patch: Partial<WorkbenchFilterParams>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+  };
+
+  const clearAllFilters = () => {
+    setSearchInput('');
+    setFilters({ screening_stage: screeningStage, sort_by: 'created_asc', limit: 200 });
+  };
+
+  const myActiveDecision = activeView
+    ? screeningStage === 'tiab'
+      ? activeView.my_tiab_decision
+      : activeView.my_fulltext_decision
+    : null;
+
+  return (
+    <div className="flex flex-col gap-3">
+      {/* Top Toolbar */}
+      <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            className="p-1.5 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
+            title={t.wbFacetsTitle}
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="w-4 h-4" />
+            ) : (
+              <PanelLeftOpen className="w-4 h-4" />
+            )}
+          </button>
+
+          {/* TIAB / Full-Text Switch */}
+          <div className="inline-flex rounded-lg border border-[var(--crivo-border)] p-0.5 bg-[var(--crivo-bg-primary)] text-xs">
+            <button
+              type="button"
+              onClick={() => setScreeningStage('tiab')}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                screeningStage === 'tiab'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-[var(--crivo-text-secondary)]'
+              }`}
+            >
+              {t.wbStageTiab}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreeningStage('fulltext')}
+              className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
+                screeningStage === 'fulltext'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-[var(--crivo-text-secondary)]'
+              }`}
+            >
+              {t.wbStageFulltext}
+            </button>
+          </div>
+
+          {/* Search */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              toggleFacet({ search: searchInput });
+            }}
+            className="relative"
+          >
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-[var(--crivo-text-tertiary)]" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder={t.wbSearchPlaceholder}
+              className="pl-8 pr-3 py-1.5 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] text-xs w-52 sm:w-64"
+            />
+          </form>
+
+          {/* Sort */}
+          <select
+            value={filters.sort_by || 'created_asc'}
+            onChange={(e) =>
+              toggleFacet({
+                sort_by: e.target.value as WorkbenchFilterParams['sort_by'],
+              })
+            }
+            className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+          >
+            <option value="created_asc">Order ↑</option>
+            <option value="rating_desc">AI Rating ★ ↓</option>
+            <option value="year_desc">Year ↓</option>
+            <option value="title_asc">Title A–Z</option>
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Layout Switcher */}
+          <button
+            type="button"
+            onClick={() =>
+              setLayoutMode((m) => (m === 'horizontal' ? 'vertical' : 'horizontal'))
+            }
+            className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs hover:border-emerald-500 cursor-pointer"
+            title={layoutMode === 'horizontal' ? t.wbSplitV : t.wbSplitH}
+          >
+            {layoutMode === 'horizontal' ? (
+              <Columns3 className="w-3.5 h-3.5 text-emerald-500" />
+            ) : (
+              <Rows2 className="w-3.5 h-3.5 text-emerald-500" />
+            )}
+            <span className="hidden md:inline">
+              {layoutMode === 'horizontal' ? t.wbSplitH : t.wbSplitV}
+            </span>
+          </button>
+
+          {/* Highlights ON/OFF */}
+          <button
+            type="button"
+            onClick={() => setHighlightsOn((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
+              highlightsOn
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-500'
+                : 'border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]'
+            }`}
+          >
+            <Highlighter className="w-3.5 h-3.5" />
+            {highlightsOn ? t.wbHighlightsOn : t.wbHighlightsOff}
+          </button>
+
+          {/* Compute Ratings */}
+          {canVote && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleComputeRatings()}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-500 px-2.5 py-1.5 text-xs font-semibold hover:bg-amber-500/20 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {t.wbComputeRatings}
+            </button>
+          )}
+
+          {/* OA PDFs & Bulk Upload */}
+          {canCurate && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleFetchOaPdfs()}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs hover:border-emerald-500 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-emerald-500" />
+                <span className="hidden xl:inline">{t.wbFetchOaPdfs}</span>
+              </button>
+              {surfaceMode === 'web' && (
+                <>
+                  <input
+                    ref={bulkPdfInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf"
+                    onChange={handleBulkPdfFiles}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => bulkPdfInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs hover:border-emerald-500 cursor-pointer"
+                  >
+                    <FileUp className="w-3.5 h-3.5 text-emerald-500" />
+                    <span className="hidden xl:inline">{t.wbBulkPdfUpload}</span>
+                  </button>
+                </>
+              )}
+            </>
+          )}
+
+          {/* Antigravity 1-click Trigger */}
+          {surfaceMode === 'mcp' && hostCaps.message && (
+            <button
+              type="button"
+              onClick={() =>
+                void transport.sendAgentMessage(
+                  `Please run blind ${screeningStage} screening on the undecided queue of review ${review.id} (${review.title}) using the crivo-reviewer skill.`
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              {t.wbAskAgentScreen}
+            </button>
+          )}
+
+          {/* Keyboard Shortcuts Modal Trigger */}
+          <button
+            type="button"
+            onClick={() => setShowShortcutsModal(true)}
+            className="p-1.5 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
+            title="?"
+          >
+            <HelpCircle className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-500">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-500">
+          {notice}
+        </div>
+      )}
+
+      {/* Bulk Action Bar */}
+      {bulkIds.size > 0 && canVote && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-emerald-500">
+            {bulkIds.size} {t.wbBulkSelected}
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void handleBulkVote('include')}
+              className="rounded bg-emerald-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
+            >
+              Include
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBulkVote('maybe')}
+              className="rounded bg-amber-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
+            >
+              Maybe
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBulkVote('exclude')}
+              className="rounded bg-rose-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
+            >
+              Exclude
+            </button>
+            <button
+              type="button"
+              onClick={() => setBulkIds(new Set())}
+              className="rounded border border-[var(--crivo-border)] px-2.5 py-1 cursor-pointer"
+            >
+              {t.wbBulkClear}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Rayyan Body: Left Facets + List/Reader */}
+      <div className="flex gap-3 items-start">
+        {/* 15+ Facets Left Sidebar */}
+        {sidebarOpen && facets && (
+          <aside className="w-64 shrink-0 rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 space-y-4 max-h-[78vh] overflow-y-auto text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-xs uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                {t.wbFacetsTitle} ({facets.total_active_articles})
+              </span>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="text-[11px] text-emerald-500 hover:underline cursor-pointer"
+              >
+                {t.wbClearFilters}
+              </button>
+            </div>
+
+            {/* 1. My Decisions */}
+            <FacetGroup title="My Decisions">
+              {Object.entries(facets.my_decisions).map(([k, count]) => (
+                <FacetChip
+                  key={k}
+                  label={k}
+                  count={count}
+                  active={filters.my_decision === k}
+                  onClick={() =>
+                    toggleFacet({
+                      my_decision:
+                        filters.my_decision === k
+                          ? null
+                          : (k as WorkbenchFilterParams['my_decision']),
+                    })
+                  }
+                />
+              ))}
+            </FacetGroup>
+
+            {/* 2. Team Consensus / Conflicts (only Blind OFF) */}
+            {!facets.blind_mode && (
+              <FacetGroup title="Consensus & Conflicts">
+                {Object.entries(facets.decisions).map(([k, count]) =>
+                  count === null ? null : (
+                    <FacetChip
+                      key={k}
+                      label={k}
+                      count={count}
+                      active={filters.consensus_filter === k}
+                      onClick={() =>
+                        toggleFacet({
+                          consensus_filter:
+                            filters.consensus_filter === k
+                              ? null
+                              : (k as WorkbenchFilterParams['consensus_filter']),
+                        })
+                      }
+                    />
+                  )
+                )}
+              </FacetGroup>
+            )}
+
+            {/* 3. Pilot Sample */}
+            <FacetGroup title="Pilot Sample">
+              <FacetChip
+                label="Pilot Only"
+                count={facets.pilot?.pilot ?? 0}
+                active={filters.pilot_only === true}
+                onClick={() =>
+                  toggleFacet({
+                    pilot_only: filters.pilot_only === true ? null : true,
+                  })
+                }
+              />
+            </FacetGroup>
+
+            {/* 4. Minimum AI Rating */}
+            <FacetGroup title="Minimum AI Rating">
+              {(['5', '4', '3', '2', '1'] as const).map((star) => (
+                <FacetChip
+                  key={star}
+                  label={`${star}★+`}
+                  count={facets.minimum_rating[star] ?? 0}
+                  active={filters.min_rating === Number(star)}
+                  onClick={() =>
+                    toggleFacet({
+                      min_rating:
+                        filters.min_rating === Number(star) ? null : Number(star),
+                      unrated_only: false,
+                    })
+                  }
+                />
+              ))}
+            </FacetGroup>
+
+            {/* 5. Highlights (Include / Exclude / PICO) */}
+            {(Object.keys(facets.highlights.include).length > 0 ||
+              Object.keys(facets.highlights.exclude).length > 0) && (
+              <FacetGroup title="Highlights">
+                {Object.entries(facets.highlights.include).map(([term, count]) => (
+                  <FacetChip
+                    key={`inc-${term}`}
+                    label={`+ ${term}`}
+                    count={count}
+                    active={filters.highlight_term === term}
+                    onClick={() =>
+                      toggleFacet({
+                        highlight_term: filters.highlight_term === term ? null : term,
+                      })
+                    }
+                  />
+                ))}
+                {Object.entries(facets.highlights.exclude).map(([term, count]) => (
+                  <FacetChip
+                    key={`exc-${term}`}
+                    label={`- ${term}`}
+                    count={count}
+                    active={filters.highlight_term === term}
+                    onClick={() =>
+                      toggleFacet({
+                        highlight_term: filters.highlight_term === term ? null : term,
+                      })
+                    }
+                  />
+                ))}
+              </FacetGroup>
+            )}
+
+            {/* 6. PDF Status */}
+            <FacetGroup title="Full-Text PDF">
+              {Object.entries(facets.pdf_status).map(([k, count]) => (
+                <FacetChip
+                  key={k}
+                  label={k}
+                  count={count}
+                  active={filters.pdf_status === k}
+                  onClick={() =>
+                    toggleFacet({
+                      pdf_status:
+                        filters.pdf_status === k
+                          ? null
+                          : (k as WorkbenchFilterParams['pdf_status']),
+                    })
+                  }
+                />
+              ))}
+            </FacetGroup>
+
+            {/* 7. Search Batches */}
+            {facets.batches.length > 0 && (
+              <FacetGroup title="Search Batches">
+                {facets.batches.map((b) => (
+                  <FacetChip
+                    key={b.batch_id}
+                    label={b.source_name}
+                    count={b.count}
+                    active={filters.batch_id === b.batch_id}
+                    onClick={() =>
+                      toggleFacet({
+                        batch_id: filters.batch_id === b.batch_id ? null : b.batch_id,
+                      })
+                    }
+                  />
+                ))}
+              </FacetGroup>
+            )}
+
+            {/* 8. Exclusion Reasons */}
+            {Object.keys(facets.exclusion_reasons).length > 0 && (
+              <FacetGroup title="Exclusion Reasons">
+                {Object.entries(facets.exclusion_reasons).map(([r, count]) => (
+                  <FacetChip
+                    key={r}
+                    label={r}
+                    count={count}
+                    active={filters.exclusion_reason === r}
+                    onClick={() =>
+                      toggleFacet({
+                        exclusion_reason: filters.exclusion_reason === r ? null : r,
+                      })
+                    }
+                  />
+                ))}
+              </FacetGroup>
+            )}
+
+            {/* 9. Labels */}
+            {Object.keys(facets.labels).length > 0 && (
+              <FacetGroup title="Labels">
+                {Object.entries(facets.labels).map(([lb, count]) => (
+                  <FacetChip
+                    key={lb}
+                    label={lb}
+                    count={count}
+                    active={filters.label === lb}
+                    onClick={() =>
+                      toggleFacet({ label: filters.label === lb ? null : lb })
+                    }
+                  />
+                ))}
+              </FacetGroup>
+            )}
+
+            {/* 10. Years */}
+            {Object.keys(facets.years).length > 0 && (
+              <FacetGroup title="Year">
+                {Object.entries(facets.years)
+                  .slice(0, 10)
+                  .map(([yr, count]) => (
+                    <FacetChip
+                      key={yr}
+                      label={yr}
+                      count={count}
+                      active={filters.year === Number(yr)}
+                      onClick={() =>
+                        toggleFacet({
+                          year: filters.year === Number(yr) ? null : Number(yr),
+                        })
+                      }
+                    />
+                  ))}
+              </FacetGroup>
+            )}
+
+            {/* 11. Journals */}
+            {Object.keys(facets.journals).length > 0 && (
+              <FacetGroup title="Journals / Venues">
+                {Object.entries(facets.journals)
+                  .slice(0, 8)
+                  .map(([j, count]) => (
+                    <FacetChip
+                      key={j}
+                      label={j}
+                      count={count}
+                      active={filters.journal === j}
+                      onClick={() =>
+                        toggleFacet({ journal: filters.journal === j ? null : j })
+                      }
+                    />
+                  ))}
+              </FacetGroup>
+            )}
+
+            {/* 12. Authors, Languages & Types */}
+            {Object.keys(facets.languages).length > 0 && (
+              <FacetGroup title="Languages">
+                {Object.entries(facets.languages).map(([lang, count]) => (
+                  <FacetChip
+                    key={lang}
+                    label={lang}
+                    count={count}
+                    active={filters.language === lang}
+                    onClick={() =>
+                      toggleFacet({
+                        language: filters.language === lang ? null : lang,
+                      })
+                    }
+                  />
+                ))}
+              </FacetGroup>
+            )}
+          </aside>
+        )}
+
+        {/* List + Reader Container (Horizontal Split vs Vertical 3-Column Split) */}
+        <div
+          className={`flex-1 min-w-0 grid gap-3 ${
+            layoutMode === 'horizontal'
+              ? 'grid-cols-1'
+              : 'grid-cols-1 lg:grid-cols-12'
+          }`}
+        >
+          {/* Article Table / Cards */}
+          <div
+            className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] overflow-hidden ${
+              layoutMode === 'horizontal'
+                ? 'max-h-[34vh] overflow-y-auto'
+                : 'lg:col-span-5 max-h-[78vh] overflow-y-auto'
+            }`}
+          >
+            {loading ? (
+              <div className="p-8 text-center text-xs text-[var(--crivo-text-secondary)]">
+                {t.loading}
+              </div>
+            ) : articles.length === 0 ? (
+              <div className="p-8 text-center text-xs text-[var(--crivo-text-secondary)]">
+                {t.wbNoArticles}
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-[var(--crivo-bg-tertiary)] border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
+                  <tr>
+                    <th className="p-2 w-7">
+                      <input
+                        type="checkbox"
+                        checked={bulkIds.size === articles.length && articles.length > 0}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setBulkIds(new Set(articles.map((a) => a.article.id)));
+                          } else {
+                            setBulkIds(new Set());
+                          }
+                        }}
+                      />
+                    </th>
+                    <th className="p-2">Title</th>
+                    <th className="p-2 w-14">Year</th>
+                    <th className="p-2 w-16">★</th>
+                    <th className="p-2 w-24">My Vote</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--crivo-border)]">
+                  {articles.map((view, idx) => {
+                    const dec =
+                      screeningStage === 'tiab'
+                        ? view.my_tiab_decision
+                        : view.my_fulltext_decision;
+                    const isSelected = idx === selectedIndex;
+                    return (
+                      <tr
+                        key={view.article.id}
+                        onClick={() => setSelectedIndex(idx)}
+                        className={`cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-emerald-500/15'
+                            : 'hover:bg-[var(--crivo-bg-tertiary)]/50'
+                        }`}
+                      >
+                        <td
+                          className="p-2"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={bulkIds.has(view.article.id)}
+                            onChange={(e) => {
+                              const next = new Set(bulkIds);
+                              if (e.target.checked) next.add(view.article.id);
+                              else next.delete(view.article.id);
+                              setBulkIds(next);
+                            }}
+                          />
+                        </td>
+                        <td className="p-2 font-medium line-clamp-1">
+                          {view.article.title}
+                        </td>
+                        <td className="p-2 text-[var(--crivo-text-tertiary)]">
+                          {view.article.year ?? '-'}
+                        </td>
+                        <td className="p-2">
+                          <StarRatingDisplay rating={view.article.ai_rating} />
+                        </td>
+                        <td className="p-2">
+                          {dec ? (
+                            <span
+                              className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                dec.decision === 'include'
+                                  ? 'bg-emerald-500/20 text-emerald-500'
+                                  : dec.decision === 'exclude'
+                                    ? 'bg-rose-500/20 text-rose-500'
+                                    : 'bg-amber-500/20 text-amber-500'
+                              }`}
+                            >
+                              {dec.decision}
+                            </span>
+                          ) : (
+                            <span className="text-[10px] text-[var(--crivo-text-tertiary)]">
+                              undecided
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Detail & Side-by-Side PDF Reader */}
+          {activeView && (
+            <div
+              className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-4 space-y-4 ${
+                layoutMode === 'horizontal'
+                  ? ''
+                  : 'lg:col-span-7 max-h-[78vh] overflow-y-auto'
+              }`}
+            >
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                {/* Article Content & Decision Controls */}
+                <div
+                  className={
+                    pdfOpen ? 'xl:col-span-6 space-y-3' : 'xl:col-span-12 space-y-3'
+                  }
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <h3 className="text-base font-bold leading-snug">
+                      {renderHighlightedText(
+                        activeView.article.title,
+                        highlightRules,
+                        highlightsOn
+                      )}
+                    </h3>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <StarRatingDisplay rating={activeView.article.ai_rating} />
+                      {activeView.article.pdf_status === 'uploaded' ? (
+                        <button
+                          type="button"
+                          onClick={() => setPdfOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 text-emerald-500 px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          {pdfOpen ? t.close : t.wbPdfViewerTitle}
+                        </button>
+                      ) : (
+                        canCurate && (
+                          <>
+                            <input
+                              ref={singlePdfInputRef}
+                              type="file"
+                              accept=".pdf"
+                              onChange={handleSinglePdfFile}
+                              className="hidden"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => singlePdfInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] hover:border-emerald-500 cursor-pointer"
+                            >
+                              <Upload className="w-3 h-3" />
+                              {t.wbUploadSinglePdf}
+                            </button>
+                          </>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="text-xs text-[var(--crivo-text-secondary)]">
+                    {activeView.article.authors.join('; ') || 'Unknown authors'} •{' '}
+                    <span className="font-medium">
+                      {activeView.article.journal || '-'}
+                    </span>{' '}
+                    ({activeView.article.year ?? '-'})
+                    {activeView.article.doi && (
+                      <span className="ml-2 font-mono text-[11px] text-emerald-500">
+                        DOI: {activeView.article.doi}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Abstract with Highlights */}
+                  <div className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-3 text-xs leading-relaxed whitespace-pre-wrap max-h-56 overflow-y-auto">
+                    {activeView.article.abstract
+                      ? renderHighlightedText(
+                          activeView.article.abstract,
+                          highlightRules,
+                          highlightsOn
+                        )
+                      : 'No abstract available.'}
+                  </div>
+
+                  {/* Rayyan Decision Buttons */}
+                  {canVote && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void castVote('include')}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
+                            myActiveDecision?.decision === 'include'
+                              ? 'bg-emerald-600 text-white ring-2 ring-emerald-400'
+                              : 'bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25'
+                          }`}
+                        >
+                          <Check className="w-4 h-4" />
+                          {t.wbInclude}
+                        </button>
+                        {screeningStage === 'tiab' && (
+                          <button
+                            type="button"
+                            onClick={() => void castVote('maybe')}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
+                              myActiveDecision?.decision === 'maybe'
+                                ? 'bg-amber-600 text-white ring-2 ring-amber-400'
+                                : 'bg-amber-500/15 text-amber-500 hover:bg-amber-500/25'
+                            }`}
+                          >
+                            {t.wbMaybe}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void castVote('exclude')}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
+                            myActiveDecision?.decision === 'exclude'
+                              ? 'bg-rose-600 text-white ring-2 ring-rose-400'
+                              : 'bg-rose-500/15 text-rose-500 hover:bg-rose-500/25'
+                          }`}
+                        >
+                          <X className="w-4 h-4" />
+                          {t.wbExclude}
+                        </button>
+
+                        <select
+                          value={reasonInput}
+                          onChange={(e) => setReasonInput(e.target.value)}
+                          className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs flex-1 min-w-[180px]"
+                        >
+                          <option value="">{t.wbReasonPlaceholder}</option>
+                          {review.protocol.exclusion_reasons.map((r, i) => (
+                            <option key={r} value={r}>
+                              [{i + 1}] {r}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        <textarea
+                          ref={notesInputRef}
+                          rows={2}
+                          value={notesInput}
+                          onChange={(e) => setNotesInput(e.target.value)}
+                          placeholder={t.wbNotesPlaceholder}
+                          className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="space-y-1.5">
+                          <input
+                            type="text"
+                            value={quoteInput}
+                            onChange={(e) => setQuoteInput(e.target.value)}
+                            placeholder={t.wbQuotePlaceholder}
+                            className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+                          />
+                          <form onSubmit={handleAddLabel} className="flex gap-1.5">
+                            <Tag className="w-3.5 h-3.5 text-[var(--crivo-text-tertiary)] mt-2" />
+                            <input
+                              ref={labelInputRef}
+                              type="text"
+                              value={labelInput}
+                              onChange={(e) => setLabelInput(e.target.value)}
+                              placeholder={t.wbLabelsPlaceholder}
+                              className="flex-1 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1 text-xs"
+                            />
+                          </form>
+                        </div>
+                      </div>
+
+                      {activeView.visible_labels.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {activeView.visible_labels.map((lb) => (
+                            <span
+                              key={lb}
+                              className="rounded-full bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 text-[11px]"
+                            >
+                              #{lb}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Peer Decisions + Click-to-Evidence (only visible when Blind OFF) */}
+                  {!activeView.blind_mode && activeView.peer_decisions.length > 0 && (
+                    <div className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-3 space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                        {t.wbPeerVotesTitle}
+                      </div>
+                      {activeView.peer_decisions.map((pd) => (
+                        <div
+                          key={pd.id}
+                          className="text-xs border-l-2 border-emerald-500 pl-2.5 space-y-1"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold">
+                              {pd.display_name} (@{pd.username})
+                            </span>
+                            <span className="uppercase font-bold text-[10px]">
+                              {pd.decision}
+                            </span>
+                            {pd.exclusion_reason && (
+                              <span className="text-rose-400">
+                                — {pd.exclusion_reason}
+                              </span>
+                            )}
+                          </div>
+                          {pd.evidence_quote && (
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] italic text-[var(--crivo-text-secondary)]">
+                              <span>"{pd.evidence_quote}"</span>
+                              {activeView.article.pdf_status === 'uploaded' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleJumpToEvidence(
+                                      pd.evidence_quote,
+                                      pd.evidence_page
+                                    )
+                                  }
+                                  className="not-italic rounded bg-emerald-500/15 text-emerald-500 px-1.5 py-0.5 font-semibold hover:bg-emerald-500/25 cursor-pointer"
+                                >
+                                  {t.wbClickToEvidence}
+                                  {pd.evidence_page ? ` (p.${pd.evidence_page})` : ''}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Integrated Side-by-Side PDF Reader */}
+                {pdfOpen && (
+                  <div className="xl:col-span-6 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-2 flex flex-col gap-2 min-h-[420px]">
+                    <div className="flex items-center justify-between text-xs px-1">
+                      <span className="font-semibold">
+                        {t.wbPdfViewerTitle} (p.{pdfPage})
+                      </span>
+                      {pdfFulltext && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                            className="px-2 py-0.5 rounded border border-[var(--crivo-border)] cursor-pointer"
+                          >
+                            ‹
+                          </button>
+                          <span className="font-mono text-[11px]">
+                            {pdfPage}/{pdfFulltext.page_count}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPdfPage((p) =>
+                                Math.min(pdfFulltext.page_count, p + 1)
+                              )
+                            }
+                            className="px-2 py-0.5 rounded border border-[var(--crivo-border)] cursor-pointer"
+                          >
+                            ›
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {pdfBlobUrl ? (
+                      <iframe
+                        key={`${activeView.article.id}-${pdfPage}`}
+                        src={`${pdfBlobUrl}#page=${pdfPage}`}
+                        title={t.wbPdfViewerTitle}
+                        className="w-full flex-1 min-h-[380px] rounded border border-[var(--crivo-border)] bg-white"
+                      />
+                    ) : pdfFulltext ? (
+                      <div className="flex-1 p-3 text-xs leading-relaxed whitespace-pre-wrap overflow-y-auto max-h-[380px]">
+                        {pdfFulltext.pages.find((p) => p.page === pdfPage)?.text ||
+                          t.wbNoPdf}
+                      </div>
+                    ) : (
+                      <div className="flex-1 flex items-center justify-center text-xs text-[var(--crivo-text-secondary)]">
+                        {t.wbNoPdf}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Keyboard Shortcuts Modal (?) */}
+      {showShortcutsModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Keyboard className="w-4 h-4 text-emerald-500" />
+                <h4 className="font-semibold text-sm">{t.wbShortcutsTitle}</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShortcutsModal(false)}
+                className="text-xs text-[var(--crivo-text-tertiary)] cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              {[
+                ['I', 'Include'],
+                ['E', 'Exclude'],
+                ['M', 'Maybe'],
+                ['J / ↓', 'Next article'],
+                ['K / ↑', 'Previous article'],
+                ['1 – 9', 'Quick exclusion reason'],
+                ['L', 'Focus Label input'],
+                ['N', 'Focus Notes input'],
+                ['H', 'Toggle Highlights'],
+                ['Space', 'Auto-advance Undecided'],
+                ['?', 'Toggle this modal'],
+              ].map(([key, desc]) => (
+                <div
+                  key={key}
+                  className="flex items-center justify-between rounded border border-[var(--crivo-border)] px-2.5 py-1.5"
+                >
+                  <kbd className="font-mono font-bold text-emerald-500">{key}</kbd>
+                  <span className="text-[var(--crivo-text-secondary)]">{desc}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const FacetGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
+  title,
+  children,
+}) => (
+  <div className="space-y-1">
+    <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+      {title}
+    </div>
+    <div className="space-y-0.5">{children}</div>
+  </div>
+);
+
+const FacetChip: React.FC<{
+  label: string;
+  count: number;
+  active: boolean;
+  onClick: () => void;
+}> = ({ label, count, active, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`w-full flex items-center justify-between gap-2 rounded px-2 py-1 text-left transition-colors cursor-pointer ${
+      active
+        ? 'bg-emerald-500/20 text-emerald-500 font-semibold'
+        : 'hover:bg-[var(--crivo-bg-tertiary)] text-[var(--crivo-text-secondary)]'
+    }`}
+  >
+    <span className="truncate">{label}</span>
+    <span className="font-mono text-[10px] opacity-80">{count}</span>
+  </button>
+);

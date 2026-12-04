@@ -20,7 +20,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Rotas HTTP REST completas para Web/Docker (incluindo *Bulk PDF*, *Snowballing*, PRISMA-S, Audit Log e Backup), servidor MCP com ferramentas auditáveis do agente + *app-only tools* e registro do plugin local `crivo-slr` no Antigravity.
 - [x] **Subtask 7 (Issue #7) — Frontend Base (React + Tailwind + i18n PT/EN), Auth, Dashboard, Protocolo, Snowballing & Audit Log**
   - Setup Vite + TypeScript + Tailwind, adaptador híbrido (`REST` <-> `MCP App`), dicionários `PT-BR`/`EN`, telas de Login/Equipe, Dashboard com Backup/Restore, Protocolo (Quórum + Amostra Piloto), Importação (`.xml` + *Snowballing* + Duplicatas) e Visualizador de *Audit Log*.
-- [ ] **Subtask 8 (Issue #8) — Workbench Estilo Rayyan (15+ Facetas, Split H/V, Bulk Actions, Highlights, Teclado, PDF Click-to-Evidence & Gatilhos IA)**
+- [x] **Subtask 8 (Issue #8) — Workbench Estilo Rayyan (15+ Facetas, Split H/V, Bulk Actions, Highlights, Teclado, PDF Click-to-Evidence & Gatilhos IA)**
   - Estação principal com 15+ facetas, alternância Horizontal/Vertical, *Bulk Select*, *Highlights ON/OFF* (Verde/Vermelho + PICO colorido), atalhos + modal `?` + *auto-scroll*, *Compute Ratings*, leitor PDF com *Click-to-Evidence* e botões `app.sendMessage` para o Antigravity.
 - [ ] **Subtask 9 (Issue #9) — Extração/Qualidade na UI, Central de Conflitos/Desempate, PRISMA 2020 SVG/PNG & PRISMA-S**
   - Formulários dinâmicos (incluindo NOS) lado a lado com PDF (*Click-to-Evidence*), Central de Conflitos com 3º revisor e *"Debater no Chat"* (`updateModelContext`), PRISMA 2020 em `.svg`/`.png` (com ramo *Snowballing*) e exportação completa (`.csv`, `.ris`, `.bib`, `.md`, Matriz e PRISMA-S).

@@ -121,9 +121,39 @@ export interface Dictionary {
   auditTarget: string;
   auditTimestamp: string;
   auditDetails: string;
-  // Coming soon placeholders for Subtasks 8-9
+  // Coming soon placeholders for Subtask 9
   comingSoonTitle: string;
   comingSoonDesc: string;
+  // Workbench (Subtask 8)
+  wbSearchPlaceholder: string;
+  wbSplitH: string;
+  wbSplitV: string;
+  wbHighlightsOn: string;
+  wbHighlightsOff: string;
+  wbComputeRatings: string;
+  wbFetchOaPdfs: string;
+  wbBulkPdfUpload: string;
+  wbStageTiab: string;
+  wbStageFulltext: string;
+  wbInclude: string;
+  wbMaybe: string;
+  wbExclude: string;
+  wbReasonPlaceholder: string;
+  wbNotesPlaceholder: string;
+  wbLabelsPlaceholder: string;
+  wbQuotePlaceholder: string;
+  wbPeerVotesTitle: string;
+  wbClickToEvidence: string;
+  wbPdfViewerTitle: string;
+  wbUploadSinglePdf: string;
+  wbNoPdf: string;
+  wbBulkSelected: string;
+  wbBulkClear: string;
+  wbShortcutsTitle: string;
+  wbAskAgentScreen: string;
+  wbFacetsTitle: string;
+  wbClearFilters: string;
+  wbNoArticles: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -242,7 +272,36 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     auditTimestamp: 'Data/Hora (UTC)',
     auditDetails: 'Detalhes',
     comingSoonTitle: 'Módulo em construção na próxima etapa do Roadmap',
-    comingSoonDesc: 'O motor de backend já está 100% ativo; esta interface será entregue nas Subtasks 8 e 9.',
+    comingSoonDesc: 'O motor de backend já está 100% ativo; esta interface será entregue na Subtask 9.',
+    wbSearchPlaceholder: 'Buscar título, resumo, autor ou DOI...',
+    wbSplitH: 'Split Horizontal',
+    wbSplitV: 'Split Vertical',
+    wbHighlightsOn: 'Highlights ON',
+    wbHighlightsOff: 'Highlights OFF',
+    wbComputeRatings: 'Compute Ratings (1–5★)',
+    wbFetchOaPdfs: 'Buscar PDFs Open Access',
+    wbBulkPdfUpload: 'Upload PDFs em Lote',
+    wbStageTiab: 'Título & Resumo',
+    wbStageFulltext: 'Texto Completo (PDF)',
+    wbInclude: 'Incluir (I)',
+    wbMaybe: 'Talvez (M)',
+    wbExclude: 'Excluir (E)',
+    wbReasonPlaceholder: 'Motivo de exclusão (1–9)...',
+    wbNotesPlaceholder: 'Notas da triagem (N)...',
+    wbLabelsPlaceholder: 'Adicionar label e Enter (L)...',
+    wbQuotePlaceholder: 'Trecho literal de evidência...',
+    wbPeerVotesTitle: 'Decisões dos Colegas & IA (Blind OFF)',
+    wbClickToEvidence: 'Ir para página no PDF',
+    wbPdfViewerTitle: 'Leitor PDF Lado a Lado',
+    wbUploadSinglePdf: 'Anexar PDF',
+    wbNoPdf: 'Nenhum PDF anexado a este artigo.',
+    wbBulkSelected: 'selecionados',
+    wbBulkClear: 'Limpar seleção',
+    wbShortcutsTitle: 'Atalhos de Teclado da Workbench',
+    wbAskAgentScreen: 'Pedir Triagem Cega ao Antigravity',
+    wbFacetsTitle: 'Facetas (15+)',
+    wbClearFilters: 'Limpar Filtros',
+    wbNoArticles: 'Nenhum artigo corresponde aos filtros selecionados.',
   },
   en: {
     appName: 'Crivo',
@@ -359,6 +418,35 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     auditTimestamp: 'Timestamp (UTC)',
     auditDetails: 'Details',
     comingSoonTitle: 'UI module scheduled for the next Roadmap step',
-    comingSoonDesc: 'The backend engine is already 100% live; this view arrives in Subtasks 8 & 9.',
+    comingSoonDesc: 'The backend engine is already 100% live; this view arrives in Subtask 9.',
+    wbSearchPlaceholder: 'Search title, abstract, author, or DOI...',
+    wbSplitH: 'Horizontal Split',
+    wbSplitV: 'Vertical Split',
+    wbHighlightsOn: 'Highlights ON',
+    wbHighlightsOff: 'Highlights OFF',
+    wbComputeRatings: 'Compute Ratings (1–5★)',
+    wbFetchOaPdfs: 'Fetch Open Access PDFs',
+    wbBulkPdfUpload: 'Bulk PDF Upload',
+    wbStageTiab: 'Title & Abstract',
+    wbStageFulltext: 'Full-Text (PDF)',
+    wbInclude: 'Include (I)',
+    wbMaybe: 'Maybe (M)',
+    wbExclude: 'Exclude (E)',
+    wbReasonPlaceholder: 'Exclusion reason (1–9)...',
+    wbNotesPlaceholder: 'Screening notes (N)...',
+    wbLabelsPlaceholder: 'Add label & Enter (L)...',
+    wbQuotePlaceholder: 'Verbatim evidence quote...',
+    wbPeerVotesTitle: 'Peer & AI Decisions (Blind OFF)',
+    wbClickToEvidence: 'Jump to PDF page',
+    wbPdfViewerTitle: 'Side-by-Side PDF Reader',
+    wbUploadSinglePdf: 'Attach PDF',
+    wbNoPdf: 'No PDF attached to this article yet.',
+    wbBulkSelected: 'selected',
+    wbBulkClear: 'Clear selection',
+    wbShortcutsTitle: 'Workbench Keyboard Shortcuts',
+    wbAskAgentScreen: 'Ask Antigravity for Blind Screening',
+    wbFacetsTitle: 'Facets (15+)',
+    wbClearFilters: 'Clear Filters',
+    wbNoArticles: 'No articles match the active filters.',
   },
 };

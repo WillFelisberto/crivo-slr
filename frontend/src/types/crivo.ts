@@ -212,3 +212,164 @@ export interface ReviewCreatePayload {
   required_reviewers?: number;
   attach_agent?: boolean;
 }
+
+export interface ScreeningDecisionRecord {
+  id: string;
+  article_id: string;
+  review_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_system_agent: boolean;
+  stage: ScreeningStage;
+  decision: DecisionValue;
+  exclusion_reason: string | null;
+  criteria_checks: Record<string, string>;
+  labels: string[];
+  notes: string;
+  evidence_quote: string;
+  evidence_page: number | null;
+  updated_at: string;
+}
+
+export interface ArticleScreeningView {
+  article: ArticleRecord;
+  blind_mode: boolean;
+  my_tiab_decision: ScreeningDecisionRecord | null;
+  my_fulltext_decision: ScreeningDecisionRecord | null;
+  visible_labels: string[];
+  peer_decisions: ScreeningDecisionRecord[];
+  has_conflict: boolean | null;
+}
+
+export interface WorkbenchFilterParams {
+  stage?: ArticleStage | null;
+  screening_stage?: ScreeningStage;
+  my_decision?: 'undecided' | 'include' | 'exclude' | 'maybe' | null;
+  consensus_filter?: 'undecided' | 'include' | 'exclude' | 'maybe' | 'conflict' | null;
+  reviewer_id?: string | null;
+  reviewer_decision?: DecisionValue | null;
+  min_rating?: number | null;
+  unrated_only?: boolean;
+  dedup_status?: DedupStatus | null;
+  exclusion_reason?: string | null;
+  label?: string | null;
+  pdf_status?: PdfStatus | null;
+  batch_id?: string | null;
+  pilot_only?: boolean | null;
+  year?: number | null;
+  journal?: string | null;
+  author?: string | null;
+  language?: string | null;
+  publication_type?: string | null;
+  highlight_term?: string | null;
+  search?: string;
+  sort_by?:
+    | 'rating_desc'
+    | 'rating_asc'
+    | 'year_desc'
+    | 'year_asc'
+    | 'title_asc'
+    | 'created_asc'
+    | 'created_desc';
+  limit?: number;
+  offset?: number;
+}
+
+export interface ReviewerProgressFacet {
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_system_agent: boolean;
+  decided: number;
+  undecided: number;
+  include: number;
+  exclude: number;
+  maybe: number;
+}
+
+export interface BatchFacetCount {
+  batch_id: string;
+  source_name: string;
+  count: number;
+}
+
+export interface WorkbenchFacets {
+  review_id: string;
+  blind_mode: boolean;
+  total_active_articles: number;
+  decisions: Record<string, number | null>;
+  my_decisions: Record<string, number>;
+  reviewer_progress: ReviewerProgressFacet[];
+  stages: Record<string, number>;
+  minimum_rating: Record<string, number>;
+  highlights: {
+    include: Record<string, number>;
+    exclude: Record<string, number>;
+    dimensions: Record<string, number>;
+  };
+  duplicates: Record<string, number>;
+  exclusion_reasons: Record<string, number>;
+  labels: Record<string, number>;
+  pdf_status: Record<string, number>;
+  batches: BatchFacetCount[];
+  years: Record<string, number>;
+  journals: Record<string, number>;
+  authors: Record<string, number>;
+  languages: Record<string, number>;
+  publication_types: Record<string, number>;
+  pilot: Record<string, number>;
+}
+
+export interface ComputeRatingsReport {
+  review_id: string;
+  trained_on_count: number;
+  include_train_count: number;
+  exclude_train_count: number;
+  articles_rated_count: number;
+  rating_distribution: Record<string, number>;
+  top_positive_terms: string[];
+  top_negative_terms: string[];
+}
+
+export interface PdfPageText {
+  page: number;
+  text: string;
+}
+
+export interface ArticleFullTextResponse {
+  article_id: string;
+  title: string;
+  original_filename: string;
+  source: string;
+  page_count: number;
+  pages: PdfPageText[];
+}
+
+export interface EvidenceLocationMatch {
+  found: boolean;
+  page: number | null;
+  matched_snippet: string;
+}
+
+export interface BulkPdfUploadReport {
+  review_id: string;
+  total_files: number;
+  matched_count: number;
+  matched: Array<{
+    filename: string;
+    article_id: string;
+    article_title: string;
+    match_method: string;
+    confidence: number;
+  }>;
+  unmatched: Array<{ filename: string; reason: string }>;
+}
+
+export interface OpenAccessFetchReport {
+  review_id: string;
+  attempted_count: number;
+  downloaded_count: number;
+  already_uploaded_count: number;
+  not_found_count: number;
+}
