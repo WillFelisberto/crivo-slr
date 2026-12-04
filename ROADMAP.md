@@ -106,7 +106,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 37 (Issue #39) — Acessibilidade, responsividade, internacionalização e acabamento de produto** (P1)
   - Acessibilidade (WCAG), responsividade mobile, i18n PT-BR/EN completo, acabamento de produto.
 
-- [ ] **Subtask 38 (Issue #40) — E2E, segurança, carga e release gate metodológico** (P0)
+- [x] **Subtask 38 (Issue #40) - E2E, segurança, carga e release gate metodológico** (P0)
   - Testes E2E, testes de segurança, testes de carga, release gate metodológico (subtasks 13–37 contínuas).
 
 - [ ] **Subtask 39 (Issue #41) — Documentação operacional, metodologia e sincronização contínua do projeto** (P1)
