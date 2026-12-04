@@ -32,8 +32,22 @@ type ActiveTab =
   | 'audit';
 
 export const App: React.FC = () => {
-  const [locale, setLocale] = useState<Locale>('pt-BR');
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [locale, setLocale] = useState<Locale>(() => {
+    try {
+      const saved = window.localStorage.getItem('crivo_locale');
+      return saved === 'en' || saved === 'pt-BR' ? saved : 'pt-BR';
+    } catch {
+      return 'pt-BR';
+    }
+  });
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = window.localStorage.getItem('crivo_theme');
+      return saved === 'dark' || saved === 'light' ? saved : 'light';
+    } catch {
+      return 'light';
+    }
+  });
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('web');
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<UserPublic | null>(null);
@@ -51,7 +65,20 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
+    try {
+      window.localStorage.setItem('crivo_theme', theme);
+    } catch {
+      // ignore storage errors in isolated iframes
+    }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('crivo_locale', locale);
+    } catch {
+      // ignore storage errors in isolated iframes
+    }
+  }, [locale]);
 
   const loadReviews = useCallback(async () => {
     setLoadingReviews(true);
