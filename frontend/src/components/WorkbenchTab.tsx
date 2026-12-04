@@ -176,6 +176,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [notesInput, setNotesInput] = useState('');
   const [quoteInput, setQuoteInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
+  const [pendingLabels, setPendingLabels] = useState<string[]>([]);
 
   // Side-by-side PDF reader state
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -275,6 +276,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     setReasonInput(myDec?.exclusion_reason ?? '');
     setNotesInput(myDec?.notes ?? '');
     setQuoteInput(myDec?.evidence_quote ?? '');
+    setPendingLabels(myDec?.labels ?? []);
   }, [activeView?.article.id, screeningStage]);
 
   // Clean up Blob URL when switching articles or closing PDF
@@ -337,7 +339,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             article_id: activeView.article.id,
             decision,
             exclusion_reason: decision === 'exclude' ? effectiveReason || null : null,
-            labels: myDec?.labels ?? [],
+            labels: myDec?.labels ?? pendingLabels,
             notes: notesInput,
             evidence_quote: quoteInput,
           },
@@ -462,19 +464,49 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [articles, selectedIndex, screeningStage, review.protocol.exclusion_reasons, castVote]);
 
-  const handleAddLabel = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeView || !labelInput.trim()) return;
+  const toggleLabel = async (rawLabel: string) => {
+    const clean = rawLabel.trim();
+    if (!activeView || !clean) return;
     const myDec =
       screeningStage === 'tiab'
         ? activeView.my_tiab_decision
         : activeView.my_fulltext_decision;
     if (!myDec) {
-      setError('Cast a vote (Include/Maybe/Exclude) before attaching labels.');
+      setPendingLabels((prev) =>
+        prev.includes(clean) ? prev.filter((l) => l !== clean) : [...prev, clean]
+      );
       return;
     }
-    const nextLabels = Array.from(new Set([...myDec.labels, labelInput.trim()]));
+    const nextLabels = myDec.labels.includes(clean)
+      ? myDec.labels.filter((l) => l !== clean)
+      : [...myDec.labels, clean];
+    await transport.submitDecisions(review.id, screeningStage, [
+      {
+        article_id: activeView.article.id,
+        decision: myDec.decision,
+        exclusion_reason: myDec.exclusion_reason,
+        labels: nextLabels,
+        notes: notesInput,
+        evidence_quote: quoteInput,
+      },
+    ]);
+    await loadWorkbench();
+  };
+
+  const handleAddLabel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = labelInput.trim();
+    if (!activeView || !clean) return;
     setLabelInput('');
+    const myDec =
+      screeningStage === 'tiab'
+        ? activeView.my_tiab_decision
+        : activeView.my_fulltext_decision;
+    if (!myDec) {
+      setPendingLabels((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+      return;
+    }
+    const nextLabels = Array.from(new Set([...myDec.labels, clean]));
     await transport.submitDecisions(review.id, screeningStage, [
       {
         article_id: activeView.article.id,
@@ -1494,25 +1526,69 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                             <input
                               ref={labelInputRef}
                               type="text"
+                              list="crivo-labels-catalog"
                               value={labelInput}
                               onChange={(e) => setLabelInput(e.target.value)}
                               placeholder={t.wbLabelsPlaceholder}
                               className="flex-1 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1 text-xs"
                             />
+                            <datalist id="crivo-labels-catalog">
+                              {review.protocol.labels_catalog.map((lb) => (
+                                <option key={lb} value={lb} />
+                              ))}
+                            </datalist>
                           </form>
                         </div>
                       </div>
 
-                      {activeView.visible_labels.length > 0 && (
+                      {review.protocol.labels_catalog.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {review.protocol.labels_catalog.map((lb) => {
+                            const activeLabels = myActiveDecision
+                              ? activeView.visible_labels
+                              : pendingLabels;
+                            const isSelected = activeLabels.includes(lb);
+                            return (
+                              <button
+                                key={lb}
+                                type="button"
+                                onClick={() => void toggleLabel(lb)}
+                                className={`rounded-full px-2 py-0.5 text-[11px] border transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? 'border-teal-600 bg-teal-700/15 text-teal-700 dark:text-teal-300 font-semibold'
+                                    : 'border-[var(--crivo-border)] text-[var(--crivo-text-secondary)] hover:border-teal-500'
+                                }`}
+                              >
+                                {isSelected ? '✓ ' : '+ '}#{lb}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {(myActiveDecision
+                        ? activeView.visible_labels
+                        : pendingLabels
+                      ).filter((lb) => !review.protocol.labels_catalog.includes(lb))
+                        .length > 0 && (
                         <div className="flex flex-wrap gap-1">
-                          {activeView.visible_labels.map((lb) => (
-                            <span
-                              key={lb}
-                              className="rounded-full bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 text-[11px]"
-                            >
-                              #{lb}
-                            </span>
-                          ))}
+                          {(myActiveDecision
+                            ? activeView.visible_labels
+                            : pendingLabels
+                          )
+                            .filter(
+                              (lb) => !review.protocol.labels_catalog.includes(lb)
+                            )
+                            .map((lb) => (
+                              <button
+                                key={lb}
+                                type="button"
+                                onClick={() => void toggleLabel(lb)}
+                                className="rounded-full bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 text-[11px] hover:text-rose-500 cursor-pointer"
+                              >
+                                #{lb} ×
+                              </button>
+                            ))}
                         </div>
                       )}
                     </div>
