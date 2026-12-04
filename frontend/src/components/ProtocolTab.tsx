@@ -246,8 +246,8 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
       {/* Governance, Quorum & Calibration Pilot */}
       <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
         <h3 className="font-semibold text-sm">{t.protoGovernanceTitle}</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          <div className="space-y-1.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div className="lg:col-span-3 space-y-1.5">
             <span className="block text-xs text-[var(--crivo-text-secondary)]">
               {t.protoBlindModeLabel}
             </span>
@@ -270,7 +270,7 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
             </button>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="lg:col-span-3 space-y-1.5">
             <label className="block text-xs text-[var(--crivo-text-secondary)]">
               {t.protoQuorumLabel}
             </label>
@@ -282,13 +282,13 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
                 disabled={!isOwner}
                 value={quorum}
                 onChange={(e) => setQuorum(Number(e.target.value) || 1)}
-                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs tabular-nums"
               />
               {isOwner && (
                 <button
                   type="button"
                   onClick={() => void handleSaveQuorum()}
-                  className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-2 text-xs font-semibold cursor-pointer"
+                  className="rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
                   {t.save}
                 </button>
@@ -296,13 +296,13 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="lg:col-span-6 space-y-1.5">
             <span className="block text-xs text-[var(--crivo-text-secondary)]">
               {t.protoPilotTitle}
             </span>
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex flex-wrap xl:flex-nowrap items-end gap-2">
               <label className="space-y-1">
-                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)] whitespace-nowrap">
                   {t.protoPilotSize}
                 </span>
                 <input
@@ -316,7 +316,7 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
                 />
               </label>
               <label className="space-y-1">
-                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)] whitespace-nowrap">
                   {t.protoPilotSeed}
                 </span>
                 <input

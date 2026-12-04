@@ -192,10 +192,10 @@ export const App: React.FC = () => {
             <div className="w-8 h-8 rounded-lg bg-teal-700/10 dark:bg-teal-500/15 border border-teal-700/30 dark:border-teal-500/40 flex items-center justify-center">
               <Filter className="w-4 h-4 text-teal-700 dark:text-teal-400" />
             </div>
-            <div>
-              <span className="font-bold text-sm tracking-tight">{t.appName}</span>
+            <div className="flex items-baseline gap-2 min-w-0">
+              <span className="font-bold text-sm tracking-tight shrink-0">{t.appName}</span>
               {activeReview && (
-                <span className="ml-2 text-xs text-[var(--crivo-text-secondary)] truncate max-w-[260px] inline-block align-bottom">
+                <span className="text-xs text-[var(--crivo-text-secondary)] truncate max-w-[260px]">
                   / {activeReview.title}
                 </span>
               )}
