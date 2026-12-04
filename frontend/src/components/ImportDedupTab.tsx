@@ -1,0 +1,434 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  GitMerge,
+  Network,
+  Sparkles,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import type { Dictionary } from '../i18n';
+import { transport } from '../lib/transport';
+import type {
+  DuplicatePairItem,
+  ReviewDetail,
+  SearchBatchInfo,
+  SnowballDirection,
+  SnowballReport,
+} from '../types/crivo';
+
+interface ImportDedupTabProps {
+  t: Dictionary;
+  review: ReviewDetail;
+  onReviewChanged: () => Promise<void>;
+}
+
+export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
+  t,
+  review,
+  onReviewChanged,
+}) => {
+  const canImport = review.my_role === 'owner' || review.my_role === 'collaborator';
+
+  const [file, setFile] = useState<File | null>(null);
+  const [sourceName, setSourceName] = useState('PubMed');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [autoResolveOnImport, setAutoResolveOnImport] = useState(false);
+
+  const [batches, setBatches] = useState<SearchBatchInfo[]>([]);
+  const [candidates, setCandidates] = useState<DuplicatePairItem[]>([]);
+
+  const [sbDirection, setSbDirection] = useState<SnowballDirection>('both');
+  const [sbReport, setSbReport] = useState<SnowballReport | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadData = async () => {
+    try {
+      const [b, c] = await Promise.all([
+        transport.listBatches(review.id),
+        transport.listDuplicateCandidates(review.id),
+      ]);
+      setBatches(b);
+      setCandidates(c);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load batches/duplicates.');
+    }
+  };
+
+  useEffect(() => {
+    void loadData();
+  }, [review.id]);
+
+  const handleUpload = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await transport.importReferenceFile(
+        review.id,
+        file,
+        sourceName,
+        searchQuery,
+        autoResolveOnImport
+      );
+      setNotice(
+        `${t.impSuccess} (+${res.imported_count} records, ${
+          res.deduplication?.pending_duplicates_count ?? 0
+        } pending duplicates)`
+      );
+      setFile(null);
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Import failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRunSnowball = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.runSnowballing(review.id, sbDirection);
+      setSbReport(rep);
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Snowballing failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDedup = async (autoResolve: boolean) => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.runDeduplication(review.id, autoResolve);
+      setNotice(
+        `Scanned ${rep.total_scanned}: ${rep.auto_resolved_count} auto-resolved, ${rep.pending_duplicates_count} pending manual review.`
+      );
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Deduplication failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolvePair = async (
+    pair: DuplicatePairItem,
+    action: 'confirm_duplicate' | 'not_duplicate',
+    keepArticleId?: string
+  ) => {
+    setError(null);
+    try {
+      await transport.resolveDuplicatePair(
+        review.id,
+        pair.duplicate.id,
+        action,
+        keepArticleId
+      );
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Resolution failed.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-500">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-500">
+          {notice}
+        </div>
+      )}
+
+      {/* Multi-format Upload + Snowballing */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <form
+          onSubmit={handleUpload}
+          className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4"
+        >
+          <div className="flex items-center gap-2">
+            <Upload className="w-4 h-4 text-emerald-500" />
+            <h3 className="font-semibold text-sm">{t.impTitle}</h3>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+              {t.impFileLabel}
+            </label>
+            <input
+              type="file"
+              disabled={!canImport}
+              accept=".ris,.bib,.bibtex,.enw,.ciw,.nbib,.medline,.csv,.tsv,.xml"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              className="w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-500"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+              {t.impSourceLabel}
+            </label>
+            <input
+              type="text"
+              required
+              disabled={!canImport}
+              value={sourceName}
+              onChange={(e) => setSourceName(e.target.value)}
+              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+              {t.impQueryLabel}
+            </label>
+            <textarea
+              rows={2}
+              disabled={!canImport}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder='TITLE-ABS-KEY("systematic review" AND "LLM")'
+              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs font-mono"
+            />
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={!canImport}
+              checked={autoResolveOnImport}
+              onChange={(e) => setAutoResolveOnImport(e.target.checked)}
+              className="accent-emerald-600"
+            />
+            {t.impAutoResolveCheck}
+          </label>
+
+          <button
+            type="submit"
+            disabled={!canImport || !file || busy}
+            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2 text-xs font-semibold cursor-pointer"
+          >
+            {busy ? t.loading : t.impUploadBtn}
+          </button>
+        </form>
+
+        {/* OpenAlex Snowballing */}
+        <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 flex flex-col justify-between gap-4">
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Network className="w-4 h-4 text-emerald-500" />
+              <h3 className="font-semibold text-sm">{t.impSnowballTitle}</h3>
+            </div>
+            <p className="text-xs text-[var(--crivo-text-secondary)]">
+              {t.impSnowballDesc}
+            </p>
+
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.impSnowballDir}
+              </label>
+              <select
+                disabled={!canImport}
+                value={sbDirection}
+                onChange={(e) => setSbDirection(e.target.value as SnowballDirection)}
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs"
+              >
+                <option value="both">{t.impSnowballBoth}</option>
+                <option value="backward">{t.impSnowballBackward}</option>
+                <option value="forward">{t.impSnowballForward}</option>
+              </select>
+            </div>
+
+            {sbReport && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-500">
+                {sbReport.imported_count} {t.impSnowballResult} (seeds resolved:{' '}
+                {sbReport.seeds_resolved_in_openalex}/{sbReport.seed_articles_count})
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={!canImport || busy}
+            onClick={() => void handleRunSnowball()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-500 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            <Network className="w-3.5 h-3.5" />
+            {t.impSnowballRun}
+          </button>
+        </div>
+      </div>
+
+      {/* Search Batches Table */}
+      <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-3">
+        <h3 className="font-semibold text-sm">{t.impBatchesTitle}</h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
+              <tr>
+                <th className="py-2 pr-4">Source</th>
+                <th className="py-2 pr-4">Method</th>
+                <th className="py-2 pr-4">Format</th>
+                <th className="py-2 pr-4">Records</th>
+                <th className="py-2">Search Query</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--crivo-border)]">
+              {batches.map((b) => (
+                <tr key={b.id}>
+                  <td className="py-2 pr-4 font-medium">{b.source_name}</td>
+                  <td className="py-2 pr-4 font-mono text-[11px]">{b.source_type}</td>
+                  <td className="py-2 pr-4 uppercase font-mono text-[11px]">
+                    {b.file_format}
+                  </td>
+                  <td className="py-2 pr-4 font-semibold">{b.records_imported}</td>
+                  <td className="py-2 font-mono text-[11px] text-[var(--crivo-text-tertiary)] max-w-md truncate">
+                    {b.search_query || b.filename || '-'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Deduplication & Side-by-Side Comparator */}
+      <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <GitMerge className="w-4 h-4 text-emerald-500" />
+            <h3 className="font-semibold text-sm">{t.impDedupTitle}</h3>
+          </div>
+          {canImport && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleDedup(false)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 text-xs font-medium hover:border-emerald-500 cursor-pointer"
+              >
+                {t.impDedupScanBtn}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleDedup(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {t.impDedupAutoBtn}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {candidates.length === 0 ? (
+          <p className="text-xs text-[var(--crivo-text-secondary)] py-4 text-center">
+            {t.impDedupEmpty}
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {candidates.map((pair) => (
+              <div
+                key={pair.duplicate.id}
+                className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-4 space-y-3"
+              >
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-amber-500">
+                    {pair.similarity_pct}% ({pair.match_reason})
+                  </span>
+                  {canImport && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleResolvePair(
+                            pair,
+                            'confirm_duplicate',
+                            pair.survivor.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {t.impDupKeepLeft}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleResolvePair(
+                            pair,
+                            'confirm_duplicate',
+                            pair.duplicate.id
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/50 text-emerald-500 px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {t.impDupKeepRight}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleResolvePair(pair, 'not_duplicate')}
+                        className="inline-flex items-center gap-1 rounded border border-[var(--crivo-border)] px-2.5 py-1 text-[11px] cursor-pointer"
+                      >
+                        <XCircle className="w-3 h-3 text-rose-500" />
+                        {t.impDupNotDup}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                  <div className="rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-emerald-500">
+                      {t.impDupSurvivor}
+                    </div>
+                    <div className="font-semibold">{pair.survivor.title}</div>
+                    <div className="text-[11px] text-[var(--crivo-text-secondary)]">
+                      {pair.survivor.authors.slice(0, 3).join('; ')} ({pair.survivor.year ?? '-'})
+                    </div>
+                    <div className="text-[11px] font-mono text-[var(--crivo-text-tertiary)]">
+                      DOI: {pair.survivor.doi || '-'} | PMID: {pair.survivor.pmid || '-'}
+                    </div>
+                  </div>
+
+                  <div className="rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 space-y-1">
+                    <div className="text-[10px] uppercase font-bold text-amber-500">
+                      {t.impDupCandidate}
+                    </div>
+                    <div className="font-semibold">{pair.duplicate.title}</div>
+                    <div className="text-[11px] text-[var(--crivo-text-secondary)]">
+                      {pair.duplicate.authors.slice(0, 3).join('; ')} ({pair.duplicate.year ?? '-'})
+                    </div>
+                    <div className="text-[11px] font-mono text-[var(--crivo-text-tertiary)]">
+                      DOI: {pair.duplicate.doi || '-'} | PMID: {pair.duplicate.pmid || '-'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

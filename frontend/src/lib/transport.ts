@@ -1,0 +1,560 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from '@modelcontextprotocol/ext-apps';
+import type {
+  AuditLogEntry,
+  AuthTokenResponse,
+  CalibrationSampleReport,
+  DeduplicationReport,
+  DuplicatePairItem,
+  ImportBatchResult,
+  ProtocolFramework,
+  ReviewBackupSummary,
+  ReviewCreatePayload,
+  ReviewDetail,
+  ReviewMemberInfo,
+  ReviewRole,
+  ReviewSummary,
+  SearchBatchInfo,
+  SnowballDirection,
+  SnowballReport,
+  UserPublic,
+} from '../types/crivo';
+
+const TOKEN_STORAGE_KEY = 'crivo_jwt_token';
+
+export type SurfaceMode = 'web' | 'mcp';
+
+export interface HostCapabilitiesSummary {
+  message: boolean;
+  updateModelContext: boolean;
+}
+
+class TransportClient {
+  private mode: SurfaceMode = 'web';
+  private mcpApp: App | null = null;
+  private initPromise: Promise<SurfaceMode> | null = null;
+  private hostThemeListeners: Array<(theme: 'light' | 'dark') => void> = [];
+  private activeReviewListeners: Array<(reviewId: string) => void> = [];
+
+  public getMode(): SurfaceMode {
+    return this.mode;
+  }
+
+  public getHostCapabilities(): HostCapabilitiesSummary {
+    if (this.mode !== 'mcp' || !this.mcpApp) {
+      return { message: false, updateModelContext: false };
+    }
+    const caps = this.mcpApp.getHostCapabilities();
+    return {
+      message: Boolean(caps?.message),
+      updateModelContext: Boolean(caps?.updateModelContext),
+    };
+  }
+
+  public onHostThemeChange(cb: (theme: 'light' | 'dark') => void): () => void {
+    this.hostThemeListeners.push(cb);
+    return () => {
+      this.hostThemeListeners = this.hostThemeListeners.filter((fn) => fn !== cb);
+    };
+  }
+
+  public onActiveReviewHint(cb: (reviewId: string) => void): () => void {
+    this.activeReviewListeners.push(cb);
+    return () => {
+      this.activeReviewListeners = this.activeReviewListeners.filter((fn) => fn !== cb);
+    };
+  }
+
+  public async initialize(): Promise<SurfaceMode> {
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    this.initPromise = this._detectAndConnect();
+    return this.initPromise;
+  }
+
+  private async _detectAndConnect(): Promise<SurfaceMode> {
+    const isIframe = typeof window !== 'undefined' && window.parent !== window;
+    if (!isIframe) {
+      this.mode = 'web';
+      return 'web';
+    }
+
+    const app = new App({ name: 'Crivo SLR', version: '0.1.0' }, {});
+
+    // Register all handlers BEFORE connect() per Antigravity MCP Apps invariant
+    app.ontoolinput = () => {};
+    app.ontoolresult = (result) => {
+      const sc = result?.structuredContent as Record<string, unknown> | undefined;
+      const active = sc?.active_review as { id?: string } | undefined;
+      if (active?.id) {
+        for (const cb of this.activeReviewListeners) cb(active.id);
+      }
+    };
+    app.onhostcontextchanged = (ctx) => {
+      if (ctx.theme) {
+        applyDocumentTheme(ctx.theme);
+        if (ctx.theme === 'dark' || ctx.theme === 'light') {
+          for (const cb of this.hostThemeListeners) cb(ctx.theme);
+        }
+      }
+      if (ctx.styles?.variables) {
+        applyHostStyleVariables(ctx.styles.variables);
+      }
+    };
+
+    try {
+      await Promise.race([
+        app.connect(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('MCP host connect timeout')), 1200)
+        ),
+      ]);
+      this.mcpApp = app;
+      this.mode = 'mcp';
+      const ctx = app.getHostContext();
+      if (ctx?.theme) {
+        applyDocumentTheme(ctx.theme);
+        if (ctx.theme === 'dark' || ctx.theme === 'light') {
+          for (const cb of this.hostThemeListeners) cb(ctx.theme);
+        }
+      }
+      if (ctx?.styles?.variables) {
+        applyHostStyleVariables(ctx.styles.variables);
+      }
+      return 'mcp';
+    } catch {
+      this.mcpApp = null;
+      this.mode = 'web';
+      return 'web';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // JWT Storage (Web Surface)
+  // ---------------------------------------------------------------------------
+
+  public getToken(): string | null {
+    try {
+      return window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  public setToken(token: string | null): void {
+    try {
+      if (token) {
+        window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
+      } else {
+        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors inside isolated iframes
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Low-level REST & MCP Callers
+  // ---------------------------------------------------------------------------
+
+  private async http<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    const token = this.getToken();
+    if (token) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+    if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+
+    const resp = await fetch(path, { ...init, headers });
+    if (resp.status === 204) {
+      return undefined as T;
+    }
+    if (!resp.ok) {
+      let msg = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson?.detail) msg = String(errJson.detail);
+      } catch {
+        // fallback to status text
+      }
+      throw new Error(msg);
+    }
+    return (await resp.json()) as T;
+  }
+
+  private async mcpCall<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+    if (!this.mcpApp) {
+      throw new Error('MCP App host is not connected.');
+    }
+    const res = await this.mcpApp.callServerTool({ name, arguments: args });
+    if (res.isError) {
+      const textBlock = res.content?.find((c) => c.type === 'text') as
+        | { text?: string }
+        | undefined;
+      throw new Error(textBlock?.text || `Tool '${name}' failed.`);
+    }
+    if (res.structuredContent !== undefined) {
+      return res.structuredContent as T;
+    }
+    const textBlock = res.content?.find((c) => c.type === 'text') as
+      | { text?: string }
+      | undefined;
+    if (textBlock?.text) {
+      try {
+        return JSON.parse(textBlock.text) as T;
+      } catch {
+        return textBlock.text as unknown as T;
+      }
+    }
+    return undefined as T;
+  }
+
+  public async sendAgentMessage(text: string): Promise<void> {
+    if (!this.mcpApp) return;
+    await this.mcpApp.sendMessage({
+      role: 'user',
+      content: [{ type: 'text', text }],
+    });
+  }
+
+  public async updateChatContext(text: string): Promise<void> {
+    if (!this.mcpApp) return;
+    await this.mcpApp.updateModelContext({
+      content: [{ type: 'text', text }],
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auth & Session
+  // ---------------------------------------------------------------------------
+
+  public async getSessionUser(): Promise<UserPublic | null> {
+    const mode = await this.initialize();
+    if (mode === 'mcp') {
+      const data = await this.mcpCall<{ user: UserPublic }>('app_get_session');
+      return data.user;
+    }
+    if (!this.getToken()) return null;
+    try {
+      return await this.http<UserPublic>('/api/auth/me');
+    } catch {
+      this.setToken(null);
+      return null;
+    }
+  }
+
+  public async login(identifier: string, password: string): Promise<AuthTokenResponse> {
+    const res = await this.http<AuthTokenResponse>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, password }),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  public async register(payload: {
+    username: string;
+    email: string;
+    display_name: string;
+    password: string;
+  }): Promise<AuthTokenResponse> {
+    const res = await this.http<AuthTokenResponse>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    this.setToken(res.access_token);
+    return res;
+  }
+
+  public logout(): void {
+    this.setToken(null);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reviews, Governance, Team & Backup
+  // ---------------------------------------------------------------------------
+
+  public async listReviews(): Promise<ReviewSummary[]> {
+    if (this.mode === 'mcp') return this.mcpCall('app_list_reviews');
+    return this.http('/api/reviews');
+  }
+
+  public async createReview(payload: ReviewCreatePayload): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_create_review', { payload });
+    return this.http('/api/reviews', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  public async getReview(reviewId: string): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_get_review', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}`);
+  }
+
+  public async deleteReview(reviewId: string): Promise<void> {
+    if (this.mode === 'mcp') {
+      throw new Error('Review deletion is only available from the Web/Docker interface.');
+    }
+    await this.http<void>(`/api/reviews/${reviewId}`, { method: 'DELETE' });
+  }
+
+  public async setBlindMode(reviewId: string, blindMode: boolean): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_set_blind_mode', { review_id: reviewId, blind_mode: blindMode });
+    }
+    return this.http(`/api/reviews/${reviewId}/blind`, {
+      method: 'POST',
+      body: JSON.stringify({ blind_mode: blindMode }),
+    });
+  }
+
+  public async updateQuorum(reviewId: string, requiredReviewers: number): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_quorum', {
+        review_id: reviewId,
+        required_reviewers: requiredReviewers,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/quorum`, {
+      method: 'POST',
+      body: JSON.stringify({ required_reviewers: requiredReviewers }),
+    });
+  }
+
+  public async drawPilotSample(
+    reviewId: string,
+    sampleSize: number,
+    seed: number,
+    reset: boolean
+  ): Promise<CalibrationSampleReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_draw_pilot', {
+        review_id: reviewId,
+        sample_size: sampleSize,
+        seed,
+        reset,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/pilot`, {
+      method: 'POST',
+      body: JSON.stringify({ sample_size: sampleSize, seed, reset }),
+    });
+  }
+
+  public async updateProtocol(
+    reviewId: string,
+    payload: {
+      framework?: ProtocolFramework;
+      framework_data?: Record<string, unknown>;
+      research_questions?: Array<{ id?: string; question: string; motivation?: string }>;
+      inclusion_criteria?: Array<{ code?: string; text: string }>;
+      exclusion_criteria?: Array<{ code?: string; text: string }>;
+      exclusion_reasons?: string[];
+      labels_catalog?: string[];
+      keywords_include?: string[];
+      keywords_exclude?: string[];
+    }
+  ): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_protocol', { review_id: reviewId, payload });
+    }
+    return this.http(`/api/reviews/${reviewId}/protocol`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async addMember(
+    reviewId: string,
+    identifier: string,
+    role: ReviewRole
+  ): Promise<ReviewMemberInfo> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_add_member', { review_id: reviewId, identifier, role });
+    }
+    return this.http(`/api/reviews/${reviewId}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ identifier, role }),
+    });
+  }
+
+  public async updateMemberRole(
+    reviewId: string,
+    targetUserId: string,
+    role: ReviewRole
+  ): Promise<ReviewMemberInfo> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_member_role', {
+        review_id: reviewId,
+        target_user_id: targetUserId,
+        role,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/members/${targetUserId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ role }),
+    });
+  }
+
+  public async removeMember(reviewId: string, targetUserId: string): Promise<void> {
+    if (this.mode === 'mcp') {
+      await this.mcpCall('app_remove_member', {
+        review_id: reviewId,
+        target_user_id: targetUserId,
+      });
+      return;
+    }
+    await this.http<void>(`/api/reviews/${reviewId}/members/${targetUserId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Import, Snowballing, Deduplication & Audit Log
+  // ---------------------------------------------------------------------------
+
+  public async listBatches(reviewId: string): Promise<SearchBatchInfo[]> {
+    if (this.mode === 'mcp') return this.mcpCall('app_list_batches', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}/batches`);
+  }
+
+  public async importReferenceFile(
+    reviewId: string,
+    file: File,
+    sourceName: string,
+    searchQuery: string,
+    autoResolveDuplicates: boolean
+  ): Promise<ImportBatchResult> {
+    if (this.mode === 'mcp') {
+      const content = await file.text();
+      return this.mcpCall('app_import_reference_content', {
+        review_id: reviewId,
+        content,
+        source_name: sourceName,
+        filename: file.name,
+        search_query: searchQuery,
+        run_dedup: true,
+        auto_resolve_duplicates: autoResolveDuplicates,
+      });
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('source_name', sourceName);
+    fd.append('search_query', searchQuery);
+    fd.append('run_dedup', 'true');
+    fd.append('auto_resolve_duplicates', String(autoResolveDuplicates));
+    return this.http(`/api/reviews/${reviewId}/import/file`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async runSnowballing(
+    reviewId: string,
+    direction: SnowballDirection
+  ): Promise<SnowballReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_snowballing', { review_id: reviewId, direction });
+    }
+    return this.http(`/api/reviews/${reviewId}/snowball`, {
+      method: 'POST',
+      body: JSON.stringify({ direction }),
+    });
+  }
+
+  public async runDeduplication(
+    reviewId: string,
+    autoResolve: boolean
+  ): Promise<DeduplicationReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_dedup', {
+        review_id: reviewId,
+        auto_resolve: autoResolve,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/dedup/run`, {
+      method: 'POST',
+      body: JSON.stringify({ auto_resolve: autoResolve }),
+    });
+  }
+
+  public async listDuplicateCandidates(reviewId: string): Promise<DuplicatePairItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_duplicate_candidates', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/dedup/candidates`);
+  }
+
+  public async resolveDuplicatePair(
+    reviewId: string,
+    duplicateArticleId: string,
+    action: 'confirm_duplicate' | 'not_duplicate',
+    keepArticleId?: string
+  ): Promise<void> {
+    if (this.mode === 'mcp') {
+      await this.mcpCall('app_resolve_duplicate', {
+        review_id: reviewId,
+        duplicate_article_id: duplicateArticleId,
+        action,
+        keep_article_id: keepArticleId ?? null,
+      });
+      return;
+    }
+    await this.http(`/api/reviews/${reviewId}/dedup/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({
+        duplicate_article_id: duplicateArticleId,
+        action,
+        keep_article_id: keepArticleId ?? null,
+      }),
+    });
+  }
+
+  public async listAuditLogs(reviewId: string, limit = 100): Promise<AuditLogEntry[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_audit_logs', { review_id: reviewId, limit });
+    }
+    return this.http(`/api/reviews/${reviewId}/audit-log?limit=${limit}`);
+  }
+
+  public async downloadBackupBlob(
+    reviewId: string,
+    archiveFormat: 'zip' | 'json'
+  ): Promise<Blob> {
+    if (this.mode === 'mcp') {
+      throw new Error('Binary backup download is available via the Web/Docker interface.');
+    }
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/backup?archive_format=${archiveFormat}`,
+      { headers }
+    );
+    if (!resp.ok) {
+      throw new Error(`Backup download failed (HTTP ${resp.status}).`);
+    }
+    return await resp.blob();
+  }
+
+  public async restoreBackupFile(
+    file: File,
+    titleOverride?: string
+  ): Promise<ReviewBackupSummary> {
+    if (this.mode === 'mcp') {
+      throw new Error('Backup restore is available via the Web/Docker interface.');
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    if (titleOverride?.trim()) {
+      fd.append('title_override', titleOverride.trim());
+    }
+    return this.http('/api/reviews/restore', { method: 'POST', body: fd });
+  }
+}
+
+export const transport = new TransportClient();

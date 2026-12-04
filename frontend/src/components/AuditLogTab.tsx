@@ -1,0 +1,101 @@
+import React, { useEffect, useState } from 'react';
+import { RefreshCw, ShieldCheck } from 'lucide-react';
+import type { Dictionary } from '../i18n';
+import { transport } from '../lib/transport';
+import type { AuditLogEntry } from '../types/crivo';
+
+interface AuditLogTabProps {
+  t: Dictionary;
+  reviewId: string;
+}
+
+export const AuditLogTab: React.FC<AuditLogTabProps> = ({ t, reviewId }) => {
+  const [logs, setLogs] = useState<AuditLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const items = await transport.listAuditLogs(reviewId, 150);
+      setLogs(items);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load audit log.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, [reviewId]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="w-5 h-5 text-emerald-500" />
+          <h3 className="text-lg font-semibold">{t.auditTitle}</h3>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-3 py-1.5 text-xs font-medium hover:border-emerald-500 cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          {t.auditRefresh}
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2 text-xs text-rose-500">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="py-8 text-center text-sm text-[var(--crivo-text-secondary)]">
+          {t.loading}
+        </div>
+      ) : logs.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-[var(--crivo-border)] p-8 text-center text-sm text-[var(--crivo-text-secondary)]">
+          {t.auditEmpty}
+        </div>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)]">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-[var(--crivo-border)] bg-[var(--crivo-bg-tertiary)] text-[var(--crivo-text-secondary)]">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">{t.auditTimestamp}</th>
+                <th className="px-4 py-2.5 font-semibold">{t.auditAction}</th>
+                <th className="px-4 py-2.5 font-semibold">{t.auditTarget}</th>
+                <th className="px-4 py-2.5 font-semibold">{t.auditDetails}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--crivo-border)]">
+              {logs.map((entry) => (
+                <tr key={entry.id} className="hover:bg-[var(--crivo-bg-tertiary)]/50">
+                  <td className="px-4 py-2 font-mono text-[11px] whitespace-nowrap text-[var(--crivo-text-tertiary)]">
+                    {entry.created_at.replace('T', ' ').slice(0, 19)}
+                  </td>
+                  <td className="px-4 py-2">
+                    <span className="inline-block rounded bg-emerald-500/15 text-emerald-500 px-2 py-0.5 font-mono text-[11px]">
+                      {entry.action}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2 font-mono text-[11px] text-[var(--crivo-text-secondary)]">
+                    {entry.target_type}:{entry.target_id.slice(0, 8)}
+                  </td>
+                  <td className="px-4 py-2 font-mono text-[11px] text-[var(--crivo-text-secondary)] max-w-md truncate">
+                    {JSON.stringify(entry.details)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,201 @@
+import React, { useState } from 'react';
+import { Filter, Globe, Moon, Sun } from 'lucide-react';
+import type { Dictionary, Locale } from '../i18n';
+import { transport } from '../lib/transport';
+import type { UserPublic } from '../types/crivo';
+
+interface AuthScreenProps {
+  t: Dictionary;
+  locale: Locale;
+  onToggleLocale: () => void;
+  theme: 'light' | 'dark';
+  onToggleTheme: () => void;
+  onAuthenticated: (user: UserPublic) => void;
+}
+
+export const AuthScreen: React.FC<AuthScreenProps> = ({
+  t,
+  locale,
+  onToggleLocale,
+  theme,
+  onToggleTheme,
+  onAuthenticated,
+}) => {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [identifier, setIdentifier] = useState('');
+  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      if (mode === 'login') {
+        const res = await transport.login(identifier, password);
+        onAuthenticated(res.user);
+      } else {
+        const res = await transport.register({
+          username,
+          email,
+          display_name: displayName,
+          password,
+        });
+        onAuthenticated(res.user);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col justify-center items-center px-4 py-10 bg-[var(--crivo-bg-primary)] text-[var(--crivo-text-primary)]">
+      <div className="absolute top-4 right-4 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onToggleLocale}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] text-xs font-medium hover:border-emerald-500 transition-colors cursor-pointer"
+        >
+          <Globe className="w-3.5 h-3.5 text-emerald-500" />
+          {locale === 'pt-BR' ? 'PT-BR' : 'EN'}
+        </button>
+        <button
+          type="button"
+          onClick={onToggleTheme}
+          title={theme === 'dark' ? t.themeLight : t.themeDark}
+          className="p-2 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] hover:border-emerald-500 transition-colors cursor-pointer"
+        >
+          {theme === 'dark' ? (
+            <Sun className="w-4 h-4 text-amber-400" />
+          ) : (
+            <Moon className="w-4 h-4 text-slate-600" />
+          )}
+        </button>
+      </div>
+
+      <div className="w-full max-w-md rounded-2xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] shadow-xl p-8">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
+            <Filter className="w-6 h-6 text-emerald-500" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">{t.appName} SLR</h1>
+            <p className="text-xs text-[var(--crivo-text-secondary)]">{t.tagline}</p>
+          </div>
+        </div>
+
+        <h2 className="text-base font-semibold mb-4">
+          {mode === 'login' ? t.authLoginTitle : t.authRegisterTitle}
+        </h2>
+
+        {error && (
+          <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          {mode === 'login' ? (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.authIdentifier}
+              </label>
+              <input
+                type="text"
+                required
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="owner"
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          ) : (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                  {t.authUsername}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                  {t.authEmail}
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                  {t.authDisplayName}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+              {t.authPassword}
+            </label>
+            <input
+              type="password"
+              required
+              minLength={mode === 'register' ? 8 : 1}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold py-2.5 text-sm transition-colors cursor-pointer"
+          >
+            {submitting
+              ? t.loading
+              : mode === 'login'
+                ? t.authSignIn
+                : t.authCreateAccount}
+          </button>
+        </form>
+
+        <div className="mt-5 text-center">
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              setMode(mode === 'login' ? 'register' : 'login');
+            }}
+            className="text-xs font-medium text-emerald-500 hover:underline cursor-pointer"
+          >
+            {mode === 'login' ? t.authSwitchToRegister : t.authSwitchToLogin}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

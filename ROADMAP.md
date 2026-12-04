@@ -18,7 +18,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Importador `.xml` (PubMed/EndNote XML), *Snowballing* *backward/forward* via OpenAlex + ramo *Citation searching* no PRISMA 2020, quórum configurável (`required_reviewers` + 3º Revisor *Tie-Breaker*), sorteio de **Lote Piloto de Calibração**, Apêndice **PRISMA-S** e Backup/Restore completo (`.crivo.json`/`.zip`).
 - [x] **Subtask 6 (Issue #6) — Servidores FastAPI (REST) + FastMCP & Plugin Antigravity**
   - Rotas HTTP REST completas para Web/Docker (incluindo *Bulk PDF*, *Snowballing*, PRISMA-S, Audit Log e Backup), servidor MCP com ferramentas auditáveis do agente + *app-only tools* e registro do plugin local `crivo-slr` no Antigravity.
-- [ ] **Subtask 7 (Issue #7) — Frontend Base (React + Tailwind + i18n PT/EN), Auth, Dashboard, Protocolo, Snowballing & Audit Log**
+- [x] **Subtask 7 (Issue #7) — Frontend Base (React + Tailwind + i18n PT/EN), Auth, Dashboard, Protocolo, Snowballing & Audit Log**
   - Setup Vite + TypeScript + Tailwind, adaptador híbrido (`REST` <-> `MCP App`), dicionários `PT-BR`/`EN`, telas de Login/Equipe, Dashboard com Backup/Restore, Protocolo (Quórum + Amostra Piloto), Importação (`.xml` + *Snowballing* + Duplicatas) e Visualizador de *Audit Log*.
 - [ ] **Subtask 8 (Issue #8) — Workbench Estilo Rayyan (15+ Facetas, Split H/V, Bulk Actions, Highlights, Teclado, PDF Click-to-Evidence & Gatilhos IA)**
   - Estação principal com 15+ facetas, alternância Horizontal/Vertical, *Bulk Select*, *Highlights ON/OFF* (Verde/Vermelho + PICO colorido), atalhos + modal `?` + *auto-scroll*, *Compute Ratings*, leitor PDF com *Click-to-Evidence* e botões `app.sendMessage` para o Antigravity.

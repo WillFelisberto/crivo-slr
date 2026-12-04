@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --crivo-bg-primary: var(--color-background-primary, #f8fafc);
+  --crivo-bg-secondary: var(--color-background-secondary, #ffffff);
+  --crivo-bg-tertiary: var(--color-background-tertiary, #f1f5f9);
+  --crivo-text-primary: var(--color-text-primary, #0f172a);
+  --crivo-text-secondary: var(--color-text-secondary, #475569);
+  --crivo-text-tertiary: var(--color-text-tertiary, #64748b);
+  --crivo-border: var(--color-border-primary, #e2e8f0);
+  --crivo-accent: #10b981;
+  --crivo-accent-hover: #059669;
+  font-family: var(--font-sans, "Inter", system-ui, -apple-system, sans-serif);
+}
+
+html.dark,
+[data-theme="dark"] {
+  --crivo-bg-primary: var(--color-background-primary, #0b1120);
+  --crivo-bg-secondary: var(--color-background-secondary, #111827);
+  --crivo-bg-tertiary: var(--color-background-tertiary, #1e293b);
+  --crivo-text-primary: var(--color-text-primary, #f8fafc);
+  --crivo-text-secondary: var(--color-text-secondary, #cbd5e1);
+  --crivo-text-tertiary: var(--color-text-tertiary, #94a3b8);
+  --crivo-border: var(--color-border-primary, #293548);
+}
+
+body {
+  margin: 0;
+  background-color: var(--crivo-bg-primary);
+  color: var(--crivo-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
