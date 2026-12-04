@@ -1,26 +1,27 @@
 ---
 name: Crivo SLR
-description: "Systematic Literature Review (SLR) & Scoping Review platform — precision Operate-mode interface for Human + AI collaboration."
+description: "Daylight Lab Notebook — light-first academic evidence synthesis workspace for Human + AI collaboration."
 colors:
-  emerald-signal: "#10b981"
-  emerald-hover: "#059669"
-  mint-highlight: "#34d399"
-  slate-obsidian: "#0b1120"
-  midnight-panel: "#111827"
-  slate-elevated: "#1e293b"
-  hairline-dark: "#293548"
-  alabaster-canvas: "#f8fafc"
-  pure-surface: "#ffffff"
-  mist-surface: "#f1f5f9"
-  hairline-light: "#e2e8f0"
-  ink-primary-dark: "#f8fafc"
-  ink-secondary-dark: "#cbd5e1"
-  ink-tertiary-dark: "#94a3b8"
-  ink-primary-light: "#0f172a"
-  ink-secondary-light: "#475569"
-  ink-tertiary-light: "#64748b"
-  amber-caution: "#f59e0b"
-  rose-exclude: "#f43f5e"
+  forest-teal: "#0f766e"
+  forest-teal-hover: "#115e59"
+  luminous-teal: "#14b8a6"
+  ivory-paper: "#faf9f6"
+  crisp-sheet: "#ffffff"
+  parchment-mist: "#f2efe9"
+  hairline-warm: "#e5e0d8"
+  ink-graphite: "#1c1917"
+  ink-secondary-light: "#44403c"
+  ink-tertiary-light: "#78716c"
+  charcoal-night: "#121417"
+  charcoal-sheet: "#1a1d21"
+  charcoal-elevated: "#24282e"
+  hairline-charcoal: "#2e333b"
+  ink-paper-dark: "#f5f3ef"
+  ink-secondary-dark: "#d6d3cd"
+  ink-tertiary-dark: "#9c968e"
+  emerald-include: "#10b981"
+  amber-editorial: "#b45309"
+  rose-exclude: "#be123c"
 typography:
   display:
     fontFamily: "Inter, system-ui, -apple-system, sans-serif"
@@ -61,19 +62,19 @@ spacing:
   lg: "24px"
 components:
   button-primary:
-    backgroundColor: "{colors.emerald-signal}"
-    textColor: "{colors.pure-surface}"
+    backgroundColor: "{colors.forest-teal}"
+    textColor: "{colors.crisp-sheet}"
     rounded: "{rounded.md}"
     padding: "8px 16px"
   button-primary-hover:
-    backgroundColor: "{colors.emerald-hover}"
+    backgroundColor: "{colors.forest-teal-hover}"
   card-panel:
-    backgroundColor: "{colors.midnight-panel}"
+    backgroundColor: "{colors.crisp-sheet}"
     rounded: "{rounded.lg}"
     padding: "20px"
   input-field:
-    backgroundColor: "{colors.slate-obsidian}"
-    textColor: "{colors.ink-primary-dark}"
+    backgroundColor: "{colors.ivory-paper}"
+    textColor: "{colors.ink-graphite}"
     rounded: "{rounded.md}"
     padding: "8px 12px"
 ---
@@ -82,52 +83,46 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Precision Lab Notebook"**
+**Creative North Star: "The Daylight Lab Notebook"**
 
-Crivo SLR is an **Operate-mode** scientific workbench built for high-volume evidence synthesis. Researchers spend hours scanning titles, abstracts, full-text PDFs, and quality checklists; therefore, the interface prioritizes calm legibility, crisp 1px structural boundaries, high-contrast semantic signals (include/exclude/maybe), and zero decorative noise.
-
-Both Light and Dark themes are first-class citizens via CSS custom properties (`--crivo-*`) in `frontend/src/index.css`, while seamlessly deferring to host variables (`--color-background-*`, `--color-text-*`, `--font-sans`) when mounted inside the Antigravity MCP App pane (`ui://crivo/app.html`).
+Crivo SLR is an **Operate-mode** scientific workbench designed for researchers reading hundreds of abstracts, PDFs, and quality matrices in daylight academic environments. Rather than generic dark-mode SaaS defaults, Crivo leads with **warm ivory paper** (`#faf9f6`), **graphite ink** (`#1c1917`), and **Deep Forest-Teal** (`#0f766e`) for primary navigation and actions, paired with a synchronized **Evening Charcoal** (`#121417`) dark theme and full Antigravity MCP App host-token inheritance.
 
 **Key Characteristics:**
-- High-density, scannable layouts with generous separation between distinct functional groups.
-- Semantic color discipline: Emerald (`#10b981`) for inclusion and primary actions, Amber (`#f59e0b`) for maybe/pending/blind alerts, Rose (`#f43f5e`) for exclusion and destructive actions.
+- Light-first paper-and-ink legibility (`#faf9f6` / `#ffffff` / `#1c1917`), with effortless Dark Mode toggle (`#121417` / `#1a1d21` / `#f5f3ef`).
+- Strict separation between **Brand/Navigation** (`Forest-Teal` `#0f766e`) and **Screening Verdicts** (`Emerald` Include, `Amber` Maybe/Blind, `Rose` Exclude).
 - Tabular numerals (`tabular-nums`) across all counts, Kappa scores, star ratings, and PRISMA 2020 diagrams.
 
 ## Colors
 
-A restrained neutral slate architecture anchored by a single Emerald primary accent and strict semantic screening states.
+### Primary (Brand & Navigation)
+- **Forest Teal** (`#0f766e` / hover `#115e59`, dark `#14b8a6`): Primary CTAs, active tab indicator, brand mark, `:focus-visible` ring, and text selection tint.
 
-### Primary
-- **Emerald Signal** (`#10b981` / hover `#059669`): Primary CTAs, active navigation tab indicator, verified status, `Include` screening actions, and `:focus-visible` ring.
+### Neutral (Light Mode — Default)
+- **Ivory Paper** (`#faf9f6`): Root canvas (`--crivo-bg-primary`) and input fields.
+- **Crisp Sheet** (`#ffffff`): Elevated cards, sticky top bar, modals, and workbench panels (`--crivo-bg-secondary`).
+- **Parchment Mist** (`#f2efe9`): Secondary chips, badges, and table headers (`--crivo-bg-tertiary`).
+- **Warm Hairline** (`#e5e0d8`): 1px structural borders (`--crivo-border`).
+- **Graphite Inks:** `#1c1917` primary, `#44403c` secondary, `#78716c` tertiary.
 
-### Neutral (Dark Mode — Default)
-- **Slate Obsidian** (`#0b1120`): Root canvas background (`--crivo-bg-primary`) and input fields.
-- **Midnight Panel** (`#111827`): Elevated cards, sticky top bar, modals, and workbench panels (`--crivo-bg-secondary`).
-- **Slate Elevated** (`#1e293b`): Secondary chips, badges, and subtle interactive surfaces (`--crivo-bg-tertiary`).
-- **Hairline Dark** (`#293548`): 1px structural borders and dividers (`--crivo-border`).
-- **Inks (Dark):** `#f8fafc` primary, `#cbd5e1` secondary, `#94a3b8` tertiary.
-
-### Neutral (Light Mode)
-- **Alabaster Canvas** (`#f8fafc`): Root canvas (`--crivo-bg-primary`).
-- **Pure Surface** (`#ffffff`): Cards, modals, and panels (`--crivo-bg-secondary`).
-- **Mist Surface** (`#f1f5f9`): Chips and secondary fills (`--crivo-bg-tertiary`).
-- **Hairline Light** (`#e2e8f0`): 1px structural borders (`--crivo-border`).
-- **Inks (Light):** `#0f172a` primary, `#475569` secondary, `#64748b` tertiary.
+### Neutral (Dark Mode — Evening Lab)
+- **Charcoal Night** (`#121417`): Root canvas (`--crivo-bg-primary`).
+- **Charcoal Sheet** (`#1a1d21`): Cards, modals, and panels (`--crivo-bg-secondary`).
+- **Charcoal Elevated** (`#24282e`): Chips and secondary fills (`--crivo-bg-tertiary`).
+- **Charcoal Hairline** (`#2e333b`): 1px structural borders (`--crivo-border`).
+- **Paper Inks (Dark):** `#f5f3ef` primary, `#d6d3cd` secondary, `#9c968e` tertiary.
 
 ### Semantic Screening & Status
 - **Emerald (`#10b981`):** `Include` decision, inclusion keyword highlights, verified email.
-- **Amber (`#f59e0b`):** `Maybe` decision, `True Blind Mode` active warning, pending email verification/invitations.
-- **Rose (`#f43f5e`):** `Exclude` decision, exclusion keyword highlights, validation errors, destructive actions.
+- **Editorial Amber (`#b45309` / `#f59e0b`):** `Maybe` decision, `True Blind Mode` active warning, pending verification/invitations.
+- **Editorial Rose (`#be123c` / `#f43f5e`):** `Exclude` decision, exclusion keyword highlights, validation errors, destructive actions.
 
 ### Named Rules
-**The Semantic Signal Rule.** Emerald, Amber, and Rose carry strict methodological meaning in screening and conflicts; never use them as arbitrary decoration on unrelated chrome.
+**The Brand vs. Verdict Rule.** Reserve `Forest-Teal` (`--crivo-accent`) for navigation and primary CTAs, and reserve `Emerald` / `Amber` / `Rose` strictly for methodological screening verdicts and status alerts.
 
 ## Typography
 
 **Display & Body Font:** `Inter` (falling back to `system-ui, -apple-system, sans-serif`, or host `--font-sans` in MCP App).
 **Monospace Font:** System monospace (`font-mono`) reserved strictly for identifiers (`@username`, `DOI`, `PMID`, `RQ-1`, `CI-1`, `CE-1`), keyboard shortcut badges, and tabular metrics.
-
-**Character:** Compact, neutral geometric sans-serif tuned for rapid scanning of dense bibliographic metadata and multi-column tables.
 
 ### Hierarchy
 - **Display** (`700`, `1.5rem`, `1.25`, `-0.02em`): Dashboard heading (`dashTitle`).
@@ -137,57 +132,38 @@ A restrained neutral slate architecture anchored by a single Emerald primary acc
 - **Label** (`600`, `0.6875rem`, `0.05em`, uppercase): Facet group headers, form section headers, and table column headers.
 
 ### Named Rules
-**The Tabular Numerals Rule.** Every numerical column, facet counter, Cohen's Kappa value, and PRISMA flow count uses `font-variant-numeric: tabular-nums` so numbers align vertically without jitter.
+**The Tabular Numerals Rule.** Every numerical column, facet counter, Cohen's Kappa value, and PRISMA flow count uses `font-variant-numeric: tabular-nums`.
 
 ## Layout
 
 - **Top Chrome:** Sticky header (`z-20`, `backdrop-blur`) with review context breadcrumb, `@username` account trigger, locale (`PT-BR`/`EN`) & theme toggles, and logout (Web only).
 - **Tab Navigation:** Horizontal `role="tablist"` bar under the header for the 7 review stages (`Protocol`, `Import`, `Workbench`, `Extraction`, `Conflicts`, `PRISMA`, `Audit`).
-- **Content Containers:** `max-w-6xl mx-auto px-4 py-6` for structured tabs; full-bleed adaptive split workspace (`horizontal` table-over-reader or `vertical` 3-column) in `WorkbenchTab`.
-- **Spacing Rhythm:** `4px` / `8px` (`gap-1`, `gap-2`) inside tight control groups; `16px`–`24px` (`p-5`, `space-y-6`) between distinct cards and sections.
+- **Content Containers:** `max-w-6xl mx-auto px-4 py-6` for structured tabs; full-bleed `w-full px-4 py-4` in `WorkbenchTab` and `ExtractionTab`.
 
 ## Elevation & Depth
 
-Crivo SLR uses **tonal layering + crisp 1px borders** (`--crivo-border`) rather than heavy drop shadows at rest.
-
-- **Flat-By-Default:** Cards, facet sidebars, and table rows sit flat on `--crivo-bg-secondary` with a `1px` border.
-- **Modal Depth:** Overlays (`AccountModal`, keyboard shortcuts dialog) use a `bg-black/60` backdrop with `shadow-2xl` on the dialog surface.
-- **Focus Depth:** Global `:focus-visible` uses a `2px solid var(--crivo-accent)` outline with `2px` offset.
+Tonal layering + crisp 1px borders (`--crivo-border`) without decorative drop shadows at rest. Modals use `bg-black/60` backdrop + `shadow-2xl`; focus uses `2px solid var(--crivo-accent)` with `2px` offset.
 
 ## Shapes
 
-- **Panels & Cards:** `12px` (`rounded-xl`) for primary section cards; `16px` (`rounded-2xl`) for auth and account modals.
-- **Controls & Inputs:** `8px` (`rounded-lg`) for buttons, text inputs, selects, and textareas.
-- **Badges & Facet Chips:** `6px` (`rounded-md`) for code/role tags; `9999px` (`rounded-full`) for status pills and facet counters.
+- **Panels & Cards:** `12px` (`rounded-xl`) for section cards; `16px` (`rounded-2xl`) for auth and account modals.
+- **Controls & Inputs:** `8px` (`rounded-lg`) for buttons, inputs, selects, and textareas.
+- **Badges & Facet Chips:** `6px` (`rounded-md`) for tags; `9999px` (`rounded-full`) for status pills.
 
 ## Components
 
-### Buttons
-- **Primary:** `bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg px-4 py-2 text-xs font-semibold`.
-- **Secondary / Outline:** `border border-[var(--crivo-border)] hover:border-emerald-500 rounded-lg px-3 py-1.5 text-xs font-medium`.
-- **Destructive:** Text/border `text-rose-500 hover:bg-rose-500/10`, with inline 2-step confirmation (`Confirm` / `Cancel`) for irreversible actions like deleting a review.
-- **Icon-Only Controls:** Always carry both `title` and `aria-label` with minimum `p-1.5`–`p-2` hit area.
-
-### Cards / Containers
-- **Style:** `rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5`.
-
-### Inputs / Fields
-- **Style:** `rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs` with `focus-visible` emerald outline. Password fields include an Eye/EyeOff visibility toggle with `aria-label`.
-
-### Modals
-- **Accessibility:** `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and `Escape` key dismissal.
-
-### Browser Surfaces
-- Styled `::selection` (`rgba(16, 185, 129, 0.28)`), `accent-color: #10b981`, thin themed scrollbars, and `@media (prefers-reduced-motion: reduce)` transitions.
+- **Buttons:** Primary CTAs use `bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white`; destructive actions use inline 2-step `Confirm` / `Cancel`; icon-only buttons carry `title` and `aria-label`.
+- **Modals:** `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, and `Escape` dismissal.
+- **Browser Surfaces:** Styled `::selection` (`--crivo-accent-soft`), `accent-color: var(--crivo-accent)`, thin themed scrollbars, and `prefers-reduced-motion` support.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** use `--crivo-*` CSS variables so both standalone Web and Antigravity MCP App themes stay synchronized.
 - **Do** keep every user-facing string in `frontend/src/i18n/index.ts` (`PT-BR` and `EN`).
-- **Do** use inline 2-step confirmation for destructive actions instead of `window.confirm()`.
+- **Do** use inline 2-step confirmation for destructive or irreversible methodological actions (deleting a review, unblinding, removing a member).
 
 ### Don't:
 - **Don't** hardcode English strings in UI components or facet headers.
-- **Don't** use gradient text, decorative blur blobs, or heavy `border-left` accent stripes on cards.
+- **Don't** use gradient text, decorative blur blobs, or `border-l-2` accent stripes on cards.
 - **Don't** strip `:focus-visible` outlines without providing an equivalent high-contrast focus ring.

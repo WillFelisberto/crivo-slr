@@ -227,7 +227,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <button
               type="submit"
               disabled={savingProfile}
-              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+              className="rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
             >
               {savingProfile ? t.loading : t.save}
             </button>
@@ -325,7 +325,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
             <button
               type="submit"
               disabled={savingPassword}
-              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+              className="rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
             >
               {savingPassword ? t.loading : t.accountChangePasswordBtn}
             </button>

@@ -97,8 +97,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
       <div className="w-full max-w-md rounded-2xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] shadow-xl p-8">
         <div className="flex items-center gap-3 mb-6">
-          <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
-            <Filter className="w-6 h-6 text-emerald-500" />
+          <div className="w-11 h-11 rounded-xl bg-teal-700/10 dark:bg-teal-500/15 border border-teal-700/30 dark:border-teal-500/40 flex items-center justify-center">
+            <Filter className="w-6 h-6 text-teal-700 dark:text-teal-400" />
           </div>
           <div>
             <h1 className="text-xl font-bold tracking-tight">{t.appName} SLR</h1>
@@ -209,7 +209,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-semibold py-2.5 text-sm transition-colors cursor-pointer"
+            className="w-full rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 text-white font-semibold py-2.5 text-sm transition-colors cursor-pointer"
           >
             {submitting
               ? t.loading
@@ -226,7 +226,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               setError(null);
               setMode(mode === 'login' ? 'register' : 'login');
             }}
-            className="text-xs font-medium text-emerald-500 hover:underline cursor-pointer"
+            className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
           >
             {mode === 'login' ? t.authSwitchToRegister : t.authSwitchToLogin}
           </button>

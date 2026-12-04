@@ -33,7 +33,7 @@ type ActiveTab =
 
 export const App: React.FC = () => {
   const [locale, setLocale] = useState<Locale>('pt-BR');
-  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('web');
   const [booting, setBooting] = useState(true);
   const [user, setUser] = useState<UserPublic | null>(null);
@@ -189,8 +189,8 @@ export const App: React.FC = () => {
             </button>
           )}
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
-              <Filter className="w-4 h-4 text-emerald-500" />
+            <div className="w-8 h-8 rounded-lg bg-teal-700/10 dark:bg-teal-500/15 border border-teal-700/30 dark:border-teal-500/40 flex items-center justify-center">
+              <Filter className="w-4 h-4 text-teal-700 dark:text-teal-400" />
             </div>
             <div>
               <span className="font-bold text-sm tracking-tight">{t.appName}</span>
@@ -300,7 +300,7 @@ export const App: React.FC = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === tab.id
-                    ? 'border-emerald-500 text-emerald-500'
+                    ? 'border-teal-700 dark:border-teal-400 text-teal-700 dark:text-teal-400'
                     : 'border-transparent text-[var(--crivo-text-secondary)] hover:text-[var(--crivo-text-primary)]'
                 }`}
               >

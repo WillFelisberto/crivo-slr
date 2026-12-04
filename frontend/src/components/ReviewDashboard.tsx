@@ -163,7 +163,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
           <button
             type="button"
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             {t.dashNewReview}
@@ -412,7 +412,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectReview(rev.id)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   {t.dashOpenReview}
