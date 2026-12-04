@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, FileSpreadsheet, GitBranch } from 'lucide-react';
+import { Download, FileSpreadsheet, GitBranch, RefreshCw } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
 import type { PrismaFlowReport, PrismaSAppendix, ReviewDetail } from '../types/crivo';
@@ -14,9 +14,12 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
   const [prismaS, setPrismaS] = useState<PrismaSAppendix | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
+  // Live PRISMA: re-fetch on mount, review change, review.updated_at change, or manual refresh
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       setLoading(true);
       setError(null);
@@ -25,15 +28,22 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
           transport.getPrismaReport(review.id),
           transport.getPrismaSAppendix(review.id),
         ]);
+        if (cancelled) return;
         setPrisma(p);
         setPrismaS(ps);
       } catch (err) {
+        if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Failed to load PRISMA reports.');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
-  }, [review.id]);
+    return () => {
+      cancelled = true;
+    };
+  }, [review, reloadKey]);
+
+  const reload = () => setReloadKey((k) => k + 1);
 
   const downloadText = (filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
@@ -137,6 +147,15 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <h3 className="font-semibold text-sm">{t.prismaTitle}</h3>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={reload}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 text-xs font-medium hover:border-emerald-500 cursor-pointer"
+                title={t.auditRefresh}
+              >
+                <RefreshCw className="w-3.5 h-3.5 text-emerald-500" />
+                {t.auditRefresh}
+              </button>
               <button
                 type="button"
                 onClick={handleDownloadSvg}
