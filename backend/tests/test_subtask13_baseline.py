@@ -607,6 +607,21 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             updated_at TEXT NOT NULL,
             UNIQUE (article_id, user_id, stage)
         );
+        CREATE TABLE IF NOT EXISTS article_stage_memberships (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            added_at TEXT NOT NULL,
+            added_by TEXT NOT NULL REFERENCES users(id),
+            source_stage TEXT NOT NULL DEFAULT 'tiab',
+            source_rule TEXT NOT NULL DEFAULT 'manual',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id),
+            removal_reason TEXT,
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
+            UNIQUE (review_id, article_id, stage)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -772,6 +787,21 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             notes TEXT NOT NULL DEFAULT '', evidence_quote TEXT NOT NULL DEFAULT '',
             evidence_page INTEGER, updated_at TEXT NOT NULL,
             UNIQUE (article_id, user_id, stage)
+        );
+        CREATE TABLE IF NOT EXISTS article_stage_memberships (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            added_at TEXT NOT NULL,
+            added_by TEXT NOT NULL REFERENCES users(id),
+            source_stage TEXT NOT NULL DEFAULT 'tiab',
+            source_rule TEXT NOT NULL DEFAULT 'manual',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id),
+            removal_reason TEXT,
+            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
+            UNIQUE (review_id, article_id, stage)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

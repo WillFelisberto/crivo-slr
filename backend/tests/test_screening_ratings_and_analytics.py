@@ -347,6 +347,15 @@ def test_blind_mode_screening_ml_ratings_conflicts_kappa_and_prisma_2020(
         pdf_status=PdfStatus.NOT_RETRIEVED,
     )
 
+    # Enrol LLM articles in Full Text stage (required before voting)
+    service.enroll_articles_in_stage(
+        review.id,
+        owner.id,
+        stage=ScreeningStage.FULLTEXT,
+        article_ids=llm_ids[:6],
+        source_rule="manual",
+    )
+
     # Full-text exclude without exclusion_reason is rejected (PRISMA 2020 requirement)
     with pytest.raises(ValidationError):
         service.submit_screening_decisions(

@@ -94,6 +94,9 @@ from crivo.models import (
     WorkbenchFacets,
     WorkbenchFilterParams,
     ConflictResolutionMethod,
+    ArticleStageMembership,
+    StageMembershipRequest,
+    BatchStageMembershipResult,
     deduplicate_clean_strings,
     normalize_criteria,
     normalize_framework_data,
@@ -1608,6 +1611,16 @@ class CrivoService:
         saved_ids: list[str] = []
         now = utc_now_iso()
 
+        # Validate stage eligibility: Full Text requires active membership
+        stage_article_ids = {item.article_id for item in parsed_inputs}
+        if stage == ScreeningStage.FULLTEXT:
+            for aid in stage_article_ids:
+                if not self.is_article_eligible_for_stage_vote(review_id, aid, stage):
+                    raise ValidationError(
+                        f"Article '{aid}' is not enrolled in Full Text stage. "
+                        f"Enrol it via stage membership before voting."
+                    )
+
         with self.db.connect() as conn:
             rev_row = conn.execute(
                 "SELECT blind_mode, labels_catalog, conflict_resolution_method, required_reviewers FROM reviews WHERE id = ?",
@@ -1738,6 +1751,293 @@ class CrivoService:
         by_id = {str(r["id"]): row_to_decision_record(r) for r in out_rows}
         return [by_id[sid] for sid in saved_ids]
 
+    def enroll_articles_in_stage(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage,
+        article_ids: list[str],
+        source_rule: str = "manual",
+    ) -> BatchStageMembershipResult:
+        """
+        Enrol articles into a screening stage (e.g., move TIAB-included articles
+        to Full Text). Idempotent: already-active memberships are reported but
+        not duplicated. Requires `SCREEN_AND_EXTRACT` permission.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        if not article_ids:
+            raise ValidationError("At least one article_id must be provided.")
+        if stage not in (ScreeningStage.TIAB, ScreeningStage.FULLTEXT):
+            raise ValidationError("Stage must be 'tiab' or 'fulltext'.")
+        if source_rule not in ("manual", "auto_consensus", "label_based"):
+            raise ValidationError("source_rule must be 'manual', 'auto_consensus' or 'label_based'.")
+
+        caller = self.auth.get_user_by_id(caller_user_id)
+        now = utc_now_iso()
+        enrolled: list[str] = []
+        already_enrolled: list[str] = []
+        skipped: list[str] = []
+
+        with self.db.connect() as conn:
+            # Verify all articles exist and belong to this review
+            placeholders = ",".join("?" for _ in article_ids)
+            art_rows = conn.execute(
+                f"""
+                SELECT id FROM articles
+                WHERE id IN ({placeholders}) AND review_id = ?
+                  AND dedup_status != 'resolved_duplicate'
+                """,
+                (*article_ids, review_id),
+            ).fetchall()
+            existing_article_ids = {str(r["id"]) for r in art_rows}
+            for aid in article_ids:
+                if aid not in existing_article_ids:
+                    skipped.append(aid)
+
+            # Check current active memberships
+            mem_rows = conn.execute(
+                f"""
+                SELECT article_id, status FROM article_stage_memberships
+                WHERE review_id = ? AND stage = ?
+                  AND article_id IN ({placeholders})
+                """,
+                (review_id, stage.value, *article_ids),
+            ).fetchall()
+            active_members = {
+                str(r["article_id"]): str(r["status"]) for r in mem_rows
+            }
+
+            for aid in article_ids:
+                if aid in skipped:
+                    continue
+                status = active_members.get(aid)
+                if status == "active":
+                    already_enrolled.append(aid)
+                    continue
+                if status == "removed":
+                    # Reactivate previous membership
+                    conn.execute(
+                        """
+                        UPDATE article_stage_memberships
+                        SET status = 'active', added_at = ?, added_by = ?,
+                            source_rule = ?, removed_at = NULL, removed_by = NULL,
+                            removal_reason = NULL
+                        WHERE review_id = ? AND article_id = ? AND stage = ?
+                        """,
+                        (now, caller_user_id, source_rule, review_id, aid, stage.value),
+                    )
+                else:
+                    # Insert new membership
+                    conn.execute(
+                        """
+                        INSERT INTO article_stage_memberships (
+                            id, review_id, article_id, stage, added_at, added_by,
+                            source_stage, source_rule, status
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+                        """,
+                        (
+                            new_id(), review_id, aid, stage.value, now,
+                            caller_user_id, stage.value, source_rule,
+                        ),
+                    )
+                enrolled.append(aid)
+
+            self.db.record_audit(
+                conn,
+                action="screening.stage_enrolled",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "source_rule": source_rule,
+                    "enrolled_count": len(enrolled),
+                    "already_enrolled_count": len(already_enrolled),
+                    "skipped_count": len(skipped),
+                    "article_ids": enrolled,
+                },
+            )
+
+        return BatchStageMembershipResult(
+            enrolled=enrolled,
+            already_enrolled=already_enrolled,
+            skipped=skipped,
+            count=len(enrolled),
+        )
+
+    def remove_article_from_stage(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        stage: ScreeningStage,
+        reason: str | None = None,
+    ) -> ArticleStageMembership:
+        """
+        Remove an article from a screening stage without deleting it from the
+        review. Preserves PDF, metadata, votes and audit trail. Requires
+        `SCREEN_AND_EXTRACT` permission.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        if stage not in (ScreeningStage.TIAB, ScreeningStage.FULLTEXT):
+            raise ValidationError("Stage must be 'tiab' or 'fulltext'.")
+
+        caller = self.auth.get_user_by_id(caller_user_id)
+        now = utc_now_iso()
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, status FROM article_stage_memberships
+                WHERE review_id = ? AND article_id = ? AND stage = ?
+                """,
+                (review_id, article_id, stage.value),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(
+                    f"Article '{article_id}' is not enrolled in stage '{stage.value}'."
+                )
+            if str(row["status"]) == "removed":
+                raise ValidationError(
+                    f"Article '{article_id}' is already removed from stage '{stage.value}'."
+                )
+
+            conn.execute(
+                """
+                UPDATE article_stage_memberships
+                SET status = 'removed', removed_at = ?, removed_by = ?,
+                    removal_reason = ?
+                WHERE id = ?
+                """,
+                (now, caller_user_id, reason, str(row["id"])),
+            )
+
+            # Also clear consensus for this stage so the article can be re-enrolled
+            consensus_col = (
+                "consensus_tiab" if stage == ScreeningStage.TIAB else "consensus_fulltext"
+            )
+            conn.execute(
+                f"UPDATE articles SET {consensus_col} = 'undecided' WHERE id = ?",
+                (article_id,),
+            )
+
+            self.db.record_audit(
+                conn,
+                action="screening.stage_removed",
+                target_type="article",
+                target_id=article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "removal_reason": reason,
+                },
+            )
+
+            member_row = conn.execute(
+                """
+                SELECT * FROM article_stage_memberships
+                WHERE review_id = ? AND article_id = ? AND stage = ?
+                """,
+                (review_id, article_id, stage.value),
+            ).fetchone()
+            assert member_row is not None
+            user_row = conn.execute(
+                "SELECT username, display_name FROM users WHERE id = ?",
+                (str(member_row["added_by"]),),
+            ).fetchone()
+            return ArticleStageMembership(
+                id=str(member_row["id"]),
+                review_id=str(member_row["review_id"]),
+                article_id=str(member_row["article_id"]),
+                stage=ScreeningStage(str(member_row["stage"])),
+                added_at=str(member_row["added_at"]),
+                added_by=str(member_row["added_by"]),
+                added_by_username=str(user_row["username"]) if user_row else "",
+                source_stage=str(member_row["source_stage"]),
+                source_rule=str(member_row["source_rule"]),
+                removed_at=str(member_row["removed_at"]) if member_row["removed_at"] else None,
+                removed_by=str(member_row["removed_by"]) if member_row["removed_by"] else None,
+                removal_reason=str(member_row["removal_reason"]) if member_row["removal_reason"] else None,
+                status=str(member_row["status"]),
+            )
+
+    def get_active_stage_memberships(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage,
+    ) -> list[ArticleStageMembership]:
+        """
+        Return active memberships for a stage. Requires `VIEW_REVIEW`.
+        """
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM article_stage_memberships
+                WHERE review_id = ? AND stage = ? AND status = 'active'
+                ORDER BY added_at ASC, id ASC
+                """,
+                (review_id, stage.value),
+            ).fetchall()
+            user_ids = {str(r["added_by"]) for r in rows}
+            user_map: dict[str, str] = {}
+            if user_ids:
+                placeholders = ",".join("?" for _ in user_ids)
+                ures = conn.execute(
+                    f"SELECT id, username FROM users WHERE id IN ({placeholders})",
+                    tuple(user_ids),
+                ).fetchall()
+                user_map = {str(r["id"]): str(r["username"]) for r in ures}
+
+        return [
+            ArticleStageMembership(
+                id=str(r["id"]),
+                review_id=str(r["review_id"]),
+                article_id=str(r["article_id"]),
+                stage=ScreeningStage(str(r["stage"])),
+                added_at=str(r["added_at"]),
+                added_by=str(r["added_by"]),
+                added_by_username=user_map.get(str(r["added_by"]), ""),
+                source_stage=str(r["source_stage"]),
+                source_rule=str(r["source_rule"]),
+                removed_at=str(r["removed_at"]) if r["removed_at"] else None,
+                removed_by=str(r["removed_by"]) if r["removed_by"] else None,
+                removal_reason=str(r["removal_reason"]) if r["removal_reason"] else None,
+                status=str(r["status"]),
+            )
+            for r in rows
+        ]
+
+    def is_article_eligible_for_stage_vote(
+        self,
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage,
+    ) -> bool:
+        """
+        Return True if the article is actively enrolled in the given stage
+        and therefore eligible to receive a vote for that stage.
+        """
+        with self.db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT status FROM article_stage_memberships
+                WHERE review_id = ? AND article_id = ? AND stage = ?
+                """,
+                (review_id, article_id, stage.value),
+            ).fetchone()
+        return row is not None and str(row["status"]) == "active"
+
     def get_screening_queue(
         self,
         review_id: str,
@@ -1759,7 +2059,16 @@ class CrivoService:
         stage_filter_sql = ""
         stage_params: list[Any] = []
         if stage == ScreeningStage.FULLTEXT:
-            stage_filter_sql = "AND a.stage IN ('fulltext', 'included')"
+            stage_filter_sql = """
+            AND a.stage IN ('fulltext', 'included')
+            AND EXISTS (
+                SELECT 1 FROM article_stage_memberships asm
+                WHERE asm.review_id = a.review_id
+                  AND asm.article_id = a.id
+                  AND asm.stage = 'fulltext'
+                  AND asm.status = 'active'
+            )
+            """
 
         with self.db.connect() as conn:
             total_undecided = int(
@@ -1968,6 +2277,19 @@ class CrivoService:
                     )
                 clauses.append("a.stage = ?")
                 params.append(f.stage.value)
+                # Full Text screening requires explicit stage membership enrolment
+                if f.stage == ArticleStage.FULLTEXT:
+                    clauses.append(
+                        """
+                        AND EXISTS (
+                            SELECT 1 FROM article_stage_memberships asm
+                            WHERE asm.review_id = a.review_id
+                              AND asm.article_id = a.id
+                              AND asm.stage = 'fulltext'
+                              AND asm.status = 'active'
+                        )
+                        """
+                    )
 
             if f.unrated_only:
                 clauses.append("a.ai_rating IS NULL")
