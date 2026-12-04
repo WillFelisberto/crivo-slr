@@ -31,6 +31,34 @@ type ActiveTab =
   | 'prisma'
   | 'audit';
 
+const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
+  'protocol',
+  'import',
+  'workbench',
+  'extraction',
+  'conflicts',
+  'prisma',
+  'audit',
+]);
+
+function syncUrlParams(reviewId: string | null, tab: ActiveTab): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (reviewId) {
+      params.set('review', reviewId);
+      params.set('tab', tab);
+    } else {
+      params.delete('review');
+      params.delete('tab');
+    }
+    const qs = params.toString();
+    const nextUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}`;
+    window.history.replaceState({}, '', nextUrl);
+  } catch {
+    // Ignore history updates inside isolated iframes
+  }
+}
+
 export const App: React.FC = () => {
   const [locale, setLocale] = useState<Locale>(() => {
     try {
@@ -90,10 +118,18 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const openReview = useCallback(async (reviewId: string) => {
-    const detail = await transport.getReview(reviewId);
-    setActiveReview(detail);
-  }, []);
+  const openReview = useCallback(
+    async (reviewId: string, targetTab?: ActiveTab) => {
+      const detail = await transport.getReview(reviewId);
+      setActiveReview(detail);
+      const nextTab = targetTab ?? activeTab;
+      if (targetTab) setActiveTab(targetTab);
+      if (transport.getMode() === 'web') {
+        syncUrlParams(detail.id, nextTab);
+      }
+    },
+    [activeTab]
+  );
 
   useEffect(() => {
     const offTheme = transport.onHostThemeChange((newTheme) => setTheme(newTheme));
@@ -137,6 +173,19 @@ export const App: React.FC = () => {
           }
           setUser(sessionUser);
           await loadReviews();
+
+          const urlReviewId = params.get('review');
+          const urlTab = params.get('tab') as ActiveTab | null;
+          const validTab = urlTab && VALID_TABS.has(urlTab) ? urlTab : 'protocol';
+          if (urlReviewId) {
+            try {
+              const detail = await transport.getReview(urlReviewId);
+              setActiveReview(detail);
+              setActiveTab(validTab);
+            } catch {
+              syncUrlParams(null, 'protocol');
+            }
+          }
         } else if (iToken) {
           setInviteToken(iToken);
           if (iEmail) setInviteEmail(iEmail);
@@ -162,6 +211,9 @@ export const App: React.FC = () => {
     setUser(null);
     setActiveReview(null);
     setReviews([]);
+    if (surfaceMode === 'web') {
+      syncUrlParams(null, 'protocol');
+    }
   };
 
   if (booting) {
@@ -207,6 +259,9 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => {
                 setActiveReview(null);
+                if (surfaceMode === 'web') {
+                  syncUrlParams(null, 'protocol');
+                }
                 void loadReviews();
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs font-medium hover:border-emerald-500 cursor-pointer"
@@ -324,7 +379,12 @@ export const App: React.FC = () => {
                 type="button"
                 role="tab"
                 aria-selected={activeTab === tab.id}
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  if (surfaceMode === 'web' && activeReview) {
+                    syncUrlParams(activeReview.id, tab.id);
+                  }
+                }}
                 className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === tab.id
                     ? 'border-teal-700 dark:border-teal-400 text-teal-700 dark:text-teal-400'
