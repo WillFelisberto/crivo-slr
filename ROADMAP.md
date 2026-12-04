@@ -30,3 +30,84 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Workflow `.github/workflows/ci.yml` executando `uv run pytest`, `tsc -b`, `npm run build` e build `singlefile` automaticamente + badge no `README.md`.
 - [x] **Subtask 12 (Issue #13) — Área do Usuário, Troca de Senha/Perfil, Convites & Templates HTML de E-mail**
   - Modal **Minha Conta** (edição de `display_name`/`username` com e-mail imutável, troca de senha via `bcrypt` e status/reenvio de confirmação), serviço `mailer.py` (SMTP opcional + fallback local `data/outbox/` com templates HTML responsivos bilíngues `PT-BR`/`EN`), verificação de e-mail (`verify_token`) e convites por e-mail para colegas sem conta (`invite_token` com auto-ingresso no cadastro).
+
+- [ ] **Subtask 13 (Issue #15) — Baseline de qualidade, contratos de domínio e sincronização do roadmap** (P0)
+  - Fixtures reutilizáveis (revisões de 2/3/4 revisores, votos Include/Exclude/Maybe, artigos com PDF, duplicatas com decisões, caixas PRISMA), testes de migração idempotente, separação de testes (unitários / REST / MCP / contrato de payload), atualização de ROADMAP/AGENTS/SKILL para o fluxo 13–39.
+
+- [ ] **Subtask 14 (Issue #16) — Motor de decisão: Consensus, Majority, quórum e semântica de Maybe** (P0)
+  - Quórum baseado em revisores que já votaram, semântica de Maybe como divergência final, regras de Consensus/Majority no service layer.
+
+- [ ] **Subtask 15 (Issue #17) — Pipeline explícito de Full Text Screening e transições entre etapas** (P0)
+  - Pipeline explícito de triagem de texto completo, transições entre etapas com ação rastreável de encaminhamento, validação de elegibilidade por etapa.
+
+- [ ] **Subtask 16 (Issue #18) — PRISMA 2020 com estados reais de recuperação, avaliação e inclusão** (P0)
+  - Estados explícitos de procura, recuperação e avaliação; contagens PRISMA reconciliadas com histórico real.
+
+- [ ] **Subtask 17 (Issue #19) — Desduplicação segura: preservar decisões, PDFs, extrações e permitir restauração** (P0)
+  - Merge consolidando decisões, extrações e customizações; recuperação de duplicata excluída; preservação de trabalho já feito.
+
+- [ ] **Subtask 18 (Issue #20) — Workbench paginado, filtros estáveis e otimização de consultas** (P0)
+  - Paginação/cursor no Workbench, total de resultados, otimização de consultas N+1, filtros estáveis.
+
+- [ ] **Subtask 19 (Issue #21) — Anotações independentes de voto, histórico de decisões e Undo auditável** (P1)
+  - Anotações separadas de votos, histórico de decisões, Undo com audit log append-only.
+
+- [ ] **Subtask 20 (Issue #22) — Gestão do ciclo de vida: arquivar revisões, lotes, referências e copiar entre revisões** (P1)
+  - Arquivamento/restauração de revisão, cópia de referências entre revisões, fluxo de recuperação de duplicata pela UI.
+
+- [ ] **Subtask 21 (Issue #23) — My Library: biblioteca pessoal de referências e PDFs** (P1)
+  - Biblioteca pessoal de referências e PDFs por usuário.
+
+- [ ] **Subtask 22 (Issue #24) — Gestão avançada de PDFs: upload como referência, auto-match, OCR e recuperação** (P1)
+  - Upload de PDF como referência, auto-match DOI/PMID/título, OCR, jobs de recuperação.
+
+- [ ] **Subtask 23 (Issue #25) — Data Extraction: seleção explícita de artigos, formulários completos e progresso** (P1)
+  - Seleção explícita de artigos para extração, formulários completos com validação de campos obrigatórios, progresso de extração.
+
+- [ ] **Subtask 24 (Issue #26) — Risk of Bias independente, com instrumentos metodologicamente fiáveis** (P1)
+  - Instrumentos RoB 2 com perguntas sinalizadoras e algoritmo oficial, separação de extração/qualidade, MMAT.
+
+- [ ] **Subtask 25 (Issue #27) — Central de exportações científicas e Screening Report** (P1)
+  - Relatório de triagem completo com votos/labels/notas por revisor, exportações por tipo bibliográfico correto, audit package.
+
+- [ ] **Subtask 26 (Issue #28) — PRISMA-S completo e reprodutibilidade da estratégia de busca** (P1)
+  - Checklist de 16 itens PRISMA-S, data de busca real da execução, estratégia reproduzível.
+
+- [ ] **Subtask 27 (Issue #29) — Overview e métricas de progresso por revisão, revisor e etapa** (P1)
+  - Dashboard de overview com métricas de progresso por revisão, revisor e etapa.
+
+- [ ] **Subtask 28 (Issue #30) — Papel Review Admin e matriz de permissões completa** (P1)
+  - Papel Review Admin, matriz completa de permissões RBAC.
+
+- [ ] **Subtask 29 (Issue #31) — ResearchPilot integrado ao produto: Analyzer, Reviewer, Review Articles e Auto Extraction** (P2)
+  - Integração web do conjunto ResearchPilot (Analyzer, Reviewer, Review Articles, Auto Extraction).
+
+- [ ] **Subtask 30 (Issue #32) — Fidelidade de importação/exportação e mapeamento de metadados bibliográficos** (P1)
+  - Mapeamento correto de metadados bibliográficos em importação/exportação (RIS, BibTeX, etc.).
+
+- [ ] **Subtask 31 (Issue #33) — Atalhos configuráveis, produtividade e navegação acessível no Workbench** (P2)
+  - Atalhos de teclado configuráveis, navegação acessível, melhorias de produtividade.
+
+- [ ] **Subtask 32 (Issue #34) — Onboarding e assistente de configuração da revisão** (P2)
+  - Assistente de configuração de revisão, onboarding de novos usuários.
+
+- [ ] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)
+  - Fluxo de reset de senha (`password_reset`), rate limit, fail-closed em produção, configurações de segurança.
+
+- [ ] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P1)
+  - Jobs assíncronos com progresso, retries, processamento resiliente para PDFs, OCR, importação.
+
+- [ ] **Subtask 35 (Issue #37) — Experiência móvel e modo offline (PWA primeiro)** (P2)
+  - PWA offline com fila de decisões e sincronização idempotente.
+
+- [ ] **Subtask 36 (Issue #38) — Escala de hospedagem e opção PostgreSQL condicionada por métricas** (P2)
+  - Suporte condicionado a PostgreSQL baseado em métricas de carga, escala de hospedagem.
+
+- [ ] **Subtask 37 (Issue #39) — Acessibilidade, responsividade, internacionalização e acabamento de produto** (P1)
+  - Acessibilidade (WCAG), responsividade mobile, i18n PT-BR/EN completo, acabamento de produto.
+
+- [ ] **Subtask 38 (Issue #40) — E2E, segurança, carga e release gate metodológico** (P0)
+  - Testes E2E, testes de segurança, testes de carga, release gate metodológico (subtasks 13–37 contínuas).
+
+- [ ] **Subtask 39 (Issue #41) — Documentação operacional, metodologia e sincronização contínua do projeto** (P1)
+  - Documentação operacional, metodologia, sincronização contínua de ROADMAP/AGENTS/SKILL.

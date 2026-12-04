@@ -15,7 +15,7 @@ Use this skill to execute roadmap subtasks consistently, preserve non-negotiable
 
 ## 1. Incremental Subtask Execution Protocol
 
-Always advance **one Subtask at a time** synchronized with GitHub Issues `#1`–`#10` (`WillFelisberto/crivo-slr`):
+Always advance **one Subtask at a time** synchronized with GitHub Issues (`WillFelisberto/crivo-slr`, currently #1–#41):
 
 1. **Check Current State**:
    - Inspect [ROADMAP.md](../../../ROADMAP.md) and open GitHub issues:
@@ -46,7 +46,7 @@ Always advance **one Subtask at a time** synchronized with GitHub Issues `#1`–
 ```text
 crivo-slr/
 ├── AGENTS.md                       # Always-on workspace rules
-├── ROADMAP.md                      # 10 incremental subtasks (#1..#10)
+├── ROADMAP.md                      # incremental subtasks (#1..#41)
 ├── docs/ARCHITECTURE.md            # High-level architecture overview
 ├── .agents/skills/crivo-dev-workflow/
 │   ├── SKILL.md                    # This runbook

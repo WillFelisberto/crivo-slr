@@ -9,7 +9,7 @@ Sempre responda ao usuário em **Português do Brasil (PT-BR)**, de forma objeti
 ## 1. Fonte da Verdade do Projeto
 
 Antes de iniciar qualquer implementação, consulte os arquivos do próprio repositório:
-- **`ROADMAP.md`**: lista atualizada das **10 Subtasks incrementais** (sincronizadas com as **Issues `#1` a `#10`** do GitHub `WillFelisberto/crivo-slr`).
+- **`ROADMAP.md`**: lista atualizada das **Subtasks incrementais** (sincronizadas com as **Issues do GitHub** `WillFelisberto/crivo-slr`, atualmente #1 a #41).
 - **`docs/ARCHITECTURE.md`**: especificação arquitetural e funcional completa consolidada no planejamento inicial (conversa de origem: `c775d84d-24d5-42ed-a40e-f70367922fe8`).
 - **`.agents/skills/crivo-dev-workflow/SKILL.md`**: *skill* do workspace com runbook de execução das subtasks e referências técnicas modulares (`database-and-auth.md`, `slr-engines-and-methodology.md` e `hybrid-mcp-app-and-ui.md`).
 
