@@ -950,6 +950,21 @@ class WorkbenchFilterParams(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class PaginatedWorkbench(BaseModel):
+    """Paginated Workbench response with total count, cursor, applied filters, sort."""
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ArticleScreeningView]
+    total_count: int
+    limit: int
+    offset: int = 0
+    next_offset: int | None = None
+    next_cursor: str | None = None
+    has_more: bool
+    applied_filters: dict[str, Any] = Field(default_factory=dict)
+    sort: str = ""
+
+
 class ComputeRatingsReport(BaseModel):
     """Summary of local TF-IDF + LogisticRegression 0.5–5.0★ rating computation."""
 
