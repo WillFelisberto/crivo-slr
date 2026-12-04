@@ -205,6 +205,26 @@ CREATE INDEX IF NOT EXISTS idx_decisions_review_stage ON screening_decisions(rev
 CREATE INDEX IF NOT EXISTS idx_decisions_article_user ON screening_decisions(article_id, user_id, stage);
 CREATE INDEX IF NOT EXISTS idx_extractions_review_article ON extractions(review_id, article_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_review_created ON audit_log(review_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS article_stage_memberships (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+    added_at TEXT NOT NULL,
+    added_by TEXT NOT NULL REFERENCES users(id),
+    source_stage TEXT NOT NULL DEFAULT 'tiab',
+    source_rule TEXT NOT NULL DEFAULT 'manual',
+    removed_at TEXT,
+    removed_by TEXT REFERENCES users(id),
+    removal_reason TEXT,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
+    UNIQUE (review_id, article_id, stage)
+);
+
+CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_review_stage ON article_stage_memberships(review_id, stage);
+CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_article ON article_stage_memberships(article_id);
+CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_status ON article_stage_memberships(review_id, article_id, stage, status);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -219,6 +239,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "extraction_schemas",
         "extractions",
         "audit_log",
+        "article_stage_memberships",
     }
 )
 

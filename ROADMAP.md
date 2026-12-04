@@ -37,8 +37,8 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 14 (Issue #16) — Motor de decisão: Consensus, Majority, quórum e semântica de Maybe** (P0)
   - `conflict_resolution_method` (consensus/majority, default consensus) persistido por revisão; Maybe tratado como indeciso; quórum fixo (`required_reviewers` nunca cai); recálculo de consenso no service layer; audit log de troca de método; `find_stage_conflicts` ignora Maybe sozinho.
 
-- [ ] **Subtask 15 (Issue #17) — Pipeline explícito de Full Text Screening e transições entre etapas** (P0)
-  - Pipeline explícito de triagem de texto completo, transições entre etapas com ação rastreável de encaminhamento, validação de elegibilidade por etapa.
+- [x] **Subtask 15 (Issue #17) — Pipeline explícito de Full Text Screening e transições entre etapas** (P0)
+  - Tabela `article_stage_memberships` com inscrição explícita de artigos por etapa (tiab/fulltext); `enroll_articles_in_stage`, `remove_article_from_stage`, `get_active_stage_memberships`, `is_article_eligible_for_stage_vote`; validação de elegibilidade antes de voto Full Text; Blind Mode preservado; filtros de Workbench e fila paginada respeitam membros ativos da etapa.
 
 - [ ] **Subtask 16 (Issue #18) — PRISMA 2020 com estados reais de recuperação, avaliação e inclusão** (P0)
   - Estados explícitos de procura, recuperação e avaliação; contagens PRISMA reconciliadas com histórico real.

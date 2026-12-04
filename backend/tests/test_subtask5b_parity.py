@@ -185,6 +185,14 @@ def test_openalex_snowballing_and_prisma_other_methods(
         stage=ScreeningStage.TIAB,
         decisions=[{"article_id": seed_art.id, "decision": "include"}],
     )
+    # Enrol seed article in Full Text stage before voting
+    service.enroll_articles_in_stage(
+        review.id,
+        owner.id,
+        stage=ScreeningStage.FULLTEXT,
+        article_ids=[seed_art.id],
+        source_rule="manual",
+    )
     service.submit_screening_decisions(
         review.id,
         owner.id,

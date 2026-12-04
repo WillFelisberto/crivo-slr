@@ -825,6 +825,48 @@ class ScreeningDecisionRecord(BaseModel):
     updated_at: str
 
 
+class ArticleStageMembership(BaseModel):
+    """Association between an article and a screening stage (tiab/fulltext).
+
+    Tracks explicit enrolment of articles into a stage so that Full Text
+    screening is an independent, auditable action — not a side effect of
+    TIAB consensus.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    stage: ScreeningStage
+    added_at: str
+    added_by: str
+    added_by_username: str
+    source_stage: str
+    source_rule: str
+    removed_at: str | None = None
+    removed_by: str | None = None
+    removal_reason: str | None = None
+    status: str  # 'active' | 'removed'
+
+
+class StageMembershipRequest(BaseModel):
+    """Request to enrol articles into a stage."""
+
+    article_ids: list[str] = Field(min_length=1)
+    stage: ScreeningStage
+    source_rule: str = "manual"  # 'manual' | 'auto_consensus' | 'label_based'
+
+
+class BatchStageMembershipResult(BaseModel):
+    """Result of a batch stage enrolment operation."""
+
+    enrolled: list[str]  # article_ids newly enrolled
+    already_enrolled: list[str]  # article_ids already active in stage
+    skipped: list[str]  # article_ids not found or ineligible
+    count: int
+
+
 class ArticleScreeningView(BaseModel):
     """
     Blind-aware view of an article for the Workbench and MCP tools.
