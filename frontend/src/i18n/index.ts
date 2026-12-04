@@ -206,6 +206,20 @@ export interface Dictionary {
   protoMemberAddedNotice: string;
   protoRevokeInvite: string;
   inviteBannerTitle: string;
+  // Facet titles
+  facetMyDecisions: string;
+  facetConsensus: string;
+  facetPilot: string;
+  facetPilotOnly: string;
+  facetMinRating: string;
+  facetHighlights: string;
+  facetPdf: string;
+  facetBatches: string;
+  facetExclusionReasons: string;
+  facetLabels: string;
+  facetYears: string;
+  facetJournals: string;
+  facetLanguages: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -404,6 +418,19 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoMemberAddedNotice: 'Membro adicionado à equipe da revisão!',
     protoRevokeInvite: 'Revogar',
     inviteBannerTitle: 'Você recebeu um convite para colaborar em uma revisão no Crivo SLR. Entre ou crie sua conta com o e-mail convidado.',
+    facetMyDecisions: 'Minhas Decisões',
+    facetConsensus: 'Consenso & Conflitos',
+    facetPilot: 'Amostra Piloto',
+    facetPilotOnly: 'Apenas Piloto',
+    facetMinRating: 'Nota IA Mínima',
+    facetHighlights: 'Destaques (Highlights)',
+    facetPdf: 'PDF Texto Completo',
+    facetBatches: 'Lotes de Busca',
+    facetExclusionReasons: 'Motivos de Exclusão',
+    facetLabels: 'Rótulos (Labels)',
+    facetYears: 'Ano',
+    facetJournals: 'Periódicos / Venues',
+    facetLanguages: 'Idiomas',
   },
   en: {
     appName: 'Crivo',
@@ -600,5 +627,18 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoMemberAddedNotice: 'Member added to the review team!',
     protoRevokeInvite: 'Revoke',
     inviteBannerTitle: 'You were invited to collaborate on a Crivo SLR review. Sign in or create an account with the invited email.',
+    facetMyDecisions: 'My Decisions',
+    facetConsensus: 'Consensus & Conflicts',
+    facetPilot: 'Pilot Sample',
+    facetPilotOnly: 'Pilot Only',
+    facetMinRating: 'Minimum AI Rating',
+    facetHighlights: 'Highlights',
+    facetPdf: 'Full-Text PDF',
+    facetBatches: 'Search Batches',
+    facetExclusionReasons: 'Exclusion Reasons',
+    facetLabels: 'Labels',
+    facetYears: 'Year',
+    facetJournals: 'Journals / Venues',
+    facetLanguages: 'Languages',
   },
 };

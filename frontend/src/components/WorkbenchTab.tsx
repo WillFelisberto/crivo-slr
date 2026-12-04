@@ -724,8 +724,9 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           <button
             type="button"
             onClick={() => setShowShortcutsModal(true)}
-            className="p-1.5 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
-            title="?"
+            className="p-2 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
+            title={t.wbShortcutsTitle}
+            aria-label={t.wbShortcutsTitle}
           >
             <HelpCircle className="w-4 h-4" />
           </button>
@@ -801,7 +802,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             </div>
 
             {/* 1. My Decisions */}
-            <FacetGroup title="My Decisions">
+            <FacetGroup title={t.facetMyDecisions}>
               {Object.entries(facets.my_decisions).map(([k, count]) => (
                 <FacetChip
                   key={k}
@@ -822,7 +823,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 2. Team Consensus / Conflicts (only Blind OFF) */}
             {!facets.blind_mode && (
-              <FacetGroup title="Consensus & Conflicts">
+              <FacetGroup title={t.facetConsensus}>
                 {Object.entries(facets.decisions).map(([k, count]) =>
                   count === null ? null : (
                     <FacetChip
@@ -845,9 +846,9 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             )}
 
             {/* 3. Pilot Sample */}
-            <FacetGroup title="Pilot Sample">
+            <FacetGroup title={t.facetPilot}>
               <FacetChip
-                label="Pilot Only"
+                label={t.facetPilotOnly}
                 count={facets.pilot?.pilot ?? 0}
                 active={filters.pilot_only === true}
                 onClick={() =>
@@ -859,7 +860,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             </FacetGroup>
 
             {/* 4. Minimum AI Rating */}
-            <FacetGroup title="Minimum AI Rating">
+            <FacetGroup title={t.facetMinRating}>
               {(['5', '4', '3', '2', '1'] as const).map((star) => (
                 <FacetChip
                   key={star}
@@ -880,7 +881,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             {/* 5. Highlights (Include / Exclude / PICO) */}
             {(Object.keys(facets.highlights.include).length > 0 ||
               Object.keys(facets.highlights.exclude).length > 0) && (
-              <FacetGroup title="Highlights">
+              <FacetGroup title={t.facetHighlights}>
                 {Object.entries(facets.highlights.include).map(([term, count]) => (
                   <FacetChip
                     key={`inc-${term}`}
@@ -911,7 +912,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             )}
 
             {/* 6. PDF Status */}
-            <FacetGroup title="Full-Text PDF">
+            <FacetGroup title={t.facetPdf}>
               {Object.entries(facets.pdf_status).map(([k, count]) => (
                 <FacetChip
                   key={k}
@@ -932,7 +933,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 7. Search Batches */}
             {facets.batches.length > 0 && (
-              <FacetGroup title="Search Batches">
+              <FacetGroup title={t.facetBatches}>
                 {facets.batches.map((b) => (
                   <FacetChip
                     key={b.batch_id}
@@ -951,7 +952,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 8. Exclusion Reasons */}
             {Object.keys(facets.exclusion_reasons).length > 0 && (
-              <FacetGroup title="Exclusion Reasons">
+              <FacetGroup title={t.facetExclusionReasons}>
                 {Object.entries(facets.exclusion_reasons).map(([r, count]) => (
                   <FacetChip
                     key={r}
@@ -970,7 +971,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 9. Labels */}
             {Object.keys(facets.labels).length > 0 && (
-              <FacetGroup title="Labels">
+              <FacetGroup title={t.facetLabels}>
                 {Object.entries(facets.labels).map(([lb, count]) => (
                   <FacetChip
                     key={lb}
@@ -987,7 +988,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 10. Years */}
             {Object.keys(facets.years).length > 0 && (
-              <FacetGroup title="Year">
+              <FacetGroup title={t.facetYears}>
                 {Object.entries(facets.years)
                   .slice(0, 10)
                   .map(([yr, count]) => (
@@ -1008,7 +1009,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 11. Journals */}
             {Object.keys(facets.journals).length > 0 && (
-              <FacetGroup title="Journals / Venues">
+              <FacetGroup title={t.facetJournals}>
                 {Object.entries(facets.journals)
                   .slice(0, 8)
                   .map(([j, count]) => (
@@ -1027,7 +1028,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
             {/* 12. Authors, Languages & Types */}
             {Object.keys(facets.languages).length > 0 && (
-              <FacetGroup title="Languages">
+              <FacetGroup title={t.facetLanguages}>
                 {Object.entries(facets.languages).map(([lang, count]) => (
                   <FacetChip
                     key={lang}

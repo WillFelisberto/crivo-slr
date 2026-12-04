@@ -236,7 +236,8 @@ export const App: React.FC = () => {
             type="button"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             title={theme === 'dark' ? t.themeLight : t.themeDark}
-            className="p-1.5 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
+            aria-label={theme === 'dark' ? t.themeLight : t.themeDark}
+            className="p-2 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
           >
             {theme === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-400" />
@@ -250,7 +251,8 @@ export const App: React.FC = () => {
               type="button"
               onClick={handleLogout}
               title={t.logout}
-              className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+              aria-label={t.logout}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-2 text-xs text-rose-500 hover:bg-rose-500/10 cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -284,11 +286,17 @@ export const App: React.FC = () => {
         </main>
       ) : (
         <div className="flex-1 flex flex-col">
-          <nav className="border-b border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-4 flex gap-1 overflow-x-auto">
+          <nav
+            role="tablist"
+            aria-label="Review sections"
+            className="border-b border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-4 flex gap-1 overflow-x-auto"
+          >
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === tab.id

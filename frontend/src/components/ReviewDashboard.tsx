@@ -43,6 +43,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const [restoreTitle, setRestoreTitle] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -113,7 +114,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   };
 
   const handleDelete = async (reviewId: string) => {
-    if (!window.confirm(t.dashDeleteConfirm)) return;
+    setConfirmDeleteId(null);
     setError(null);
     try {
       await transport.deleteReview(reviewId);
@@ -358,6 +359,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                         type="button"
                         onClick={() => handleBackupDownload(rev.id, 'zip')}
                         title={t.dashBackupZip}
+                        aria-label={t.dashBackupZip}
                         className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] hover:border-emerald-500 cursor-pointer"
                       >
                         <Download className="w-3 h-3" />
@@ -367,20 +369,41 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                         type="button"
                         onClick={() => handleBackupDownload(rev.id, 'json')}
                         title={t.dashBackupJson}
+                        aria-label={t.dashBackupJson}
                         className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] hover:border-emerald-500 cursor-pointer"
                       >
                         <Download className="w-3 h-3" />
                         .JSON
                       </button>
                       {rev.my_role === 'owner' && (
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(rev.id)}
-                          title={t.delete}
-                          className="p-1.5 rounded-md border border-[var(--crivo-border)] text-rose-500 hover:bg-rose-500/10 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        confirmDeleteId === rev.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => void handleDelete(rev.id)}
+                              className="rounded-md bg-rose-600 hover:bg-rose-500 text-white px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                            >
+                              {t.confirm}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] cursor-pointer"
+                            >
+                              {t.cancel}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(rev.id)}
+                            title={t.delete}
+                            aria-label={t.delete}
+                            className="p-1.5 rounded-md border border-[var(--crivo-border)] text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )
                       )}
                     </>
                   )}

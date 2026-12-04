@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Eye,
@@ -45,6 +45,14 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const [sendingVerify, setSendingVerify] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -102,7 +110,12 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-modal-title"
+    >
       <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] shadow-2xl p-6 space-y-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -110,7 +123,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               <UserIcon className="w-4 h-4 text-emerald-500" />
             </div>
             <div>
-              <h2 className="text-base font-bold">{t.accountTitle}</h2>
+              <h2 id="account-modal-title" className="text-base font-bold">{t.accountTitle}</h2>
               <p className="text-[11px] font-mono text-[var(--crivo-text-tertiary)]">
                 @{user.username}
               </p>
@@ -119,7 +132,8 @@ export const AccountModal: React.FC<AccountModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-[var(--crivo-bg-tertiary)] cursor-pointer"
+            aria-label={t.close}
+            className="p-2 rounded-lg hover:bg-[var(--crivo-bg-tertiary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -243,6 +257,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               />
               <button
                 type="button"
+                aria-label={showCurrent ? 'Hide password' : 'Show password'}
                 onClick={() => setShowCurrent((v) => !v)}
                 className="absolute inset-y-0 right-2 flex items-center text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
               >
@@ -266,6 +281,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               />
               <button
                 type="button"
+                aria-label={showNew ? 'Hide password' : 'Show password'}
                 onClick={() => setShowNew((v) => !v)}
                 className="absolute inset-y-0 right-2 flex items-center text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
               >
@@ -289,6 +305,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
               />
               <button
                 type="button"
+                aria-label={showConfirm ? 'Hide password' : 'Show password'}
                 onClick={() => setShowConfirm((v) => !v)}
                 className="absolute inset-y-0 right-2 flex items-center text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
               >

@@ -84,6 +84,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           type="button"
           onClick={onToggleTheme}
           title={theme === 'dark' ? t.themeLight : t.themeDark}
+          aria-label={theme === 'dark' ? t.themeLight : t.themeDark}
           className="p-2 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] hover:border-emerald-500 transition-colors cursor-pointer"
         >
           {theme === 'dark' ? (
