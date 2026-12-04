@@ -170,6 +170,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
+  const [bulkReason, setBulkReason] = useState('');
 
   // Reader form state for active article
   const [reasonInput, setReasonInput] = useState('');
@@ -522,6 +523,10 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
   const handleBulkVote = async (decision: DecisionValue) => {
     if (bulkIds.size === 0) return;
+    if (decision === 'exclude' && !bulkReason.trim()) {
+      setError(t.wbReasonPlaceholder);
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -531,13 +536,11 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         Array.from(bulkIds).map((id) => ({
           article_id: id,
           decision,
-          exclusion_reason:
-            decision === 'exclude'
-              ? reasonInput || review.protocol.exclusion_reasons[0] || 'Out of scope'
-              : null,
+          exclusion_reason: decision === 'exclude' ? bulkReason.trim() : null,
         }))
       );
       setBulkIds(new Set());
+      setBulkReason('');
       await loadWorkbench();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Bulk action failed.');
@@ -868,34 +871,52 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       {/* Bulk Action Bar */}
       {bulkIds.size > 0 && canVote && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-emerald-500">
+          <span className="font-semibold text-emerald-500 tabular-nums">
             {bulkIds.size} {t.wbBulkSelected}
           </span>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={bulkReason}
+              onChange={(e) => setBulkReason(e.target.value)}
+              aria-label={t.wbReasonPlaceholder}
+              className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1 text-xs min-w-[200px]"
+            >
+              <option value="">{t.wbReasonPlaceholder}</option>
+              {review.protocol.exclusion_reasons.map((r, i) => (
+                <option key={r} value={r}>
+                  [{i + 1}] {r}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               onClick={() => void handleBulkVote('include')}
-              className="rounded bg-emerald-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
+              className="rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
             >
-              Include
+              {t.wbInclude}
             </button>
-            <button
-              type="button"
-              onClick={() => void handleBulkVote('maybe')}
-              className="rounded bg-amber-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
-            >
-              Maybe
-            </button>
+            {screeningStage === 'tiab' && (
+              <button
+                type="button"
+                onClick={() => void handleBulkVote('maybe')}
+                className="rounded bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+              >
+                {t.wbMaybe}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void handleBulkVote('exclude')}
-              className="rounded bg-rose-600 text-white px-2.5 py-1 font-semibold cursor-pointer"
+              className="rounded bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
             >
-              Exclude
+              {t.wbExclude}
             </button>
             <button
               type="button"
-              onClick={() => setBulkIds(new Set())}
+              onClick={() => {
+                setBulkIds(new Set());
+                setBulkReason('');
+              }}
               className="rounded border border-[var(--crivo-border)] px-2.5 py-1 cursor-pointer"
             >
               {t.wbBulkClear}
