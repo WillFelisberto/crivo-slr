@@ -11,6 +11,8 @@ interface AuthScreenProps {
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
   onAuthenticated: (user: UserPublic) => void;
+  inviteToken?: string | null;
+  inviteEmail?: string | null;
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({
@@ -20,11 +22,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   theme,
   onToggleTheme,
   onAuthenticated,
+  inviteToken,
+  inviteEmail,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [identifier, setIdentifier] = useState('');
+  const [mode, setMode] = useState<'login' | 'register'>(inviteToken ? 'register' : 'login');
+  const [identifier, setIdentifier] = useState(inviteEmail || '');
   const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(inviteEmail || '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -38,14 +42,24 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     try {
       if (mode === 'login') {
         const res = await transport.login(identifier, password);
+        if (inviteToken) {
+          try {
+            await transport.acceptInvitation(inviteToken);
+          } catch {
+            // ignore if already accepted or email mismatch
+          }
+        }
         onAuthenticated(res.user);
       } else {
-        const res = await transport.register({
-          username,
-          email,
-          display_name: displayName,
-          password,
-        });
+        const res = await transport.register(
+          {
+            username,
+            email,
+            display_name: displayName,
+            password,
+          },
+          { inviteToken: inviteToken || undefined, locale }
+        );
         onAuthenticated(res.user);
       }
     } catch (err) {
@@ -94,6 +108,12 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         <h2 className="text-base font-semibold mb-4">
           {mode === 'login' ? t.authLoginTitle : t.authRegisterTitle}
         </h2>
+
+        {inviteToken && (
+          <div className="mb-4 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-500">
+            {t.inviteBannerTitle}
+          </div>
+        )}
 
         {error && (
           <div className="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-500">

@@ -28,3 +28,5 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Build unificado `ui://crivo/app.html` para o painel lateral do Antigravity, `Dockerfile` + `docker-compose.yml` e validação completa com revisão real de demonstração.
 - [x] **Subtask 11 (Issue #12) — Pipeline CI/CD no GitHub Actions**
   - Workflow `.github/workflows/ci.yml` executando `uv run pytest`, `tsc -b`, `npm run build` e build `singlefile` automaticamente + badge no `README.md`.
+- [x] **Subtask 12 (Issue #13) — Área do Usuário, Troca de Senha/Perfil, Convites & Templates HTML de E-mail**
+  - Modal **Minha Conta** (edição de `display_name`/`username` com e-mail imutável, troca de senha via `bcrypt` e status/reenvio de confirmação), serviço `mailer.py` (SMTP opcional + fallback local `data/outbox/` com templates HTML responsivos bilíngues `PT-BR`/`EN`), verificação de e-mail (`verify_token`) e convites por e-mail para colegas sem conta (`invite_token` com auto-ingresso no cadastro).

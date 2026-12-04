@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     is_system_agent INTEGER NOT NULL DEFAULT 0 CHECK (is_system_agent IN (0, 1)),
     is_local_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_local_owner IN (0, 1)),
+    email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -168,6 +169,29 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS email_tokens (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    purpose TEXT NOT NULL CHECK (purpose IN ('verify_email', 'password_reset')),
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_invitations (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    email TEXT NOT NULL COLLATE NOCASE,
+    role TEXT NOT NULL CHECK (role IN ('owner', 'collaborator', 'reviewer', 'viewer')),
+    token_hash TEXT NOT NULL UNIQUE,
+    invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked')),
+    expires_at TEXT NOT NULL,
+    accepted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
 CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -261,6 +285,7 @@ class Database:
             conn.execute("PRAGMA foreign_keys = ON;")
             # Idempotent lightweight column migrations for existing databases
             migrations = [
+                ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1))"),
                 ("reviews", "required_reviewers", "INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1)"),
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),

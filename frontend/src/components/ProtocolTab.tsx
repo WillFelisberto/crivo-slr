@@ -4,13 +4,14 @@ import {
   Dices,
   Eye,
   EyeOff,
+  Mail,
   Plus,
   Save,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
-import type { Dictionary } from '../i18n';
+import type { Dictionary, Locale } from '../i18n';
 import { transport } from '../lib/transport';
 import type {
   CalibrationSampleReport,
@@ -18,17 +19,20 @@ import type {
   ProtocolFramework,
   ResearchQuestion,
   ReviewDetail,
+  ReviewInvitationInfo,
   ReviewRole,
 } from '../types/crivo';
 
 interface ProtocolTabProps {
   t: Dictionary;
+  locale: Locale;
   review: ReviewDetail;
   onUpdated: (updated: ReviewDetail) => void;
 }
 
 export const ProtocolTab: React.FC<ProtocolTabProps> = ({
   t,
+  locale,
   review,
   onUpdated,
 }) => {
@@ -60,6 +64,7 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
 
   const [inviteId, setInviteId] = useState('');
   const [inviteRole, setInviteRole] = useState<ReviewRole>('reviewer');
+  const [invitations, setInvitations] = useState<ReviewInvitationInfo[]>([]);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,6 +93,10 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
     setKwIncCsv(review.protocol.keywords_include.join(', '));
     setKwExcCsv(review.protocol.keywords_exclude.join(', '));
     setQuorum(review.required_reviewers);
+    void transport
+      .listInvitations(review.id)
+      .then((list) => setInvitations(list.filter((i) => i.status === 'pending')))
+      .catch(() => setInvitations([]));
   }, [review]);
 
   const splitCsv = (raw: string) =>
@@ -170,12 +179,33 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
     e.preventDefault();
     if (!inviteId.trim()) return;
     setError(null);
+    setNotice(null);
     try {
-      await transport.addMember(review.id, inviteId.trim(), inviteRole);
+      const res = await transport.inviteMember(
+        review.id,
+        inviteId.trim(),
+        inviteRole,
+        locale
+      );
       setInviteId('');
+      if (res.outcome === 'invitation_sent') {
+        setNotice(t.protoInvitationSentNotice);
+      } else {
+        setNotice(t.protoMemberAddedNotice);
+      }
       onUpdated(await transport.getReview(review.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add member.');
+      setError(err instanceof Error ? err.message : 'Failed to invite member.');
+    }
+  };
+
+  const handleRevokeInvitation = async (invitationId: string) => {
+    setError(null);
+    try {
+      await transport.revokeInvitation(review.id, invitationId);
+      setInvitations((prev) => prev.filter((i) => i.id !== invitationId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to revoke invitation.');
     }
   };
 
@@ -733,6 +763,39 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
             </div>
           ))}
         </div>
+
+        {invitations.length > 0 && (
+          <div className="space-y-2 pt-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+              {t.protoPendingInvitations}
+            </h4>
+            <div className="divide-y divide-[var(--crivo-border)] rounded-lg border border-dashed border-[var(--crivo-border)]">
+              {invitations.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2">
+                    <Mail className="w-3.5 h-3.5 text-amber-400" />
+                    <span className="font-medium">{inv.email}</span>
+                    <span className="rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono text-[10px]">
+                      {inv.role}
+                    </span>
+                  </div>
+                  {isOwner && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeInvitation(inv.id)}
+                      className="text-rose-500 hover:underline text-[11px] font-medium cursor-pointer"
+                    >
+                      {t.protoRevokeInvite}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

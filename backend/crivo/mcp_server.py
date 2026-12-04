@@ -17,6 +17,7 @@ from crivo.config import CrivoSettings
 from crivo.db import Database
 from crivo.models import (
     ArticleStage,
+    ChangePasswordRequest,
     DecisionValue,
     DedupStatus,
     ExtractionTemplateId,
@@ -27,6 +28,7 @@ from crivo.models import (
     ReviewRole,
     ScreeningStage,
     SnowballDirection,
+    UserProfileUpdateRequest,
     WorkbenchFilterParams,
 )
 from crivo.service import CrivoService
@@ -454,7 +456,19 @@ def create_mcp_server(
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_session() -> dict[str, Any]:
-        return {"user": owner.model_dump(), "version": __version__}
+        current_owner = auth.get_local_owner()
+        return {"user": current_owner.model_dump(), "version": __version__}
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_profile(payload: dict[str, Any]) -> dict[str, Any]:
+        req = UserProfileUpdateRequest.model_validate(payload)
+        return auth.update_user_profile(owner.id, req).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_change_password(payload: dict[str, Any]) -> dict[str, bool]:
+        req = ChangePasswordRequest.model_validate(payload)
+        auth.change_user_password(owner.id, req)
+        return {"changed": True}
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_list_reviews() -> list[dict[str, Any]]:
@@ -503,6 +517,29 @@ def create_mcp_server(
         return auth.add_review_member(
             review_id, owner.id, identifier, role
         ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_invite_member(
+        review_id: str,
+        identifier: str,
+        role: ReviewRole = ReviewRole.REVIEWER,
+        locale: Literal["pt-BR", "en"] = "pt-BR",
+    ) -> dict[str, Any]:
+        return auth.invite_to_review(
+            review_id, owner.id, identifier, role, locale=locale
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_invitations(review_id: str) -> list[dict[str, Any]]:
+        return [
+            inv.model_dump()
+            for inv in auth.list_review_invitations(review_id, owner.id)
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_revoke_invitation(review_id: str, invitation_id: str) -> dict[str, bool]:
+        auth.revoke_review_invitation(review_id, owner.id, invitation_id)
+        return {"revoked": True}
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_update_member_role(

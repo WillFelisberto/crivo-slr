@@ -16,6 +16,7 @@ export interface UserPublic {
   display_name: string;
   is_system_agent: boolean;
   is_local_owner: boolean;
+  email_verified: boolean;
   created_at: string;
 }
 
@@ -31,6 +32,24 @@ export interface ReviewMemberInfo {
   user: UserPublic;
   role: ReviewRole;
   added_at: string;
+}
+
+export interface ReviewInvitationInfo {
+  id: string;
+  review_id: string;
+  email: string;
+  role: ReviewRole;
+  status: string;
+  invited_by: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface InviteMemberResult {
+  outcome: 'member_added' | 'invitation_sent';
+  member: ReviewMemberInfo | null;
+  invitation: ReviewInvitationInfo | null;
+  email_dispatched: boolean;
 }
 
 export interface FrameworkDimension {

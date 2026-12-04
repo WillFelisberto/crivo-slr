@@ -23,6 +23,7 @@ import type {
   ExtractionTemplateId,
   ImportBatchResult,
   InterRaterStatsResponse,
+  InviteMemberResult,
   OpenAccessFetchReport,
   PrismaFlowReport,
   PrismaSAppendix,
@@ -30,6 +31,7 @@ import type {
   ReviewBackupSummary,
   ReviewCreatePayload,
   ReviewDetail,
+  ReviewInvitationInfo,
   ReviewMemberInfo,
   ReviewRole,
   ReviewSummary,
@@ -278,18 +280,65 @@ class TransportClient {
     return res;
   }
 
-  public async register(payload: {
-    username: string;
-    email: string;
-    display_name: string;
-    password: string;
-  }): Promise<AuthTokenResponse> {
-    const res = await this.http<AuthTokenResponse>('/api/auth/register', {
+  public async register(
+    payload: {
+      username: string;
+      email: string;
+      display_name: string;
+      password: string;
+    },
+    opts?: { inviteToken?: string; locale?: string }
+  ): Promise<AuthTokenResponse> {
+    const qs = new URLSearchParams();
+    if (opts?.inviteToken) qs.set('invite_token', opts.inviteToken);
+    if (opts?.locale) qs.set('locale', opts.locale);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await this.http<AuthTokenResponse>(`/api/auth/register${suffix}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
     this.setToken(res.access_token);
     return res;
+  }
+
+  public async updateProfile(payload: {
+    display_name?: string;
+    username?: string;
+  }): Promise<UserPublic> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_profile', { payload });
+    }
+    return this.http<UserPublic>('/api/auth/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async changePassword(
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ changed: boolean }> {
+    const payload = { current_password: currentPassword, new_password: newPassword };
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_change_password', { payload });
+    }
+    return this.http<{ changed: boolean }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async resendVerification(locale: 'pt-BR' | 'en' = 'pt-BR'): Promise<{ sent: boolean }> {
+    return this.http<{ sent: boolean }>(
+      `/api/auth/resend-verification?locale=${encodeURIComponent(locale)}`,
+      { method: 'POST' }
+    );
+  }
+
+  public async verifyEmail(token: string): Promise<UserPublic> {
+    return this.http<UserPublic>(
+      `/api/auth/verify-email?token=${encodeURIComponent(token)}`
+    );
   }
 
   public logout(): void {
@@ -399,6 +448,56 @@ class TransportClient {
     return this.http(`/api/reviews/${reviewId}/members`, {
       method: 'POST',
       body: JSON.stringify({ identifier, role }),
+    });
+  }
+
+  public async inviteMember(
+    reviewId: string,
+    identifier: string,
+    role: ReviewRole,
+    locale: 'pt-BR' | 'en' = 'pt-BR'
+  ): Promise<InviteMemberResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_invite_member', {
+        review_id: reviewId,
+        identifier,
+        role,
+        locale,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/invitations?locale=${encodeURIComponent(locale)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ identifier, role }),
+      }
+    );
+  }
+
+  public async listInvitations(reviewId: string): Promise<ReviewInvitationInfo[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_invitations', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/invitations`);
+  }
+
+  public async revokeInvitation(reviewId: string, invitationId: string): Promise<void> {
+    if (this.mode === 'mcp') {
+      await this.mcpCall('app_revoke_invitation', {
+        review_id: reviewId,
+        invitation_id: invitationId,
+      });
+      return;
+    }
+    await this.http<void>(`/api/reviews/${reviewId}/invitations/${invitationId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async acceptInvitation(token: string): Promise<ReviewMemberInfo> {
+    return this.http('/api/invitations/accept', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
     });
   }
 

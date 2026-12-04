@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from typing import Literal
 
 import bcrypt
 import jwt
@@ -18,12 +21,21 @@ from crivo.config import (
     CrivoSettings,
 )
 from crivo.db import Database, new_id, utc_now_iso
+from crivo.mailer import (
+    EmailService,
+    render_review_invitation_email,
+    render_verification_email,
+)
 from crivo.models import (
     AuthTokenResponse,
+    ChangePasswordRequest,
+    InviteMemberResult,
     Permission,
+    ReviewInvitationInfo,
     ReviewMemberInfo,
     ReviewRole,
     TokenClaims,
+    UserProfileUpdateRequest,
     UserPublic,
     UserRegisterRequest,
 )
@@ -121,7 +133,12 @@ def verify_password(plain_password: str, password_hash: str) -> bool:
         return False
 
 
+def _hash_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
 def _row_to_user(row: sqlite3.Row) -> UserPublic:
+    keys = row.keys()
     return UserPublic(
         id=row["id"],
         username=row["username"],
@@ -129,6 +146,7 @@ def _row_to_user(row: sqlite3.Row) -> UserPublic:
         display_name=row["display_name"],
         is_system_agent=bool(row["is_system_agent"]),
         is_local_owner=bool(row["is_local_owner"]),
+        email_verified=bool(row["email_verified"]) if "email_verified" in keys else False,
         created_at=row["created_at"],
     )
 
@@ -136,9 +154,15 @@ def _row_to_user(row: sqlite3.Row) -> UserPublic:
 class AuthService:
     """Manages user registration, JWT tokens, system bootstrap principals, and review team RBAC."""
 
-    def __init__(self, db: Database, settings: CrivoSettings) -> None:
+    def __init__(
+        self,
+        db: Database,
+        settings: CrivoSettings,
+        mailer: EmailService | None = None,
+    ) -> None:
         self.db = db
         self.settings = settings
+        self.mailer = mailer or EmailService(settings)
 
     def bootstrap_defaults(self) -> tuple[UserPublic, UserPublic]:
         """Idempotently ensure the local Owner account and `agent:antigravity` reviewer exist."""
@@ -159,8 +183,8 @@ class AuthService:
                     """
                     INSERT INTO users (
                         id, username, email, display_name, password_hash,
-                        is_system_agent, is_local_owner, created_at
-                    ) VALUES (?, ?, ?, ?, ?, 0, 1, ?)
+                        is_system_agent, is_local_owner, email_verified, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 0, 1, 1, ?)
                     """,
                     (
                         LOCAL_OWNER_DEFAULT_ID,
@@ -193,8 +217,8 @@ class AuthService:
                     """
                     INSERT INTO users (
                         id, username, email, display_name, password_hash,
-                        is_system_agent, is_local_owner, created_at
-                    ) VALUES (?, ?, ?, ?, ?, 1, 0, ?)
+                        is_system_agent, is_local_owner, email_verified, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 1, 0, 1, ?)
                     """,
                     (
                         AGENT_USER_ID,
@@ -244,8 +268,14 @@ class AuthService:
         _, agent = self.bootstrap_defaults()
         return agent
 
-    def register_user(self, req: UserRegisterRequest) -> UserPublic:
-        """Create a new human user account with a bcrypt-hashed password."""
+    def register_user(
+        self,
+        req: UserRegisterRequest,
+        *,
+        invite_token: str | None = None,
+        locale: Literal["pt-BR", "en"] = "pt-BR",
+    ) -> UserPublic:
+        """Create a new human user account, auto-accept matching review invitations, and send verification email."""
         user_id = new_id()
         created_at = utc_now_iso()
         password_hash = hash_password(req.password)
@@ -264,8 +294,8 @@ class AuthService:
                 """
                 INSERT INTO users (
                     id, username, email, display_name, password_hash,
-                    is_system_agent, is_local_owner, created_at
-                ) VALUES (?, ?, ?, ?, ?, 0, 0, ?)
+                    is_system_agent, is_local_owner, email_verified, created_at
+                ) VALUES (?, ?, ?, ?, ?, 0, 0, 0, ?)
                 """,
                 (
                     user_id,
@@ -284,9 +314,63 @@ class AuthService:
                 user_id=user_id,
                 details={"username": req.username, "email": req.email},
             )
+
+            # Auto-accept any pending review invitations matching this email (or explicit token)
+            now_iso = utc_now_iso()
+            if invite_token and invite_token.strip():
+                pending_rows = conn.execute(
+                    """
+                    SELECT * FROM review_invitations
+                    WHERE status = 'pending' AND expires_at >= ?
+                      AND (lower(email) = ? OR token_hash = ?)
+                    """,
+                    (now_iso, req.email.lower(), _hash_token(invite_token.strip())),
+                ).fetchall()
+            else:
+                pending_rows = conn.execute(
+                    """
+                    SELECT * FROM review_invitations
+                    WHERE status = 'pending' AND expires_at >= ? AND lower(email) = ?
+                    """,
+                    (now_iso, req.email.lower()),
+                ).fetchall()
+
+            for inv in pending_rows:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO review_members (review_id, user_id, role, added_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (inv["review_id"], user_id, inv["role"], now_iso),
+                )
+                conn.execute(
+                    """
+                    UPDATE review_invitations
+                    SET status = 'accepted', accepted_by = ?
+                    WHERE id = ?
+                    """,
+                    (user_id, inv["id"]),
+                )
+                self.db.record_audit(
+                    conn,
+                    action="member.invitation_accepted",
+                    target_type="review_invitation",
+                    target_id=inv["id"],
+                    user_id=user_id,
+                    review_id=inv["review_id"],
+                    details={"email": req.email, "role": inv["role"]},
+                )
+
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
             assert row is not None
-            return _row_to_user(row)
+            user = _row_to_user(row)
+
+        # Best-effort verification email dispatch (outbox fallback or configured SMTP)
+        try:
+            self.send_verification_email(user.id, locale=locale)
+        except Exception:
+            pass
+        return user
 
     def create_access_token(
         self, user: UserPublic, *, expires_delta: timedelta | None = None
@@ -467,6 +551,7 @@ class AuthService:
                     u.display_name,
                     u.is_system_agent,
                     u.is_local_owner,
+                    u.email_verified,
                     u.created_at
                 FROM review_members rm
                 JOIN users u ON u.id = rm.user_id
@@ -692,4 +777,405 @@ class AuthService:
                     "username": target_user.username,
                     "removed_role": current["role"],
                 },
+            )
+
+    # ------------------------------------------------------------------
+    # Account area: profile update, password change & email verification
+    # ------------------------------------------------------------------
+
+    def update_user_profile(self, user_id: str, req: UserProfileUpdateRequest) -> UserPublic:
+        """Update a user's display_name and/or username (email is immutable here)."""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ? LIMIT 1", (user_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"User '{user_id}' not found.")
+            if bool(row["is_system_agent"]):
+                raise PermissionDeniedError("System agent profile cannot be modified.")
+
+            new_display_name = row["display_name"]
+            if req.display_name is not None:
+                cleaned_dn = req.display_name.strip()
+                if not cleaned_dn:
+                    raise ValidationError("Display name cannot be empty.")
+                new_display_name = cleaned_dn
+
+            new_username = row["username"]
+            if req.username is not None and req.username != row["username"]:
+                conflict = conn.execute(
+                    "SELECT id FROM users WHERE lower(username) = ? AND id != ? LIMIT 1",
+                    (req.username.lower(), user_id),
+                ).fetchone()
+                if conflict is not None:
+                    raise ConflictError(f"Username '{req.username}' is already taken.")
+                new_username = req.username
+
+            conn.execute(
+                "UPDATE users SET display_name = ?, username = ? WHERE id = ?",
+                (new_display_name, new_username, user_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.profile_updated",
+                target_type="user",
+                target_id=user_id,
+                user_id=user_id,
+                details={"display_name": new_display_name, "username": new_username},
+            )
+            updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            assert updated is not None
+            return _row_to_user(updated)
+
+    def change_user_password(self, user_id: str, req: ChangePasswordRequest) -> None:
+        """Change a user's password after verifying the current password."""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ? LIMIT 1", (user_id,)).fetchone()
+            if row is None:
+                raise NotFoundError(f"User '{user_id}' not found.")
+            if bool(row["is_system_agent"]):
+                raise PermissionDeniedError("System agent password cannot be modified.")
+            if not verify_password(req.current_password, row["password_hash"]):
+                raise AuthenticationError("Current password is incorrect.")
+
+            new_hash = hash_password(req.new_password)
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                (new_hash, user_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.password_changed",
+                target_type="user",
+                target_id=user_id,
+                user_id=user_id,
+                details={},
+            )
+
+    def send_verification_email(
+        self,
+        user_id: str,
+        *,
+        locale: Literal["pt-BR", "en"] = "pt-BR",
+    ) -> bool:
+        """Issue a single-use verification token and dispatch the HTML verification email."""
+        user = self.get_user_by_id(user_id)
+        if user.is_system_agent or user.email_verified:
+            return False
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_token(raw_token)
+        now = datetime.now(UTC)
+        expires_at = (now + timedelta(hours=24)).isoformat().replace("+00:00", "Z")
+        created_at = now.isoformat().replace("+00:00", "Z")
+        token_id = new_id()
+
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO email_tokens (id, user_id, token_hash, purpose, expires_at, created_at)
+                VALUES (?, ?, ?, 'verify_email', ?, ?)
+                """,
+                (token_id, user_id, token_hash, expires_at, created_at),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.verification_sent",
+                target_type="email_token",
+                target_id=token_id,
+                user_id=user_id,
+                details={"email": user.email},
+            )
+
+        rendered = render_verification_email(
+            display_name=user.display_name,
+            verify_url=self.mailer.build_verify_url(raw_token),
+            locale=locale,
+        )
+        self.mailer.send(user.email, rendered)
+        return True
+
+    def verify_email_token(self, raw_token: str) -> UserPublic:
+        """Validate a verification token and mark the user's email as verified."""
+        cleaned = raw_token.strip()
+        if not cleaned:
+            raise ValidationError("Verification token is required.")
+
+        token_hash = _hash_token(cleaned)
+        now_iso = utc_now_iso()
+        with self.db.connect() as conn:
+            token_row = conn.execute(
+                """
+                SELECT * FROM email_tokens
+                WHERE token_hash = ? AND purpose = 'verify_email'
+                LIMIT 1
+                """,
+                (token_hash,),
+            ).fetchone()
+            if token_row is None:
+                raise ValidationError("Invalid verification token.")
+            if token_row["used_at"] is not None:
+                raise ValidationError("Verification token has already been used.")
+            if str(token_row["expires_at"]) < now_iso:
+                raise ValidationError("Verification token has expired.")
+
+            conn.execute(
+                "UPDATE email_tokens SET used_at = ? WHERE id = ?",
+                (now_iso, token_row["id"]),
+            )
+            conn.execute(
+                "UPDATE users SET email_verified = 1 WHERE id = ?",
+                (token_row["user_id"],),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.email_verified",
+                target_type="user",
+                target_id=token_row["user_id"],
+                user_id=token_row["user_id"],
+                details={"token_id": token_row["id"]},
+            )
+            user_row = conn.execute(
+                "SELECT * FROM users WHERE id = ?", (token_row["user_id"],)
+            ).fetchone()
+            assert user_row is not None
+            return _row_to_user(user_row)
+
+    # ------------------------------------------------------------------
+    # Email invitations for unregistered colleagues
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _row_to_invitation(row: sqlite3.Row) -> ReviewInvitationInfo:
+        return ReviewInvitationInfo(
+            id=row["id"],
+            review_id=row["review_id"],
+            email=row["email"],
+            role=ReviewRole(row["role"]),
+            status=row["status"],
+            invited_by=row["invited_by"],
+            expires_at=row["expires_at"],
+            created_at=row["created_at"],
+        )
+
+    def invite_to_review(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        identifier: str,
+        role: ReviewRole = ReviewRole.REVIEWER,
+        *,
+        locale: Literal["pt-BR", "en"] = "pt-BR",
+    ) -> InviteMemberResult:
+        """Add an existing user directly OR send an HTML email invitation to an unregistered email."""
+        self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        cleaned = identifier.strip()
+        if not cleaned:
+            raise ValidationError("Username or email is required.")
+
+        try:
+            member = self.add_review_member(
+                review_id=review_id,
+                caller_user_id=caller_user_id,
+                identifier=cleaned,
+                role=role,
+            )
+            return InviteMemberResult(
+                outcome="member_added",
+                member=member,
+                invitation=None,
+                email_dispatched=False,
+            )
+        except NotFoundError:
+            if "@" not in cleaned or "." not in cleaned.split("@", 1)[-1]:
+                raise
+
+        email = cleaned.lower()
+        caller = self.get_user_by_id(caller_user_id)
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_token(raw_token)
+        now = datetime.now(UTC)
+        created_at = now.isoformat().replace("+00:00", "Z")
+        expires_at = (now + timedelta(days=7)).isoformat().replace("+00:00", "Z")
+        invitation_id = new_id()
+
+        with self.db.connect() as conn:
+            review_row = conn.execute(
+                "SELECT title FROM reviews WHERE id = ? LIMIT 1", (review_id,)
+            ).fetchone()
+            if review_row is None:
+                raise NotFoundError(f"Review '{review_id}' not found.")
+
+            conn.execute(
+                """
+                UPDATE review_invitations
+                SET status = 'revoked'
+                WHERE review_id = ? AND lower(email) = ? AND status = 'pending'
+                """,
+                (review_id, email),
+            )
+            conn.execute(
+                """
+                INSERT INTO review_invitations (
+                    id, review_id, email, role, token_hash, invited_by, status, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+                """,
+                (
+                    invitation_id,
+                    review_id,
+                    email,
+                    role.value,
+                    token_hash,
+                    caller_user_id,
+                    expires_at,
+                    created_at,
+                ),
+            )
+            self.db.record_audit(
+                conn,
+                action="member.invitation_sent",
+                target_type="review_invitation",
+                target_id=invitation_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={"email": email, "role": role.value},
+            )
+            inv_row = conn.execute(
+                "SELECT * FROM review_invitations WHERE id = ?", (invitation_id,)
+            ).fetchone()
+            assert inv_row is not None
+            invitation = self._row_to_invitation(inv_row)
+
+        rendered = render_review_invitation_email(
+            inviter_name=caller.display_name,
+            review_title=review_row["title"],
+            role=role.value,
+            invite_url=self.mailer.build_invite_url(raw_token, email),
+            locale=locale,
+        )
+        email_dispatched = True
+        try:
+            self.mailer.send(email, rendered)
+        except Exception:
+            email_dispatched = False
+
+        return InviteMemberResult(
+            outcome="invitation_sent",
+            member=None,
+            invitation=invitation,
+            email_dispatched=email_dispatched,
+        )
+
+    def list_review_invitations(
+        self, review_id: str, caller_user_id: str
+    ) -> list[ReviewInvitationInfo]:
+        """List email invitations for a review."""
+        self.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        with self.db.connect() as conn:
+            self._ensure_review_exists(conn, review_id)
+            rows = conn.execute(
+                """
+                SELECT * FROM review_invitations
+                WHERE review_id = ?
+                ORDER BY created_at DESC
+                """,
+                (review_id,),
+            ).fetchall()
+        return [self._row_to_invitation(r) for r in rows]
+
+    def revoke_review_invitation(
+        self, review_id: str, caller_user_id: str, invitation_id: str
+    ) -> None:
+        """Revoke a pending email invitation."""
+        self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE review_invitations
+                SET status = 'revoked'
+                WHERE id = ? AND review_id = ? AND status = 'pending'
+                """,
+                (invitation_id, review_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError(
+                    f"Pending invitation '{invitation_id}' not found for review '{review_id}'."
+                )
+            self.db.record_audit(
+                conn,
+                action="member.invitation_revoked",
+                target_type="review_invitation",
+                target_id=invitation_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={},
+            )
+
+    def accept_review_invitation(self, raw_token: str, user_id: str) -> ReviewMemberInfo:
+        """Accept a pending review invitation for an authenticated user."""
+        cleaned = raw_token.strip()
+        if not cleaned:
+            raise ValidationError("Invitation token is required.")
+        token_hash = _hash_token(cleaned)
+        user = self.get_user_by_id(user_id)
+        now_iso = utc_now_iso()
+
+        with self.db.connect() as conn:
+            inv = conn.execute(
+                "SELECT * FROM review_invitations WHERE token_hash = ? LIMIT 1",
+                (token_hash,),
+            ).fetchone()
+            if inv is None:
+                raise NotFoundError("Invitation not found.")
+            if inv["status"] != "pending":
+                raise ValidationError(f"Invitation is already '{inv['status']}'.")
+            if str(inv["expires_at"]) < now_iso:
+                raise ValidationError("Invitation has expired.")
+            if inv["email"].lower() != user.email.lower():
+                raise PermissionDeniedError(
+                    "This invitation was sent to a different email address."
+                )
+
+            existing = conn.execute(
+                "SELECT role, added_at FROM review_members WHERE review_id = ? AND user_id = ? LIMIT 1",
+                (inv["review_id"], user_id),
+            ).fetchone()
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO review_members (review_id, user_id, role, added_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (inv["review_id"], user_id, inv["role"], now_iso),
+                )
+                role = ReviewRole(inv["role"])
+                added_at = now_iso
+            else:
+                role = ReviewRole(existing["role"])
+                added_at = existing["added_at"]
+
+            conn.execute(
+                """
+                UPDATE review_invitations
+                SET status = 'accepted', accepted_by = ?
+                WHERE id = ?
+                """,
+                (user_id, inv["id"]),
+            )
+            self.db.record_audit(
+                conn,
+                action="member.invitation_accepted",
+                target_type="review_invitation",
+                target_id=inv["id"],
+                user_id=user_id,
+                review_id=inv["review_id"],
+                details={"email": user.email, "role": role.value},
+            )
+            return ReviewMemberInfo(
+                review_id=inv["review_id"],
+                user=user,
+                role=role,
+                added_at=added_at,
             )

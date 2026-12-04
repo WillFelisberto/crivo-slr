@@ -184,6 +184,28 @@ export interface Dictionary {
   prismaDownloadMd: string;
   prismaExportsTitle: string;
   prismaSTitle: string;
+  // Account & Email Invitations
+  accountTitle: string;
+  accountProfileSection: string;
+  accountEmailImmutableHint: string;
+  accountVerifiedBadge: string;
+  accountUnverifiedBadge: string;
+  accountResendVerification: string;
+  accountVerificationSent: string;
+  accountVerificationSuccess: string;
+  accountProfileSaved: string;
+  accountPasswordSection: string;
+  accountCurrentPassword: string;
+  accountNewPassword: string;
+  accountConfirmPassword: string;
+  accountPasswordMismatch: string;
+  accountChangePasswordBtn: string;
+  accountPasswordChanged: string;
+  protoPendingInvitations: string;
+  protoInvitationSentNotice: string;
+  protoMemberAddedNotice: string;
+  protoRevokeInvite: string;
+  inviteBannerTitle: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -361,6 +383,27 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     prismaDownloadMd: 'Baixar PRISMA .MD',
     prismaExportsTitle: 'Central de Exportações Científicas',
     prismaSTitle: 'Apêndice PRISMA-S (Estratégias de Busca)',
+    accountTitle: 'Minha Conta',
+    accountProfileSection: 'Perfil do Pesquisador',
+    accountEmailImmutableHint: 'O e-mail é usado como identificador único e não pode ser alterado aqui.',
+    accountVerifiedBadge: 'E-mail verificado',
+    accountUnverifiedBadge: 'Aguardando confirmação',
+    accountResendVerification: 'Reenviar e-mail de confirmação',
+    accountVerificationSent: 'E-mail de confirmação enviado! (Em dev local sem SMTP, veja data/outbox/)',
+    accountVerificationSuccess: 'E-mail confirmado com sucesso!',
+    accountProfileSaved: 'Dados do perfil atualizados!',
+    accountPasswordSection: 'Alterar Senha',
+    accountCurrentPassword: 'Senha atual',
+    accountNewPassword: 'Nova senha (mín. 8 caracteres)',
+    accountConfirmPassword: 'Confirmar nova senha',
+    accountPasswordMismatch: 'A nova senha e a confirmação não coincidem.',
+    accountChangePasswordBtn: 'Atualizar Senha',
+    accountPasswordChanged: 'Senha alterada com sucesso!',
+    protoPendingInvitations: 'Convites por E-mail Pendentes',
+    protoInvitationSentNotice: 'Convite enviado por e-mail! O colega será adicionado automaticamente ao criar conta.',
+    protoMemberAddedNotice: 'Membro adicionado à equipe da revisão!',
+    protoRevokeInvite: 'Revogar',
+    inviteBannerTitle: 'Você recebeu um convite para colaborar em uma revisão no Crivo SLR. Entre ou crie sua conta com o e-mail convidado.',
   },
   en: {
     appName: 'Crivo',
@@ -536,5 +579,26 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     prismaDownloadMd: 'Download PRISMA .MD',
     prismaExportsTitle: 'Scientific Exports Hub',
     prismaSTitle: 'PRISMA-S Search Strategy Appendix',
+    accountTitle: 'My Account',
+    accountProfileSection: 'Researcher Profile',
+    accountEmailImmutableHint: 'Your email is your unique identifier and cannot be changed here.',
+    accountVerifiedBadge: 'Email verified',
+    accountUnverifiedBadge: 'Verification pending',
+    accountResendVerification: 'Resend verification email',
+    accountVerificationSent: 'Verification email sent! (In local dev without SMTP, check data/outbox/)',
+    accountVerificationSuccess: 'Email verified successfully!',
+    accountProfileSaved: 'Profile details updated!',
+    accountPasswordSection: 'Change Password',
+    accountCurrentPassword: 'Current password',
+    accountNewPassword: 'New password (min. 8 chars)',
+    accountConfirmPassword: 'Confirm new password',
+    accountPasswordMismatch: 'New password and confirmation do not match.',
+    accountChangePasswordBtn: 'Update Password',
+    accountPasswordChanged: 'Password updated successfully!',
+    protoPendingInvitations: 'Pending Email Invitations',
+    protoInvitationSentNotice: 'Email invitation sent! Your colleague will join automatically upon registering.',
+    protoMemberAddedNotice: 'Member added to the review team!',
+    protoRevokeInvite: 'Revoke',
+    inviteBannerTitle: 'You were invited to collaborate on a Crivo SLR review. Sign in or create an account with the invited email.',
   },
 };

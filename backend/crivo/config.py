@@ -53,6 +53,13 @@ class CrivoSettings:
     owner_email: str = "owner@crivo.local"
     owner_display_name: str = "Local Owner"
     owner_password: str = "crivo-local-owner"
+    app_base_url: str = "http://127.0.0.1:8000"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "Crivo SLR <noreply@crivo.local>"
+    smtp_use_tls: bool = True
 
     @classmethod
     def from_env(
@@ -93,4 +100,12 @@ class CrivoSettings:
             owner_email=os.getenv("CRIVO_OWNER_EMAIL", "owner@crivo.local").strip(),
             owner_display_name=os.getenv("CRIVO_OWNER_DISPLAY_NAME", "Local Owner").strip(),
             owner_password=os.getenv("CRIVO_OWNER_PASSWORD", "crivo-local-owner"),
+            app_base_url=os.getenv("CRIVO_APP_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
+            smtp_host=os.getenv("CRIVO_SMTP_HOST", "").strip(),
+            smtp_port=int(os.getenv("CRIVO_SMTP_PORT", "587")),
+            smtp_user=os.getenv("CRIVO_SMTP_USER", "").strip(),
+            smtp_password=os.getenv("CRIVO_SMTP_PASSWORD", ""),
+            smtp_from=os.getenv("CRIVO_SMTP_FROM", "Crivo SLR <noreply@crivo.local>").strip(),
+            smtp_use_tls=os.getenv("CRIVO_SMTP_USE_TLS", "true").strip().lower()
+            not in ("0", "false", "no"),
         )

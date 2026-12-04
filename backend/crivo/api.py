@@ -34,6 +34,7 @@ from crivo.models import (
     AuthTokenResponse,
     BulkPdfUploadReport,
     CalibrationSampleReport,
+    ChangePasswordRequest,
     ComputeRatingsReport,
     ConflictItem,
     DeduplicationReport,
@@ -46,6 +47,7 @@ from crivo.models import (
     HighlightConfig,
     ImportBatchResult,
     InterRaterStatsResponse,
+    InviteMemberResult,
     OpenAccessFetchReport,
     PdfStatus,
     PrismaFlowReport,
@@ -54,6 +56,7 @@ from crivo.models import (
     ReviewBackupSummary,
     ReviewCreateRequest,
     ReviewDetail,
+    ReviewInvitationInfo,
     ReviewMemberInfo,
     ReviewMetadataUpdateRequest,
     ReviewProtocol,
@@ -67,6 +70,7 @@ from crivo.models import (
     SnowballReport,
     UpdateMemberRoleRequest,
     UserLoginRequest,
+    UserProfileUpdateRequest,
     UserPublic,
     UserRegisterRequest,
     WorkbenchFacets,
@@ -86,6 +90,10 @@ class BlindModePayload(BaseModel):
 
 class QuorumPayload(BaseModel):
     required_reviewers: int = Field(ge=1, le=20)
+
+
+class AcceptInvitationPayload(BaseModel):
+    token: str = Field(min_length=1)
 
 
 class PilotSamplePayload(BaseModel):
@@ -248,8 +256,12 @@ def create_app(
         }
 
     @app.post("/api/auth/register", response_model=AuthTokenResponse, status_code=201)
-    def register(req: UserRegisterRequest) -> AuthTokenResponse:
-        user = auth.register_user(req)
+    def register(
+        req: UserRegisterRequest,
+        invite_token: str | None = Query(default=None),
+        locale: Literal["pt-BR", "en"] = Query(default="pt-BR"),
+    ) -> AuthTokenResponse:
+        user = auth.register_user(req, invite_token=invite_token, locale=locale)
         token, expires_in = auth.create_access_token(user)
         return AuthTokenResponse(
             access_token=token,
@@ -265,6 +277,33 @@ def create_app(
     @app.get("/api/auth/me", response_model=UserPublic)
     def get_me(user: UserPublic = Depends(get_current_user)) -> UserPublic:
         return user
+
+    @app.patch("/api/auth/me", response_model=UserPublic)
+    def update_me(
+        req: UserProfileUpdateRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> UserPublic:
+        return auth.update_user_profile(user.id, req)
+
+    @app.post("/api/auth/change-password")
+    def change_password(
+        req: ChangePasswordRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, bool]:
+        auth.change_user_password(user.id, req)
+        return {"changed": True}
+
+    @app.post("/api/auth/resend-verification")
+    def resend_verification(
+        locale: Literal["pt-BR", "en"] = Query(default="pt-BR"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, bool]:
+        sent = auth.send_verification_email(user.id, locale=locale)
+        return {"sent": sent}
+
+    @app.get("/api/auth/verify-email", response_model=UserPublic)
+    def verify_email(token: str = Query(..., min_length=1)) -> UserPublic:
+        return auth.verify_email_token(token)
 
     # -------------------------------------------------------------------------
     # Reviews, Team RBAC, Blind Mode, Quorum & Pilot Sample
@@ -354,6 +393,47 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> ReviewMemberInfo:
         return auth.add_review_member(review_id, user.id, req.identifier, req.role)
+
+    @app.get(
+        "/api/reviews/{review_id}/invitations",
+        response_model=list[ReviewInvitationInfo],
+    )
+    def list_invitations(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ReviewInvitationInfo]:
+        return auth.list_review_invitations(review_id, user.id)
+
+    @app.post(
+        "/api/reviews/{review_id}/invitations",
+        response_model=InviteMemberResult,
+        status_code=201,
+    )
+    def invite_member(
+        review_id: str,
+        req: AddMemberRequest,
+        locale: Literal["pt-BR", "en"] = Query(default="pt-BR"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> InviteMemberResult:
+        return auth.invite_to_review(
+            review_id, user.id, req.identifier, req.role, locale=locale
+        )
+
+    @app.delete("/api/reviews/{review_id}/invitations/{invitation_id}", status_code=204)
+    def revoke_invitation(
+        review_id: str,
+        invitation_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> Response:
+        auth.revoke_review_invitation(review_id, user.id, invitation_id)
+        return Response(status_code=204)
+
+    @app.post("/api/invitations/accept", response_model=ReviewMemberInfo)
+    def accept_invitation(
+        payload: AcceptInvitationPayload,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewMemberInfo:
+        return auth.accept_review_invitation(payload.token, user.id)
 
     @app.patch(
         "/api/reviews/{review_id}/members/{target_user_id}",

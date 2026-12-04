@@ -175,6 +175,7 @@ class UserPublic(BaseModel):
     display_name: str
     is_system_agent: bool = False
     is_local_owner: bool = False
+    email_verified: bool = False
     created_at: str
 
 
@@ -1298,3 +1299,68 @@ class ReviewBackupSummary(BaseModel):
     decisions_restored: int
     extractions_restored: int
     pdfs_restored: int
+
+
+# -----------------------------------------------------------------------------
+# User Profile, Password Change, Email Verification & Invitations (Subtask 12)
+# -----------------------------------------------------------------------------
+
+
+class UserProfileUpdateRequest(BaseModel):
+    """Update profile fields (display_name and/or username) without changing email."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    username: str | None = Field(default=None, min_length=2, max_length=64)
+
+    @field_validator("display_name")
+    @classmethod
+    def _clean_display(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name cannot be empty.")
+        return cleaned
+
+    @field_validator("username")
+    @classmethod
+    def _clean_username(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Username cannot be empty.")
+        if cleaned.lower().startswith("agent:"):
+            raise ValueError("Prefix 'agent:' is reserved for system AI reviewers.")
+        if any(ch.isspace() for ch in cleaned):
+            raise ValueError("Username cannot contain whitespace.")
+        return cleaned
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
+class ReviewInvitationInfo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    email: str
+    role: ReviewRole
+    status: Literal["pending", "accepted", "revoked"]
+    invited_by: str
+    expires_at: str
+    created_at: str
+
+
+class InviteMemberResult(BaseModel):
+    """Outcome of inviting a colleague by username or email."""
+
+    model_config = ConfigDict(frozen=True)
+
+    outcome: Literal["member_added", "invitation_sent"]
+    member: ReviewMemberInfo | None = None
+    invitation: ReviewInvitationInfo | None = None
+    email_dispatched: bool = False

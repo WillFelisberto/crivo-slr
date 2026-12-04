@@ -6,7 +6,9 @@ import {
   LogOut,
   Moon,
   Sun,
+  User as UserIcon,
 } from 'lucide-react';
+import { AccountModal } from './components/AccountModal';
 import { AuditLogTab } from './components/AuditLogTab';
 import { AuthScreen } from './components/AuthScreen';
 import { ConflictsTab } from './components/ConflictsTab';
@@ -40,6 +42,10 @@ export const App: React.FC = () => {
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('protocol');
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [inviteToken, setInviteToken] = useState<string | null>(null);
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
+  const [globalBanner, setGlobalBanner] = useState<string | null>(null);
 
   const t = DICTIONARIES[locale];
 
@@ -70,11 +76,43 @@ export const App: React.FC = () => {
 
     (async () => {
       try {
+        const params = new URLSearchParams(window.location.search);
+        const vToken = params.get('verify_token');
+        const iToken = params.get('invite_token');
+        const iEmail = params.get('email');
+
+        if (vToken) {
+          try {
+            const verifiedUser = await transport.verifyEmail(vToken);
+            setGlobalBanner(DICTIONARIES[locale].accountVerificationSuccess);
+            setUser((prev) => (prev && prev.id === verifiedUser.id ? verifiedUser : prev));
+          } catch {
+            // ignore invalid/expired token on boot
+          }
+          params.delete('verify_token');
+          const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+        }
+
         const sessionUser = await transport.getSessionUser();
         setSurfaceMode(transport.getMode());
         if (sessionUser) {
+          if (iToken) {
+            try {
+              await transport.acceptInvitation(iToken);
+            } catch {
+              // ignore if email mismatch or already accepted
+            }
+            params.delete('invite_token');
+            params.delete('email');
+            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          }
           setUser(sessionUser);
           await loadReviews();
+        } else if (iToken) {
+          setInviteToken(iToken);
+          if (iEmail) setInviteEmail(iEmail);
         }
       } finally {
         setBooting(false);
@@ -116,6 +154,8 @@ export const App: React.FC = () => {
         theme={theme}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onAuthenticated={(u) => void handleAuthenticated(u)}
+        inviteToken={inviteToken}
+        inviteEmail={inviteEmail}
       />
     );
   }
@@ -167,7 +207,21 @@ export const App: React.FC = () => {
           <span className="hidden sm:inline-block rounded-md bg-[var(--crivo-bg-tertiary)] px-2 py-1 text-[11px] font-mono text-[var(--crivo-text-secondary)]">
             {surfaceMode === 'mcp' ? t.surfaceMcp : t.surfaceWeb}
           </span>
-          <span className="text-xs font-medium px-2">@{user.username}</span>
+          <button
+            type="button"
+            onClick={() => setAccountOpen(true)}
+            title={t.accountTitle}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs font-medium hover:border-emerald-500 transition-colors cursor-pointer"
+          >
+            <UserIcon className="w-3.5 h-3.5 text-emerald-500" />
+            <span>@{user.username}</span>
+            {!user.email_verified && (
+              <span
+                className="w-2 h-2 rounded-full bg-amber-400"
+                title={t.accountUnverifiedBadge}
+              />
+            )}
+          </button>
 
           <button
             type="button"
@@ -205,6 +259,18 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Area */}
+      {globalBanner && (
+        <div className="bg-emerald-500/15 border-b border-emerald-500/40 px-4 py-2 text-xs text-emerald-500 flex items-center justify-between">
+          <span>{globalBanner}</span>
+          <button
+            type="button"
+            onClick={() => setGlobalBanner(null)}
+            className="font-semibold hover:underline cursor-pointer"
+          >
+            {t.close}
+          </button>
+        </div>
+      )}
       {!activeReview ? (
         <main className="flex-1">
           <ReviewDashboard
@@ -239,6 +305,7 @@ export const App: React.FC = () => {
             {activeTab === 'protocol' && (
               <ProtocolTab
                 t={t}
+                locale={locale}
                 review={activeReview}
                 onUpdated={(updated) => setActiveReview(updated)}
               />
@@ -280,6 +347,17 @@ export const App: React.FC = () => {
             )}
           </main>
         </div>
+      )}
+
+      {accountOpen && user && (
+        <AccountModal
+          t={t}
+          locale={locale}
+          surfaceMode={surfaceMode}
+          user={user}
+          onUserUpdated={(updated) => setUser(updated)}
+          onClose={() => setAccountOpen(false)}
+        />
       )}
     </div>
   );
