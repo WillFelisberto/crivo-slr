@@ -24,7 +24,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Estação principal com 15+ facetas, alternância Horizontal/Vertical, *Bulk Select*, *Highlights ON/OFF* (Verde/Vermelho + PICO colorido), atalhos + modal `?` + *auto-scroll*, *Compute Ratings*, leitor PDF com *Click-to-Evidence* e botões `app.sendMessage` para o Antigravity.
 - [x] **Subtask 9 (Issue #9) — Extração/Qualidade na UI, Central de Conflitos/Desempate, PRISMA 2020 SVG/PNG & PRISMA-S**
   - Formulários dinâmicos (incluindo NOS) lado a lado com PDF (*Click-to-Evidence*), Central de Conflitos com 3º revisor e *"Debater no Chat"* (`updateModelContext`), PRISMA 2020 em `.svg`/`.png` (com ramo *Snowballing*) e exportação completa (`.csv`, `.ris`, `.bib`, `.md`, Matriz e PRISMA-S).
-- [ ] **Subtask 10 (Issue #10) — Bundle MCP App (`singlefile`), Docker & Validação Ponta a Ponta**
+- [x] **Subtask 10 (Issue #10) — Bundle MCP App (`singlefile`), Docker & Validação Ponta a Ponta**
   - Build unificado `ui://crivo/app.html` para o painel lateral do Antigravity, `Dockerfile` + `docker-compose.yml` e validação completa com revisão real de demonstração.
-- [ ] **Subtask 11 (Issue #12) — Pipeline CI/CD no GitHub Actions**
+- [x] **Subtask 11 (Issue #12) — Pipeline CI/CD no GitHub Actions**
   - Workflow `.github/workflows/ci.yml` executando `uv run pytest`, `tsc -b`, `npm run build` e build `singlefile` automaticamente + badge no `README.md`.

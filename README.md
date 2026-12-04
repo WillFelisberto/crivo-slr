@@ -1,45 +1,68 @@
 # Crivo (`crivo-slr`)
 
+[![CI](https://github.com/WillFelisberto/crivo-slr/actions/workflows/ci.yml/badge.svg)](https://github.com/WillFelisberto/crivo-slr/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](./LICENSE)
+
 > **Open-Source Systematic Literature Review (SLR) & Scoping Review Platform — Rayyan-inspired, Multi-User, and MCP-Native for Human + AI Collaboration.**
 >
 > *Plataforma open-source para Revisão Sistemática da Literatura (RSL) e Revisão de Escopo — inspirada no Rayyan, multiusuário e nativa em MCP para colaboração rigorosa Humano + IA.*
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-emerald.svg)](./LICENSE)
-
 ---
 
-## Visão Geral / Overview
+## Principais Funcionalidades / Key Features
 
-**Crivo** reúne a velocidade de triagem consagrada pelo **Rayyan** (incluindo recursos avançados de texto completo, destaques PICO, *Compute Ratings* por Machine Learning local e extração estruturada) com suporte nativo ao **Model Context Protocol (MCP)** e **MCP Apps** para integração direta com agentes como o **Google Antigravity**.
-
-### Principais Funcionalidades / Key Features
-
-- **Multidisciplinar (Saúde & Computação):** suporte a protocolos **PICO**, **PICOC**, **PECO**, **SPIDER**, Questões de Pesquisa (`RQ1..RQn`), Critérios de Inclusão (`CI`) e Exclusão (`CE`).
-- **Multiusuário & Equipes (JWT + Docker):** papéis granulares (`Owner`, `Collaborator`, `Reviewer`, `Viewer`) para revisões colaborativas + sessão automática local quando aberto no painel do Antigravity.
-- **Importação Multi-Formato & Busca Direta:** `.ris`, `.bib` (BibTeX), `.enw` (EndNote), `.nbib` (PubMed/MEDLINE), `.csv` e injeção direta de buscas via MCP + *Snowballing* (OpenAlex).
-- **Desduplicação Sistemática:** detecção exata (`DOI`/`PMID`) + *fuzzy matching* (`rapidfuzz`) com *Auto-Resolver* e comparação lado a lado.
+- **Multidisciplinar (Saúde & Computação):** suporte a protocolos **PICO**, **PICOC**, **PECO**, **SPIDER** e **FREE**, Questões de Pesquisa (`RQ1..RQn`), Critérios de Inclusão (`CI`) e Exclusão (`CE`), Quórum configurável (`required_reviewers`) e **Amostra Piloto de Calibração**.
+- **Multiusuário & Sessão Híbrida:** Login/Registro completo via **JWT (`bcrypt` + `PyJWT`)** com papéis (`Owner`, `Collaborator`, `Reviewer`, `Viewer`) no navegador/Docker + sessão automática na conta `Owner` local dentro do **Painel Lateral do Antigravity (`ui://crivo/app.html`)**.
+- **Importação Multi-Formato & Snowballing:** `.ris`, `.bib`, `.enw`, `.nbib`, `.csv`/`.tsv`, **`.xml` (PubMed & EndNote)**, injeção direta via MCP e **Snowballing (*backward*/*forward*) via OpenAlex**.
+- **Desduplicação Sistemática:** detecção exata (`DOI`/`PMID`/`arXiv`) + *fuzzy matching* (`rapidfuzz`) com *Auto-Resolver* ($\ge 98\%$), enriquecimento automático do registro sobrevivente e comparador lado a lado.
 - **Workbench Fiel ao Rayyan:**
-  - **15+ facetas dinâmicas** na barra lateral esquerda.
-  - **Layout alternável** (*Split Horizontal* clássico ou *Split Vertical* em 3 colunas).
-  - **Highlights ON/OFF:** palavras-chave de inclusão (verde), exclusão (vermelho) e entidades **PICO/PICOC** coloridas.
-  - **Atalhos rápidos de teclado** (`I`, `E`, `M`, `J`/`K`, `1–9`, `L`, `N`, `H`).
-- **Modo Cego Real (*True Blind Mode*):** isolamento estrito entre revisores humanos e o revisor IA (`agent:antigravity`), evitando viés de ancoragem e permitindo o cálculo real do **Kappa de Cohen ($\kappa$)**.
-- **`Compute Ratings` (1–5★) 100% Local:** ranqueamento preditivo gratuito com `TF-IDF + Regressão Logística` aprendendo com seus primeiros votos.
-- **Texto Completo (PDF), Extração & Qualidade:** upload em lote, busca automática de PDFs *Open Access* (Unpaywall/OpenAlex/EuropePMC/arXiv), leitor PDF lado a lado e formulários dinâmicos (templates **Kitchenham** e **RoB 2**).
-- **PRISMA 2020 & Exportações:** diagrama PRISMA 2020 interativo em SVG + exportações completas em `.csv`, `.ris`, `.bib` e `.md`.
-- **Bilíngue:** interface completa em **Português (PT-BR)** e **Inglês (EN)**.
+  - **15+ facetas dinâmicas** retráteis + filtro de Amostra Piloto.
+  - **Layout alternável** (*Split Horizontal* $\leftrightarrow$ *Split Vertical* em 3 colunas) + seleção em lote (*Bulk Select*).
+  - **Highlights `ON/OFF`:** inclusão (verde), exclusão (vermelho) e entidades **PICO/PICOC** coloridas.
+  - **Atalhos rápidos de teclado:** `I`, `E`, `M`, `J`/`K`, `1–9`, `L`, `N`, `H`, `Espaço` (*auto-advance*) e `?` (modal de atalhos).
+- **Modo Cego Real (*True Blind Mode*):** isolamento estrito entre revisores humanos e `agent:antigravity`, liberando conflitos, desempate por maioria e **Kappa de Cohen ($\kappa$ + Landis & Koch)** apenas ao desligar `Blind Mode`.
+- **`Compute Ratings` (0.5–5.0★) 100% Local:** ranqueamento preditivo gratuito via `TF-IDF + Regressão Logística`.
+- **Texto Completo (PDF), Extração & Qualidade:** upload individual e em lote com *Auto-Pareamento* (*Bulk PDF Match*), busca gratuita *Open Access* (arXiv, Unpaywall, OpenAlex, Europe PMC), leitor PDF com **Click-to-Evidence** e 4 templates (**Matriz RSL**, **Kitchenham QA**, **Cochrane RoB 2** e **Newcastle-Ottawa NOS**).
+- **PRISMA 2020, PRISMA-S & Backup Portátil:** diagrama PRISMA 2020 interativo em SVG/PNG (com ramo *Citation Searching*), Apêndice **PRISMA-S** (`.md`/`.csv`), exportações `.csv`/`.ris`/`.bib`/Matriz, *Audit Log* e Backup/Restore (`.zip`/`.crivo.json`).
+- **Bilíngue:** interface completa em **PT-BR** e **EN** com tema Claro/Escuro.
 
 ---
 
-## Arquitetura do Repositório / Project Structure
+## Como Executar / Quick Start
 
-```text
-crivo-slr/
-├── backend/        # Python (uv): FastAPI REST + FastMCP Server + SQLite WAL + ML/Parsers/PDF
-├── frontend/       # React + TypeScript + Vite + Tailwind + @modelcontextprotocol/ext-apps
-├── plugin/         # Antigravity Plugin manifest (plugin.json, mcp_config.json, SKILL.md)
-├── ROADMAP.md      # Plano de entregas em 10 Subtasks incrementais
-└── LICENSE         # MIT
+### 1. Desenvolvimento Local (Python `uv` + Node/Vite)
+
+```bash
+# Backend (FastAPI + SQLite WAL + FastMCP)
+uv sync --directory backend
+uv run --directory backend pytest -v
+
+# Frontend Web + Bundle MCP App (singlefile)
+npm --prefix frontend ci
+npm --prefix frontend run build
+npm --prefix frontend run build:mcp
+
+# Subir servidor local (http://127.0.0.1:8000)
+uv run --directory backend python -m crivo.api --host 127.0.0.1 --port 8000
 ```
 
-Veja o plano detalhado de entregas em [ROADMAP.md](./ROADMAP.md).
+Credenciais padrão locais: usuário `owner` / senha `crivo-local-owner` (configurável via `.env`).
+
+### 2. Deploy em Equipe via Docker
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Acesse `http://localhost:8000`. Os dados SQLite WAL e PDFs ficam persistidos no volume `crivo_data`.
+
+### 3. Plugin Antigravity (MCP + MCP App)
+
+Os manifestos do plugin ficam em [`plugin/`](./plugin/) (`plugin.json`, `mcp_config.json`, `assets/logo.svg` e `skills/crivo-reviewer/SKILL.md`). No Windows, copie `plugin/` para `~/.gemini/config/plugins/crivo-slr/` e utilize `open_crivo` para abrir o painel interativo no Antigravity.
+
+---
+
+## Licença / License
+
+Distribuído sob a licença **MIT**. Veja [LICENSE](./LICENSE).

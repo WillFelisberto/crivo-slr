@@ -1,0 +1,21 @@
+services:
+  crivo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: crivo-slr
+    ports:
+      - "8000:8000"
+    environment:
+      CRIVO_DATA_DIR: /data
+      CRIVO_JWT_SECRET: ${CRIVO_JWT_SECRET:-change-this-to-a-long-random-32-byte-secret}
+      CRIVO_OWNER_USERNAME: ${CRIVO_OWNER_USERNAME:-owner}
+      CRIVO_OWNER_PASSWORD: ${CRIVO_OWNER_PASSWORD:-crivo-local-owner}
+      CRIVO_OWNER_EMAIL: ${CRIVO_OWNER_EMAIL:-owner@crivo.local}
+      CRIVO_CORS_ORIGINS: ${CRIVO_CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    volumes:
+      - crivo_data:/data
+    restart: unless-stopped
+
+volumes:
+  crivo_data:
