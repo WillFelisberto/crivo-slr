@@ -4,19 +4,28 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import type {
+  ArticleExtractionsView,
   ArticleFullTextResponse,
+  ArticleRecord,
   ArticleScreeningView,
   AuditLogEntry,
   AuthTokenResponse,
   BulkPdfUploadReport,
   CalibrationSampleReport,
   ComputeRatingsReport,
+  ConflictItem,
   DecisionValue,
   DeduplicationReport,
   DuplicatePairItem,
   EvidenceLocationMatch,
+  ExtractionRecord,
+  ExtractionSchemaRecord,
+  ExtractionTemplateId,
   ImportBatchResult,
+  InterRaterStatsResponse,
   OpenAccessFetchReport,
+  PrismaFlowReport,
+  PrismaSAppendix,
   ProtocolFramework,
   ReviewBackupSummary,
   ReviewCreatePayload,
@@ -736,6 +745,234 @@ class TransportClient {
     if (!resp.ok) return null;
     const blob = await resp.blob();
     return URL.createObjectURL(blob);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Extraction, Conflicts, Kappa, PRISMA 2020 & PRISMA-S (Subtask 9)
+  // ---------------------------------------------------------------------------
+
+  public async getExtractionSchema(
+    reviewId: string
+  ): Promise<ExtractionSchemaRecord | null> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_extraction_schema', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/extraction/schema`);
+  }
+
+  public async applyExtractionTemplates(
+    reviewId: string,
+    templates: ExtractionTemplateId[],
+    appendToExisting = false
+  ): Promise<ExtractionSchemaRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_apply_extraction_templates', {
+        review_id: reviewId,
+        templates,
+        append_to_existing: appendToExisting,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/extraction/templates`, {
+      method: 'POST',
+      body: JSON.stringify({ templates, append_to_existing: appendToExisting }),
+    });
+  }
+
+  public async getArticleExtractions(
+    reviewId: string,
+    articleId: string
+  ): Promise<ArticleExtractionsView> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_article_extractions', {
+        review_id: reviewId,
+        article_id: articleId,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/extractions`
+    );
+  }
+
+  public async submitExtraction(
+    reviewId: string,
+    articleId: string,
+    values: Record<string, unknown>
+  ): Promise<ExtractionRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_submit_extraction', {
+        review_id: reviewId,
+        article_id: articleId,
+        values,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/extractions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ values }),
+      }
+    );
+  }
+
+  public async saveConsensusExtraction(
+    reviewId: string,
+    articleId: string,
+    values: Record<string, unknown>
+  ): Promise<ExtractionRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_save_consensus_extraction', {
+        review_id: reviewId,
+        article_id: articleId,
+        values,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/extractions/consensus`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ values }),
+      }
+    );
+  }
+
+  public async exportExtractionMatrixText(
+    reviewId: string,
+    exportFormat: 'csv' | 'json',
+    consensusOnly = false
+  ): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>(
+        'app_export_extraction_matrix',
+        {
+          review_id: reviewId,
+          export_format: exportFormat,
+          consensus_only: consensusOnly,
+        }
+      );
+      return res.content;
+    }
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/extraction/export?export_format=${exportFormat}&consensus_only=${consensusOnly}`,
+      { headers }
+    );
+    if (!resp.ok) throw new Error(`Export failed (HTTP ${resp.status}).`);
+    return await resp.text();
+  }
+
+  public async getConflicts(
+    reviewId: string,
+    stage: ScreeningStage = 'tiab'
+  ): Promise<ConflictItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_conflicts', { review_id: reviewId, stage });
+    }
+    return this.http(`/api/reviews/${reviewId}/conflicts?stage=${stage}`);
+  }
+
+  public async getInterRaterStats(
+    reviewId: string,
+    stage: ScreeningStage = 'tiab',
+    pilotOnly = false
+  ): Promise<InterRaterStatsResponse> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_inter_rater_stats', {
+        review_id: reviewId,
+        stage,
+        pilot_only: pilotOnly,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/stats/inter-rater?stage=${stage}&pilot_only=${pilotOnly}`
+    );
+  }
+
+  public async resolveConflict(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage,
+    decision: 'include' | 'exclude' | 'maybe',
+    exclusionReason?: string | null
+  ): Promise<ArticleRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_resolve_conflict', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+        decision,
+        exclusion_reason: exclusionReason ?? null,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/conflicts/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({
+        article_id: articleId,
+        stage,
+        decision,
+        exclusion_reason: exclusionReason ?? null,
+      }),
+    });
+  }
+
+  public async tieBreakConflict(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage,
+    exclusionReason?: string | null
+  ): Promise<ArticleRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_tie_break_conflict', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+        exclusion_reason: exclusionReason ?? null,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/conflicts/tie-break`, {
+      method: 'POST',
+      body: JSON.stringify({
+        article_id: articleId,
+        stage,
+        exclusion_reason: exclusionReason ?? null,
+      }),
+    });
+  }
+
+  public async getPrismaReport(reviewId: string): Promise<PrismaFlowReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_prisma', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/prisma`);
+  }
+
+  public async getPrismaSAppendix(reviewId: string): Promise<PrismaSAppendix> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_prisma_s', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/prisma-s`);
+  }
+
+  public async exportArticlesText(
+    reviewId: string,
+    exportFormat: 'ris' | 'bib' | 'csv'
+  ): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>('app_export_articles', {
+        review_id: reviewId,
+        export_format: exportFormat,
+      });
+      return res.content;
+    }
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(`/api/reviews/${reviewId}/export/${exportFormat}`, {
+      headers,
+    });
+    if (!resp.ok) throw new Error(`Export failed (HTTP ${resp.status}).`);
+    return await resp.text();
   }
 }
 

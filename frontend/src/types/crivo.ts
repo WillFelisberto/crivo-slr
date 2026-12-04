@@ -373,3 +373,147 @@ export interface OpenAccessFetchReport {
   already_uploaded_count: number;
   not_found_count: number;
 }
+
+export type ExtractionFieldType =
+  | 'text'
+  | 'textarea'
+  | 'number'
+  | 'select'
+  | 'multi_select'
+  | 'boolean';
+
+export type ExtractionSectionType = 'extraction' | 'quality';
+export type ExtractionTemplateId =
+  | 'slr_matrix'
+  | 'kitchenham_qa'
+  | 'cochrane_rob2'
+  | 'newcastle_ottawa';
+
+export interface ExtractionFieldDef {
+  id: string;
+  label: string;
+  section: ExtractionSectionType;
+  field_type: ExtractionFieldType;
+  description: string;
+  required: boolean;
+  options: string[];
+  option_scores: Record<string, number>;
+}
+
+export interface ExtractionSchemaRecord {
+  id: string;
+  review_id: string;
+  version: number;
+  fields: ExtractionFieldDef[];
+  max_quality_score: number;
+  updated_at: string;
+}
+
+export interface ExtractionFieldValue {
+  value: unknown;
+  evidence_quote: string;
+  evidence_page: number | null;
+  notes: string;
+}
+
+export interface ExtractionRecord {
+  id: string;
+  article_id: string;
+  review_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  is_system_agent: boolean;
+  is_consensus: boolean;
+  values: Record<string, ExtractionFieldValue>;
+  quality_total_score: number | null;
+  updated_at: string;
+}
+
+export interface ArticleExtractionsView {
+  article_id: string;
+  review_id: string;
+  blind_mode: boolean;
+  schema_def: ExtractionSchemaRecord | null;
+  my_extraction: ExtractionRecord | null;
+  peer_extractions: ExtractionRecord[];
+  consensus_extraction: ExtractionRecord | null;
+}
+
+export interface ConflictItem {
+  article: ArticleRecord;
+  stage: ScreeningStage;
+  conflict_type: 'hard_conflict' | 'maybe_conflict';
+  decisions: ScreeningDecisionRecord[];
+}
+
+export interface ReviewerPairAgreement {
+  reviewer_a_id: string;
+  reviewer_a_name: string;
+  reviewer_b_id: string;
+  reviewer_b_name: string;
+  stage: ScreeningStage;
+  overlapping_articles: number;
+  agreements_count: number;
+  conflicts_count: number;
+  percent_agreement: number;
+  cohens_kappa: number;
+  binary_kappa: number | null;
+  landis_koch_interpretation: string;
+  confusion_matrix: Record<string, Record<string, number>>;
+}
+
+export interface InterRaterStatsResponse {
+  review_id: string;
+  stage: ScreeningStage;
+  total_conflicts_open: number;
+  pairs: ReviewerPairAgreement[];
+}
+
+export interface PrismaSourceCount {
+  source_name: string;
+  source_type: BatchSourceType;
+  batches_count: number;
+  records_identified: number;
+}
+
+export interface PrismaFlowReport {
+  review_id: string;
+  review_title: string;
+  records_by_source: PrismaSourceCount[];
+  total_identified: number;
+  database_identified: number;
+  other_methods_identified: number;
+  duplicates_removed: number;
+  records_screened: number;
+  records_excluded_tiab: number;
+  records_pending_tiab: number;
+  reports_sought_for_retrieval: number;
+  reports_not_retrieved: number;
+  reports_assessed_for_eligibility: number;
+  reports_excluded_fulltext_total: number;
+  reports_excluded_fulltext_by_reason: Record<string, number>;
+  studies_included: number;
+  markdown: string;
+}
+
+export interface PrismaSRow {
+  batch_id: string;
+  source_name: string;
+  source_type: BatchSourceType;
+  search_query: string;
+  file_format: string;
+  filename: string;
+  records_imported: number;
+  search_date: string;
+}
+
+export interface PrismaSAppendix {
+  review_id: string;
+  review_title: string;
+  total_searches: number;
+  total_records_retrieved: number;
+  rows: PrismaSRow[];
+  markdown: string;
+  csv_text: string;
+}

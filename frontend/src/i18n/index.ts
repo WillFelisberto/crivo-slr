@@ -154,6 +154,36 @@ export interface Dictionary {
   wbFacetsTitle: string;
   wbClearFilters: string;
   wbNoArticles: string;
+  // Extraction, Conflicts & PRISMA (Subtask 9)
+  extTitle: string;
+  extTemplatesTitle: string;
+  extAppendCheck: string;
+  extApplyTemplate: string;
+  extNoSchema: string;
+  extQualityScore: string;
+  extSaveMine: string;
+  extSaveConsensus: string;
+  extPeersTitle: string;
+  extExportCsv: string;
+  extExportJson: string;
+  extAskAgent: string;
+  extNoStudies: string;
+  confBlindWarning: string;
+  confUnblindNow: string;
+  confPilotOnly: string;
+  confKappaTitle: string;
+  confNoPairs: string;
+  confOpenTitle: string;
+  confEmpty: string;
+  confTieBreak: string;
+  confDiscussChat: string;
+  confAskAgentTieBreak: string;
+  prismaTitle: string;
+  prismaDownloadSvg: string;
+  prismaDownloadPng: string;
+  prismaDownloadMd: string;
+  prismaExportsTitle: string;
+  prismaSTitle: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -302,6 +332,35 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbFacetsTitle: 'Facetas (15+)',
     wbClearFilters: 'Limpar Filtros',
     wbNoArticles: 'Nenhum artigo corresponde aos filtros selecionados.',
+    extTitle: 'Extração de Dados & Avaliação de Qualidade',
+    extTemplatesTitle: 'Templates Prontos (1 Clique)',
+    extAppendCheck: 'Mesclar aos campos atuais',
+    extApplyTemplate: 'Aplicar Template',
+    extNoSchema: 'Nenhum formulário definido ainda. Escolha um template acima para começar.',
+    extQualityScore: 'Pontuação de Qualidade',
+    extSaveMine: 'Salvar Minha Extração',
+    extSaveConsensus: 'Consolidar Consenso',
+    extPeersTitle: 'Extrações dos Colegas & IA (Blind OFF)',
+    extExportCsv: 'Exportar Matriz (.CSV)',
+    extExportJson: 'Exportar Matriz (.JSON)',
+    extAskAgent: 'Pedir Extração ao Antigravity',
+    extNoStudies: 'Nenhum artigo em etapa Full-Text ou Incluído ainda.',
+    confBlindWarning: 'O Modo Cego (Blind Mode) está ATIVADO. Desative o Modo Cego para visualizar conflitos e calcular o Kappa de Cohen.',
+    confUnblindNow: 'Desligar Modo Cego Agora',
+    confPilotOnly: 'Apenas Amostra Piloto',
+    confKappaTitle: 'Concordância Inter-Revisores (Kappa de Cohen)',
+    confNoPairs: 'Ainda não há artigos avaliados por 2+ revisores nesta etapa.',
+    confOpenTitle: 'Conflitos Abertos para Resolução',
+    confEmpty: 'Nenhum conflito aberto nesta etapa!',
+    confTieBreak: 'Desempate por Maioria (3º Revisor)',
+    confDiscussChat: 'Debater no Chat',
+    confAskAgentTieBreak: 'Pedir Análise ao Antigravity',
+    prismaTitle: 'Diagrama PRISMA 2020 Vivo (Databases + Citation Searching)',
+    prismaDownloadSvg: 'Baixar .SVG',
+    prismaDownloadPng: 'Baixar .PNG (Alta Res.)',
+    prismaDownloadMd: 'Baixar PRISMA .MD',
+    prismaExportsTitle: 'Central de Exportações Científicas',
+    prismaSTitle: 'Apêndice PRISMA-S (Estratégias de Busca)',
   },
   en: {
     appName: 'Crivo',
@@ -448,5 +507,34 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbFacetsTitle: 'Facets (15+)',
     wbClearFilters: 'Clear Filters',
     wbNoArticles: 'No articles match the active filters.',
+    extTitle: 'Data Extraction & Quality Assessment',
+    extTemplatesTitle: '1-Click Built-in Templates',
+    extAppendCheck: 'Merge with existing fields',
+    extApplyTemplate: 'Apply Template',
+    extNoSchema: 'No extraction form configured yet. Pick a template above to start.',
+    extQualityScore: 'Quality Score',
+    extSaveMine: 'Save My Extraction',
+    extSaveConsensus: 'Save Consensus',
+    extPeersTitle: 'Peer & AI Extractions (Blind OFF)',
+    extExportCsv: 'Export Matrix (.CSV)',
+    extExportJson: 'Export Matrix (.JSON)',
+    extAskAgent: 'Ask Antigravity to Extract',
+    extNoStudies: 'No studies in Full-Text or Included stage yet.',
+    confBlindWarning: 'True Blind Mode is ON. Turn Blind Mode OFF to inspect conflicts and compute Cohen\'s Kappa.',
+    confUnblindNow: 'Turn Blind Mode OFF',
+    confPilotOnly: 'Pilot Sample Only',
+    confKappaTitle: 'Inter-Rater Agreement (Cohen\'s Kappa)',
+    confNoPairs: 'No articles jointly screened by 2+ reviewers in this stage yet.',
+    confOpenTitle: 'Open Disagreements',
+    confEmpty: 'No open conflicts in this stage!',
+    confTieBreak: 'Resolve by Majority (3rd Reviewer)',
+    confDiscussChat: 'Discuss in Chat',
+    confAskAgentTieBreak: 'Ask Antigravity to Analyze',
+    prismaTitle: 'Live PRISMA 2020 Flow Diagram (Databases + Citation Searching)',
+    prismaDownloadSvg: 'Download .SVG',
+    prismaDownloadPng: 'Download .PNG (Hi-Res)',
+    prismaDownloadMd: 'Download PRISMA .MD',
+    prismaExportsTitle: 'Scientific Exports Hub',
+    prismaSTitle: 'PRISMA-S Search Strategy Appendix',
   },
 };

@@ -9,7 +9,10 @@ import {
 } from 'lucide-react';
 import { AuditLogTab } from './components/AuditLogTab';
 import { AuthScreen } from './components/AuthScreen';
+import { ConflictsTab } from './components/ConflictsTab';
+import { ExtractionTab } from './components/ExtractionTab';
 import { ImportDedupTab } from './components/ImportDedupTab';
+import { PrismaExportTab } from './components/PrismaExportTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
 import { WorkbenchTab } from './components/WorkbenchTab';
@@ -254,18 +257,26 @@ export const App: React.FC = () => {
                 surfaceMode={surfaceMode}
               />
             )}
+            {activeTab === 'extraction' && (
+              <ExtractionTab
+                t={t}
+                review={activeReview}
+                surfaceMode={surfaceMode}
+              />
+            )}
+            {activeTab === 'conflicts' && (
+              <ConflictsTab
+                t={t}
+                review={activeReview}
+                surfaceMode={surfaceMode}
+                onReviewUpdated={(updated) => setActiveReview(updated)}
+              />
+            )}
+            {activeTab === 'prisma' && (
+              <PrismaExportTab t={t} review={activeReview} />
+            )}
             {activeTab === 'audit' && (
               <AuditLogTab t={t} reviewId={activeReview.id} />
-            )}
-            {(activeTab === 'extraction' ||
-              activeTab === 'conflicts' ||
-              activeTab === 'prisma') && (
-              <div className="rounded-xl border border-dashed border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-10 text-center space-y-2">
-                <h3 className="font-semibold text-base">{t.comingSoonTitle}</h3>
-                <p className="text-xs text-[var(--crivo-text-secondary)]">
-                  {t.comingSoonDesc}
-                </p>
-              </div>
             )}
           </main>
         </div>
