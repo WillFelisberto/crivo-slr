@@ -40,8 +40,8 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 15 (Issue #17) — Pipeline explícito de Full Text Screening e transições entre etapas** (P0)
   - Tabela `article_stage_memberships` com inscrição explícita de artigos por etapa (tiab/fulltext); `enroll_articles_in_stage`, `remove_article_from_stage`, `get_active_stage_memberships`, `is_article_eligible_for_stage_vote`; validação de elegibilidade antes de voto Full Text; Blind Mode preservado; filtros de Workbench e fila paginada respeitam membros ativos da etapa.
 
-- [ ] **Subtask 16 (Issue #18) — PRISMA 2020 com estados reais de recuperação, avaliação e inclusão** (P0)
-  - Estados explícitos de procura, recuperação e avaliação; contagens PRISMA reconciliadas com histórico real.
+- [x] **Subtask 16 (Issue #18) — PRISMA 2020 com estados reais de recuperação, avaliação e inclusão** (P0)
+  - Estados explícitos `not_sought/sought/retrieved/not_retrieved/assessed/excluded/included`; sought=membership fulltext; retrieved=PDF ou confirmação; assessed=decisão Full Text registrada; `article_study_links` agrupa múltiplos reports por study; `fulltext_status` independente de `pdf_status`; validação de equações + `reconciliation_errors`; `mark_pdf_retrieval_status` sincroniza fulltext_status.
 
 - [ ] **Subtask 17 (Issue #19) — Desduplicação segura: preservar decisões, PDFs, extrações e permitir restauração** (P0)
   - Merge consolidando decisões, extrações e customizações; recuperação de duplicata excluída; preservação de trabalho já feito.

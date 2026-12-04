@@ -583,7 +583,17 @@ def compute_workbench_facets(
 
 
 def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
-    """Compute official PRISMA 2020 flow counts and render an export-ready Markdown report."""
+    """Compute official PRISMA 2020 flow counts from auditable states.
+
+    Estados explícitos e independentes (não reutiliza pdf_status como estado metodológico):
+    - sought: artigo encaminhado para Full Text (membership ativa em fulltext)
+    - retrieved: PDF anexado ou confirmação manual de acesso ao texto completo
+    - assessed: decisão de elegibilidade Full Text efetivamente registrada
+    - not_retrieved: artigo procurado mas não recuperado
+
+    Separa record / report / study: agrupa múltiplos reports por study
+    (article_study_links) sem perder IDs dos registros.
+    """
     with db.connect() as conn:
         rev_row = conn.execute(
             "SELECT title FROM reviews WHERE id = ?", (review_id,)
@@ -607,6 +617,50 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
 
         art_rows = conn.execute(
             "SELECT * FROM articles WHERE review_id = ?",
+            (review_id,),
+        ).fetchall()
+
+        # Full Text membership ativa (sought)
+        sought_rows = conn.execute(
+            """
+            SELECT a.* FROM articles a
+            JOIN article_stage_memberships asm ON asm.article_id = a.id
+            WHERE a.review_id = ?
+              AND asm.stage = 'fulltext' AND asm.status = 'active'
+              AND a.dedup_status != 'resolved_duplicate'
+            """,
+            (review_id,),
+        ).fetchall()
+        sought_article_ids = {str(r["id"]) for r in sought_rows}
+
+        # PDFs anexados (retrieved)
+        pdf_article_ids = {
+            str(r["article_id"])
+            for r in conn.execute(
+                """
+                SELECT article_id FROM article_pdfs WHERE article_id IN (
+                    SELECT id FROM articles WHERE review_id = ?
+                )
+                """,
+                (review_id,),
+            ).fetchall()
+        }
+
+        # Decisões Full Text (assessed)
+        fulltext_decisions = conn.execute(
+            """
+            SELECT article_id, user_id, decision, exclusion_reason
+            FROM screening_decisions
+            WHERE review_id = ? AND stage = 'fulltext'
+              AND article_id IN (SELECT id FROM articles WHERE review_id = ?)
+            """,
+            (review_id, review_id),
+        ).fetchall()
+        assessed_article_ids = {str(r["article_id"]) for r in fulltext_decisions}
+
+        # Study links (multiple reports per study)
+        study_rows = conn.execute(
+            "SELECT study_id, article_id FROM article_study_links WHERE review_id = ?",
             (review_id,),
         ).fetchall()
 
@@ -641,43 +695,85 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         1
         for r in active
         if r["consensus_tiab"] == "exclude"
-        or (r["stage"] == "excluded" and r["consensus_fulltext"] == "undecided")
+        or (r["stage"] == "excluded" and r["consensus_fulltext"] == "undecided"
+            and str(r["id"]) not in sought_article_ids)
     )
-    sought_rows = [
-        r
-        for r in active
-        if r["stage"] in ("fulltext", "included")
-        or r["consensus_tiab"] == "include"
-        or r["consensus_fulltext"] in ("include", "exclude")
-    ]
-    reports_sought = len(sought_rows)
+    reports_sought = len(sought_article_ids)
     records_pending_tiab = max(
         0, records_screened - records_excluded_tiab - reports_sought
     )
 
-    reports_not_retrieved = sum(
-        1 for r in sought_rows if r["pdf_status"] == "not_retrieved"
-    )
-    eligible_rows = [
-        r for r in sought_rows if r["pdf_status"] != "not_retrieved"
-    ]
-    reports_assessed = len(eligible_rows)
+    # Explicit not_retrieved flag from service layer
+    not_retrieved_explicit = {
+        str(r["id"])
+        for r in sought_rows
+        if _row_fulltext_status(r) == "not_retrieved"
+    }
+    # retrieved: PDF attached OR has fulltext decision OR fulltext_status retrieved+
+    retrieved_states = {"retrieved", "assessed", "excluded", "included"}
+    fulltext_retrieved_ids = {
+        str(r["id"])
+        for r in art_rows
+        if _row_fulltext_status(r) in retrieved_states
+    }
+    retrieved_ids = (
+        sought_article_ids
+        & (pdf_article_ids | assessed_article_ids | fulltext_retrieved_ids)
+    ) - not_retrieved_explicit
+    not_retrieved_ids = sought_article_ids - retrieved_ids - not_retrieved_explicit
+    reports_not_retrieved = len(not_retrieved_ids | not_retrieved_explicit)
+    reports_retrieved = len(retrieved_ids)
 
-    ft_excluded_rows = [
-        r
-        for r in eligible_rows
-        if r["consensus_fulltext"] == "exclude"
-        or (r["stage"] == "excluded" and r["consensus_tiab"] == "include")
-    ]
+    # assessed = retrieved + has fulltext decision
+    assessed_ids = (retrieved_ids | not_retrieved_ids) & assessed_article_ids
+    # not_retrieved cannot be assessed
+    assessed_ids = assessed_ids - not_retrieved_ids - not_retrieved_explicit
+    reports_assessed = len(assessed_ids)
+
+    ft_excluded_ids = {
+        str(r["article_id"])
+        for r in fulltext_decisions
+        if r["decision"] == "exclude"
+    }
+    ft_excluded_ids = ft_excluded_ids & retrieved_ids
     reasons_counter: Counter[str] = Counter()
-    for r in ft_excluded_rows:
-        reason = str(r["consensus_exclusion_reason"] or "Unspecified reason")
-        reasons_counter[reason] += 1
+    for r in fulltext_decisions:
+        if r["decision"] == "exclude":
+            reason = str(r["exclusion_reason"] or "Unspecified reason")
+            reasons_counter[reason] += 1
 
-    studies_included = sum(
-        1
-        for r in eligible_rows
-        if r["stage"] == "included" or r["consensus_fulltext"] == "include"
+    # reports included vs studies included
+    included_report_ids = {
+        str(r["article_id"])
+        for r in fulltext_decisions
+        if r["decision"] == "include"
+    }
+    included_report_ids = included_report_ids & retrieved_ids
+
+    # studies: distinct study_ids among included reports; default each report = own study
+    article_to_study: dict[str, str] = {}
+    for sr in study_rows:
+        article_to_study[str(sr["article_id"])] = str(sr["study_id"])
+    for aid in included_report_ids:
+        article_to_study.setdefault(aid, aid)
+    studies_included = len({article_to_study[aid] for aid in included_report_ids})
+    reports_included = len(included_report_ids)
+
+    # Categories of removal before screening
+    removal_categories = _count_removal_categories(art_rows, duplicates_removed)
+
+    # Reconciliation checks
+    reconciliation_errors = _validate_prisma_consistency(
+        total_identified=total_identified,
+        duplicates_removed=duplicates_removed,
+        records_screened=records_screened,
+        records_excluded_tiab=records_excluded_tiab,
+        records_pending_tiab=records_pending_tiab,
+        reports_sought=reports_sought,
+        reports_not_retrieved=reports_not_retrieved,
+        reports_assessed=reports_assessed,
+        reports_excluded_fulltext=len(ft_excluded_ids),
+        reports_included=reports_included,
     )
 
     sources_md = (
@@ -711,8 +807,9 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         f"- Reports not retrieved: **{reports_not_retrieved}**\n\n"
         f"## 3. Eligibility & Included\n"
         f"- Reports assessed for eligibility: **{reports_assessed}**\n"
-        f"- Full-text reports excluded: **{len(ft_excluded_rows)}**\n"
+        f"- Full-text reports excluded: **{len(ft_excluded_ids)}**\n"
         f"{reasons_md}\n"
+        f"- **Reports included: {reports_included}**\n"
         f"- **Studies included in review: {studies_included}**\n"
     )
 
@@ -730,11 +827,92 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         reports_sought_for_retrieval=reports_sought,
         reports_not_retrieved=reports_not_retrieved,
         reports_assessed_for_eligibility=reports_assessed,
-        reports_excluded_fulltext_total=len(ft_excluded_rows),
+        reports_excluded_fulltext_total=len(ft_excluded_ids),
         reports_excluded_fulltext_by_reason=dict(reasons_counter.most_common()),
         studies_included=studies_included,
+        reports_included=reports_included,
+        reports_retrieved=reports_retrieved,
+        reconciliation_errors=reconciliation_errors,
         markdown=markdown,
     )
+
+
+def _row_fulltext_status(row: sqlite3.Row) -> str:
+    """Safely read fulltext_status from a sqlite3.Row."""
+    try:
+        return str(row["fulltext_status"])
+    except (KeyError, IndexError):
+        return "not_sought"
+
+
+def _article_fulltext_retrieved(art_rows: list, article_id: str) -> bool:
+    """Check if article has fulltext_status retrieved/assessed/excluded/included."""
+    for r in art_rows:
+        if str(r["id"]) == article_id:
+            try:
+                fts = str(r["fulltext_status"])
+            except (KeyError, IndexError):
+                fts = "not_sought"
+            return fts in ("retrieved", "assessed", "excluded", "included")
+    return False
+
+
+def _count_removal_categories(art_rows: list, duplicates_removed: int) -> dict:
+    """Count pre-screening removal categories without inventing values."""
+    categories = {
+        "duplicate": duplicates_removed,
+        "automation": 0,
+        "other": 0,
+    }
+    for r in art_rows:
+        if r["dedup_status"] == "resolved_duplicate":
+            continue
+        # automation / other removal not directly tracked -> 0 unless tagged
+        # placeholder structure ready for explicit tagging
+    return categories
+
+
+def _validate_prisma_consistency(
+    *,
+    total_identified: int,
+    duplicates_removed: int,
+    records_screened: int,
+    records_excluded_tiab: int,
+    records_pending_tiab: int,
+    reports_sought: int,
+    reports_not_retrieved: int,
+    reports_assessed: int,
+    reports_excluded_fulltext: int,
+    reports_included: int,
+) -> list:
+    """Validate arithmetic consistency; return list of reconciliation errors."""
+    errors: list = []
+    # total_identified - duplicates_removed == records_screened
+    if total_identified - duplicates_removed != records_screened:
+        errors.append(
+            f"identification_mismatch: {total_identified} - {duplicates_removed} != {records_screened}"
+        )
+    # records_screened == excluded_tiab + pending + sought
+    if records_screened != records_excluded_tiab + records_pending_tiab + reports_sought:
+        errors.append(
+            f"screening_mismatch: {records_screened} != "
+            f"{records_excluded_tiab} + {records_pending_tiab} + {reports_sought}"
+        )
+    # reports_sought == not_retrieved + retrieved
+    retrieved = reports_sought - reports_not_retrieved
+    # reports_assessed + not_retrieved + pending_retrieved == sought
+    if reports_assessed + reports_not_retrieved > reports_sought:
+        errors.append(
+            f"eligibility_mismatch: assessed({reports_assessed}) + "
+            f"not_retrieved({reports_not_retrieved}) > sought({reports_sought})"
+        )
+    # assessed == excluded_fulltext + included + (assessed other)
+    if reports_excluded_fulltext + reports_included > reports_assessed:
+        errors.append(
+            f"fulltext_mismatch: excluded({reports_excluded_fulltext}) + "
+            f"included({reports_included}) > assessed({reports_assessed})"
+        )
+    return errors
 
 
 def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:

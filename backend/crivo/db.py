@@ -225,6 +225,19 @@ CREATE TABLE IF NOT EXISTS article_stage_memberships (
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_review_stage ON article_stage_memberships(review_id, stage);
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_article ON article_stage_memberships(article_id);
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_status ON article_stage_memberships(review_id, article_id, stage, status);
+
+CREATE TABLE IF NOT EXISTS article_study_links (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    study_id TEXT NOT NULL,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL REFERENCES users(id),
+    UNIQUE (review_id, study_id, article_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_article_study_links_review_study ON article_study_links(review_id, study_id);
+CREATE INDEX IF NOT EXISTS idx_article_study_links_article ON article_study_links(article_id);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -240,6 +253,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "extractions",
         "audit_log",
         "article_stage_memberships",
+        "article_study_links",
     }
 )
 
@@ -313,6 +327,7 @@ class Database:
                 ("reviews", "conflict_resolution_method", "TEXT NOT NULL DEFAULT 'consensus' CHECK (conflict_resolution_method IN ('consensus', 'majority'))"),
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
+                ("articles", "fulltext_status", "TEXT NOT NULL DEFAULT 'not_sought' CHECK (fulltext_status IN ('not_sought', 'sought', 'retrieved', 'not_retrieved', 'assessed', 'excluded', 'included'))"),
             ]
             for table_name, col_name, col_def in migrations:
                 cols = {

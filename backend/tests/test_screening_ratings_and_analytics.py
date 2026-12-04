@@ -352,7 +352,7 @@ def test_blind_mode_screening_ml_ratings_conflicts_kappa_and_prisma_2020(
         review.id,
         owner.id,
         stage=ScreeningStage.FULLTEXT,
-        article_ids=llm_ids[:6],
+        article_ids=llm_ids,
         source_rule="manual",
     )
 

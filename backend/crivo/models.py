@@ -134,6 +134,17 @@ class PdfStatus(StrEnum):
     NOT_RETRIEVED = "not_retrieved"
 
 
+class FullTextStatus(StrEnum):
+    """Explicit independent full-text retrieval/assessment state (PRISMA 2020)."""
+    NOT_SOUGHT = "not_sought"
+    SOUGHT = "sought"
+    RETRIEVED = "retrieved"
+    NOT_RETRIEVED = "not_retrieved"
+    ASSESSED = "assessed"
+    EXCLUDED = "excluded"
+    INCLUDED = "included"
+
+
 class PdfSource(StrEnum):
     UPLOAD = "upload"
     UNPAYWALL = "unpaywall"
@@ -1080,6 +1091,9 @@ class PrismaFlowReport(BaseModel):
     reports_excluded_fulltext_total: int
     reports_excluded_fulltext_by_reason: dict[str, int]
     studies_included: int
+    reports_included: int = 0
+    reports_retrieved: int = 0
+    reconciliation_errors: list[str] = Field(default_factory=list)
     markdown: str
 
 

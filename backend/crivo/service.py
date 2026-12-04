@@ -2726,6 +2726,17 @@ class CrivoService:
                 "UPDATE articles SET pdf_status = ? WHERE id = ?",
                 (pdf_status.value, article_id),
             )
+            # Sync explicit fulltext_status for PRISMA 2020
+            if pdf_status == PdfStatus.NOT_RETRIEVED:
+                conn.execute(
+                    "UPDATE articles SET fulltext_status = 'not_retrieved' WHERE id = ?",
+                    (article_id,),
+                )
+            elif pdf_status == PdfStatus.UPLOADED:
+                conn.execute(
+                    "UPDATE articles SET fulltext_status = 'retrieved' WHERE id = ? AND fulltext_status NOT IN ('assessed', 'excluded', 'included')",
+                    (article_id,),
+                )
             self.db.record_audit(
                 conn,
                 action="article.pdf_status_updated",
