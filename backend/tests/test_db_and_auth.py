@@ -69,7 +69,7 @@ def test_sqlite_wal_pragmas_and_complete_schema(
 
     tables = db.list_tables()
     assert EXPECTED_TABLES.issubset(tables)
-    assert len(EXPECTED_TABLES) == 11
+    assert len(EXPECTED_TABLES) == 12
 
     # Calling init_schema repeatedly is idempotent
     db.init_schema()
