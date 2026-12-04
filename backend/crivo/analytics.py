@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections import Counter
+import csv
+import io
 from itertools import combinations
 import sqlite3
 from typing import Literal
@@ -11,11 +13,15 @@ from crivo.db import Database, json_loads
 from crivo.dedup import row_to_article_record
 from crivo.models import (
     BatchFacetCount,
+    BatchSourceType,
     ConflictItem,
     DecisionValue,
     InterRaterStatsResponse,
     PrismaFlowReport,
+    PrismaSAppendix,
     PrismaSourceCount,
+    PrismaSRow,
+    ReferenceFormat,
     ReviewerPairAgreement,
     ReviewerProgressFacet,
     ReviewProtocol,
@@ -191,14 +197,17 @@ def build_inter_rater_stats(
     db: Database,
     review_id: str,
     stage: ScreeningStage,
+    *,
+    pilot_only: bool = False,
 ) -> InterRaterStatsResponse:
     """Compute pairwise % agreement and Cohen's Kappa across all reviewers (human + AI)."""
     open_conflicts = len(
         find_stage_conflicts(db, review_id, stage, only_unresolved=True)
     )
+    pilot_clause = "AND a.is_pilot = 1" if pilot_only else ""
     with db.connect() as conn:
         dec_rows = conn.execute(
-            """
+            f"""
             SELECT
                 sd.article_id,
                 sd.user_id,
@@ -211,6 +220,7 @@ def build_inter_rater_stats(
             WHERE sd.review_id = ?
               AND sd.stage = ?
               AND a.dedup_status != 'resolved_duplicate'
+              {pilot_clause}
             """,
             (review_id, stage.value),
         ).fetchall()
@@ -437,6 +447,7 @@ def compute_workbench_facets(
     pubtype_counter: Counter[str] = Counter()
     reason_counter: Counter[str] = Counter()
     label_counter: Counter[str] = Counter()
+    pilot_counter = {"pilot": 0, "non_pilot": 0}
 
     inc_kw_counts: dict[str, int] = {kw: 0 for kw in protocol.keywords_include}
     exc_kw_counts: dict[str, int] = {kw: 0 for kw in protocol.keywords_exclude}
@@ -477,6 +488,10 @@ def compute_workbench_facets(
                 rating_buckets["1"] += 1
 
         pdf_counter[str(row["pdf_status"])] += 1
+        if bool(row["is_pilot"]):
+            pilot_counter["pilot"] += 1
+        else:
+            pilot_counter["non_pilot"] += 1
         if row["batch_id"]:
             batch_counter[str(row["batch_id"])] += 1
         if row["year"] is not None:
@@ -551,6 +566,7 @@ def compute_workbench_facets(
         authors=dict(author_counter.most_common(30)),
         languages=dict(language_counter.most_common(20)),
         publication_types=dict(pubtype_counter.most_common(20)),
+        pilot=pilot_counter,
     )
 
 
@@ -566,11 +582,12 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
             """
             SELECT
                 source_name,
+                source_type,
                 COUNT(*) AS batches_count,
                 COALESCE(SUM(records_imported), 0) AS records_identified
             FROM search_batches
             WHERE review_id = ?
-            GROUP BY source_name
+            GROUP BY source_name, source_type
             ORDER BY records_identified DESC, source_name ASC
             """,
             (review_id,),
@@ -584,11 +601,22 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
     records_by_source = [
         PrismaSourceCount(
             source_name=str(sr["source_name"]),
+            source_type=BatchSourceType(sr["source_type"]),
             batches_count=int(sr["batches_count"]),
             records_identified=int(sr["records_identified"]),
         )
         for sr in source_rows
     ]
+    database_identified = sum(
+        s.records_identified
+        for s in records_by_source
+        if s.source_type == BatchSourceType.DATABASE
+    )
+    other_methods_identified = sum(
+        s.records_identified
+        for s in records_by_source
+        if s.source_type != BatchSourceType.DATABASE
+    )
 
     total_identified = len(art_rows)
     duplicates_removed = sum(
@@ -658,7 +686,9 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
     markdown = (
         f"# PRISMA 2020 Flow Summary — {review_title}\n\n"
         f"## 1. Identification\n"
-        f"- Records identified from databases/registers: **{total_identified}**\n"
+        f"- Records identified from databases/registers: **{database_identified}**\n"
+        f"- Records identified via other methods (citation searching / snowballing): **{other_methods_identified}**\n"
+        f"- Total records identified: **{total_identified}**\n"
         f"{sources_md}\n"
         f"- Duplicate records removed before screening: **{duplicates_removed}**\n\n"
         f"## 2. Screening\n"
@@ -679,6 +709,8 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         review_title=review_title,
         records_by_source=records_by_source,
         total_identified=total_identified,
+        database_identified=database_identified,
+        other_methods_identified=other_methods_identified,
         duplicates_removed=duplicates_removed,
         records_screened=records_screened,
         records_excluded_tiab=records_excluded_tiab,
@@ -690,4 +722,86 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         reports_excluded_fulltext_by_reason=dict(reasons_counter.most_common()),
         studies_included=studies_included,
         markdown=markdown,
+    )
+
+
+def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
+    """Generate PRISMA-S Search Strategy Appendix table (JSON, Markdown, and CSV)."""
+    with db.connect() as conn:
+        rev_row = conn.execute(
+            "SELECT title FROM reviews WHERE id = ?", (review_id,)
+        ).fetchone()
+        review_title = str(rev_row["title"]) if rev_row else review_id
+        batch_rows = conn.execute(
+            "SELECT * FROM search_batches WHERE review_id = ? ORDER BY created_at ASC, rowid ASC",
+            (review_id,),
+        ).fetchall()
+
+    rows = [
+        PrismaSRow(
+            batch_id=str(br["id"]),
+            source_name=str(br["source_name"]),
+            source_type=BatchSourceType(br["source_type"]),
+            search_query=str(br["search_query"] or ""),
+            file_format=ReferenceFormat(br["file_format"]),
+            filename=str(br["filename"] or ""),
+            records_imported=int(br["records_imported"]),
+            search_date=str(br["created_at"])[:10],
+        )
+        for br in batch_rows
+    ]
+    total_records = sum(r.records_imported for r in rows)
+
+    md_lines = [
+        f"# PRISMA-S Search Strategy Appendix — {review_title}",
+        "",
+        "| # | Source / Database | Method | Date | Format | Search Query / Strategy | Records |",
+        "| :- | :--- | :--- | :--- | :--- | :--- | ---: |",
+    ]
+    for idx, r in enumerate(rows, start=1):
+        escaped_q = r.search_query.replace("|", "\\|").replace("\n", " ") or "*(not recorded)*"
+        md_lines.append(
+            f"| {idx} | {r.source_name} | {r.source_type.value} | {r.search_date} | `{r.file_format.value}` | {escaped_q} | {r.records_imported} |"
+        )
+    if not rows:
+        md_lines.append("| - | *(no searches recorded)* | - | - | - | - | 0 |")
+    md_lines.append("")
+    md_lines.append(f"**Total Searches:** {len(rows)} | **Total Records Retrieved:** {total_records}")
+
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(
+        [
+            "batch_id",
+            "source_name",
+            "source_type",
+            "search_date",
+            "file_format",
+            "filename",
+            "search_query",
+            "records_imported",
+        ]
+    )
+    for r in rows:
+        writer.writerow(
+            [
+                r.batch_id,
+                r.source_name,
+                r.source_type.value,
+                r.search_date,
+                r.file_format.value,
+                r.filename,
+                r.search_query,
+                r.records_imported,
+            ]
+        )
+
+    return PrismaSAppendix(
+        review_id=review_id,
+        review_title=review_title,
+        total_searches=len(rows),
+        total_records_retrieved=total_records,
+        rows=rows,
+        markdown="\n".join(md_lines),
+        csv_text=buf.getvalue(),
     )

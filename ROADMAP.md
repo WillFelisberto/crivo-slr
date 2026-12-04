@@ -14,7 +14,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Regras estritas de *True Blind Mode*, decisões de triagem com citação de evidência, modelo ML local (`TF-IDF + LogisticRegression`), resolução de conflitos, Kappa de Cohen ($\kappa$), 15+ facetas e contadores PRISMA 2020.
 - [x] **Subtask 5 (Issue #5) — Texto Completo (PDF + Bulk Match), Extração de Dados & Qualidade (Kitchenham/RoB 2/NOS)**
   - Upload individual e em lote com *Auto-Pareamento* (`DOI`/`PMID`/título), extração paginada (`PyMuPDF`) + localizador de página de evidência, auto-busca *Open Access* (arXiv/Unpaywall/OpenAlex/EuropePMC), construtor de formulários + 4 templates (Matriz RSL, Kitchenham, RoB 2 e **Newcastle-Ottawa**), extração às cegas, consenso e exportação da Matriz (`.csv`/`.json`).
-- [ ] **Subtask 5B (Issue #11) — Parser XML, Snowballing (OpenAlex), Quórum/Piloto, PRISMA-S & Backup**
+- [x] **Subtask 5B (Issue #11) — Parser XML, Snowballing (OpenAlex), Quórum/Piloto, PRISMA-S & Backup**
   - Importador `.xml` (PubMed/EndNote XML), *Snowballing* *backward/forward* via OpenAlex + ramo *Citation searching* no PRISMA 2020, quórum configurável (`required_reviewers` + 3º Revisor *Tie-Breaker*), sorteio de **Lote Piloto de Calibração**, Apêndice **PRISMA-S** e Backup/Restore completo (`.crivo.json`/`.zip`).
 - [ ] **Subtask 6 (Issue #6) — Servidores FastAPI (REST) + FastMCP & Plugin Antigravity**
   - Rotas HTTP REST completas para Web/Docker (incluindo *Bulk PDF*, *Snowballing*, PRISMA-S, Audit Log e Backup), servidor MCP com ferramentas auditáveis do agente + *app-only tools* e registro do plugin local `crivo-slr` no Antigravity.

@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS reviews (
     keywords_include TEXT NOT NULL DEFAULT '[]',
     keywords_exclude TEXT NOT NULL DEFAULT '[]',
     blind_mode INTEGER NOT NULL DEFAULT 1 CHECK (blind_mode IN (0, 1)),
+    required_reviewers INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1),
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -57,6 +58,8 @@ CREATE TABLE IF NOT EXISTS search_batches (
     id TEXT PRIMARY KEY,
     review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
     source_name TEXT NOT NULL,
+    source_type TEXT NOT NULL DEFAULT 'database'
+        CHECK (source_type IN ('database', 'citation_searching', 'other')),
     search_query TEXT NOT NULL DEFAULT '',
     filename TEXT NOT NULL DEFAULT '',
     file_format TEXT NOT NULL DEFAULT '',
@@ -101,6 +104,7 @@ CREATE TABLE IF NOT EXISTS articles (
     labels TEXT NOT NULL DEFAULT '[]',
     pdf_status TEXT NOT NULL DEFAULT 'none'
         CHECK (pdf_status IN ('none', 'uploaded', 'not_retrieved')),
+    is_pilot INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1)),
     created_at TEXT NOT NULL
 );
 
@@ -255,6 +259,19 @@ class Database:
             conn.executescript(SCHEMA_SQL)
             # Re-assert foreign_keys after executescript (SQLite resets transaction state in scripts)
             conn.execute("PRAGMA foreign_keys = ON;")
+            # Idempotent lightweight column migrations for existing databases
+            migrations = [
+                ("reviews", "required_reviewers", "INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1)"),
+                ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
+                ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
+            ]
+            for table_name, col_name, col_def in migrations:
+                cols = {
+                    str(r["name"])
+                    for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+                }
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
 
     def get_pragmas(self) -> dict[str, Any]:
         """Inspect active SQLite connection pragmas (used in health checks and tests)."""

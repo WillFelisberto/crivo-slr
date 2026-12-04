@@ -143,7 +143,20 @@ class ReferenceFormat(StrEnum):
     NBIB = "nbib"
     CSV = "csv"
     TSV = "tsv"
+    XML = "xml"
     MCP = "mcp"
+
+
+class BatchSourceType(StrEnum):
+    DATABASE = "database"
+    CITATION_SEARCHING = "citation_searching"
+    OTHER = "other"
+
+
+class SnowballDirection(StrEnum):
+    BACKWARD = "backward"
+    FORWARD = "forward"
+    BOTH = "both"
 
 
 # -----------------------------------------------------------------------------
@@ -502,6 +515,7 @@ class ReviewCreateRequest(BaseModel):
     keywords_include: list[str] = Field(default_factory=list)
     keywords_exclude: list[str] = Field(default_factory=list)
     blind_mode: bool = True
+    required_reviewers: int = Field(default=2, ge=1, le=20)
     attach_agent: bool = True
 
     @field_validator("title")
@@ -562,6 +576,7 @@ class ReviewSummary(BaseModel):
     description: str
     framework: ProtocolFramework
     blind_mode: bool
+    required_reviewers: int = 2
     my_role: ReviewRole
     member_count: int
     total_articles: int
@@ -579,6 +594,7 @@ class ReviewDetail(BaseModel):
     title: str
     description: str
     blind_mode: bool
+    required_reviewers: int = 2
     my_role: ReviewRole
     protocol: ReviewProtocol
     members: list[ReviewMemberInfo]
@@ -642,13 +658,14 @@ class ArticleInput(BaseModel):
 
 
 class SearchBatchInfo(BaseModel):
-    """Metadata for a single bibliographic import batch (e.g., PubMed, Scopus, IEEE)."""
+    """Metadata for a single bibliographic import batch (e.g., PubMed, Scopus, IEEE, OpenAlex Snowballing)."""
 
     model_config = ConfigDict(frozen=True)
 
     id: str
     review_id: str
     source_name: str
+    source_type: BatchSourceType = BatchSourceType.DATABASE
     search_query: str
     filename: str
     file_format: ReferenceFormat
@@ -691,6 +708,7 @@ class ArticleRecord(BaseModel):
     consensus_exclusion_reason: str | None = None
     labels: list[str] = Field(default_factory=list)
     pdf_status: PdfStatus = PdfStatus.NONE
+    is_pilot: bool = False
     created_at: str
 
 
@@ -844,6 +862,7 @@ class WorkbenchFilterParams(BaseModel):
     label: str | None = None
     pdf_status: PdfStatus | None = None
     batch_id: str | None = None
+    pilot_only: bool | None = None
     year: int | None = None
     year_min: int | None = None
     year_max: int | None = None
@@ -974,18 +993,20 @@ class WorkbenchFacets(BaseModel):
     authors: dict[str, int]
     languages: dict[str, int]
     publication_types: dict[str, int]
+    pilot: dict[str, int] = Field(default_factory=dict)
 
 
 class PrismaSourceCount(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     source_name: str
+    source_type: BatchSourceType = BatchSourceType.DATABASE
     batches_count: int
     records_identified: int
 
 
 class PrismaFlowReport(BaseModel):
-    """Complete PRISMA 2020 flow counts + ready-to-export Markdown report."""
+    """Complete PRISMA 2020 flow counts (Databases + Citation Searching) + Markdown report."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -993,6 +1014,8 @@ class PrismaFlowReport(BaseModel):
     review_title: str
     records_by_source: list[PrismaSourceCount]
     total_identified: int
+    database_identified: int = 0
+    other_methods_identified: int = 0
     duplicates_removed: int
     records_screened: int
     records_excluded_tiab: int
@@ -1200,3 +1223,78 @@ class ArticleExtractionsView(BaseModel):
     my_extraction: ExtractionRecord | None = None
     peer_extractions: list[ExtractionRecord] = Field(default_factory=list)
     consensus_extraction: ExtractionRecord | None = None
+
+
+# -----------------------------------------------------------------------------
+# Extended Methodological Parity Models (Subtask 5B / Issue #11)
+# -----------------------------------------------------------------------------
+
+
+class SnowballReport(BaseModel):
+    """Result of OpenAlex backward/forward Snowballing from seed/included articles."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    direction: SnowballDirection
+    seed_articles_count: int
+    seeds_resolved_in_openalex: int
+    candidates_fetched: int
+    batch_id: str | None = None
+    imported_count: int
+    duplicates_flagged_or_resolved: int = 0
+
+
+class CalibrationSampleReport(BaseModel):
+    """Result of drawing or inspecting a reproducible Calibration Pilot Sample."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    seed: int
+    sample_size_requested: int
+    pilot_articles_count: int
+    pilot_article_ids: list[str]
+
+
+class PrismaSRow(BaseModel):
+    """Single row of a PRISMA-S Search Strategy Appendix table."""
+
+    model_config = ConfigDict(frozen=True)
+
+    batch_id: str
+    source_name: str
+    source_type: BatchSourceType
+    search_query: str
+    file_format: ReferenceFormat
+    filename: str
+    records_imported: int
+    search_date: str
+
+
+class PrismaSAppendix(BaseModel):
+    """Complete PRISMA-S appendix (JSON rows, Markdown table, and CSV)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    review_title: str
+    total_searches: int
+    total_records_retrieved: int
+    rows: list[PrismaSRow]
+    markdown: str
+    csv_text: str
+
+
+class ReviewBackupSummary(BaseModel):
+    """Summary returned after restoring a portable `.crivo.json` or `.zip` review backup."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    title: str
+    batches_restored: int
+    articles_restored: int
+    decisions_restored: int
+    extractions_restored: int
+    pdfs_restored: int

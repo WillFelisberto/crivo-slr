@@ -7,6 +7,7 @@ import io
 import re
 from pathlib import Path
 from typing import Any
+import xml.etree.ElementTree as ET
 
 import bibtexparser
 import rispy
@@ -100,11 +101,16 @@ def detect_reference_format(
         ".medline": ReferenceFormat.NBIB,
         ".csv": ReferenceFormat.CSV,
         ".tsv": ReferenceFormat.TSV,
+        ".xml": ReferenceFormat.XML,
     }
     sample = content.lstrip("\ufeff \t\r\n")[:2000]
 
     if ext in ext_map:
         return ext_map[ext]
+
+    # Content sniffing for .txt or extensionless inputs
+    if sample.startswith("<?xml") or "<PubmedArticleSet" in sample or "<records>" in sample:
+        return ReferenceFormat.XML
 
     # Content sniffing for .txt or extensionless inputs
     if re.search(r"^TY\s{1,2}-\s", sample, flags=re.MULTILINE):
@@ -566,6 +572,199 @@ def parse_delimited(
     return articles, skipped
 
 
+def _xml_text(elem: ET.Element | None) -> str:
+    if elem is None:
+        return ""
+    return " ".join("".join(elem.itertext()).split()).strip()
+
+
+def _parse_pubmed_xml(root: ET.Element) -> tuple[list[ArticleInput], int]:
+    articles: list[ArticleInput] = []
+    skipped = 0
+    for pubmed_art in root.findall(".//PubmedArticle"):
+        title_elem = pubmed_art.find(".//Article/ArticleTitle")
+        title = _xml_text(title_elem).rstrip(".")
+        if title.startswith("[") and title.endswith("]"):
+            title = title[1:-1].strip()
+        if not title:
+            skipped += 1
+            continue
+
+        abstract_parts = [
+            f"{ab.attrib['Label']}: {_xml_text(ab)}"
+            if ab.attrib.get("Label")
+            else _xml_text(ab)
+            for ab in pubmed_art.findall(".//Article/Abstract/AbstractText")
+            if _xml_text(ab)
+        ]
+        abstract = " ".join(abstract_parts).strip()
+
+        authors: list[str] = []
+        for au in pubmed_art.findall(".//Article/AuthorList/Author"):
+            last = _xml_text(au.find("LastName"))
+            fore = _xml_text(au.find("ForeName"))
+            coll = _xml_text(au.find("CollectiveName"))
+            if last and fore:
+                authors.append(f"{last}, {fore}")
+            elif last:
+                authors.append(last)
+            elif coll:
+                authors.append(coll)
+
+        year = _extract_year(
+            _xml_text(pubmed_art.find(".//JournalIssue/PubDate/Year"))
+            or _xml_text(pubmed_art.find(".//JournalIssue/PubDate/MedlineDate"))
+        )
+        journal = _xml_text(pubmed_art.find(".//Article/Journal/Title")) or _xml_text(
+            pubmed_art.find(".//Article/Journal/ISOAbbreviation")
+        )
+        volume = _xml_text(pubmed_art.find(".//JournalIssue/Volume"))
+        issue = _xml_text(pubmed_art.find(".//JournalIssue/Issue"))
+        pages = _xml_text(pubmed_art.find(".//Article/Pagination/MedlinePgn"))
+        pmid = normalize_pmid(_xml_text(pubmed_art.find(".//MedlineCitation/PMID")))
+
+        doi: str | None = None
+        for aid in pubmed_art.findall(".//PubmedData/ArticleIdList/ArticleId"):
+            if aid.attrib.get("IdType") == "doi":
+                doi = normalize_doi(_xml_text(aid))
+                if doi:
+                    break
+        if not doi:
+            for eloc in pubmed_art.findall(".//Article/ELocationID"):
+                if eloc.attrib.get("EIdType") == "doi":
+                    doi = normalize_doi(_xml_text(eloc))
+                    if doi:
+                        break
+
+        keywords = [
+            _xml_text(kw)
+            for kw in [
+                *pubmed_art.findall(".//MedlineCitation/KeywordList/Keyword"),
+                *pubmed_art.findall(".//MedlineCitation/MeshHeadingList/MeshHeading/DescriptorName"),
+            ]
+            if _xml_text(kw)
+        ]
+        language = _xml_text(pubmed_art.find(".//Article/Language"))
+        pub_types = [
+            _xml_text(pt)
+            for pt in pubmed_art.findall(".//Article/PublicationTypeList/PublicationType")
+            if _xml_text(pt)
+        ]
+        pub_type = next(
+            (p for p in pub_types if p.lower() != "journal article"),
+            pub_types[0] if pub_types else "Journal Article",
+        )
+        url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else ""
+
+        articles.append(
+            ArticleInput(
+                title=title,
+                abstract=abstract,
+                authors=authors,
+                year=year,
+                journal=journal,
+                volume=volume,
+                issue=issue,
+                pages=pages,
+                doi=doi,
+                pmid=pmid,
+                arxiv_id=None,
+                url=url,
+                language=language,
+                publication_type=pub_type,
+                keywords=keywords,
+                raw_payload={"xml_flavor": "pubmed", "pmid": pmid},
+            )
+        )
+    return articles, skipped
+
+
+def _parse_endnote_xml(root: ET.Element) -> tuple[list[ArticleInput], int]:
+    articles: list[ArticleInput] = []
+    skipped = 0
+    for rec in root.findall(".//records/record"):
+        title = _xml_text(rec.find(".//titles/title")) or _xml_text(
+            rec.find(".//titles/secondary-title")
+        )
+        if not title:
+            skipped += 1
+            continue
+
+        authors = [
+            _xml_text(a)
+            for a in rec.findall(".//contributors/authors/author")
+            if _xml_text(a)
+        ]
+        year = _extract_year(_xml_text(rec.find(".//dates/year")))
+        journal = _xml_text(rec.find(".//periodical/full-title")) or _xml_text(
+            rec.find(".//titles/secondary-title")
+        )
+        abstract = _xml_text(rec.find(".//abstract"))
+        volume = _xml_text(rec.find(".//volume"))
+        issue = _xml_text(rec.find(".//number"))
+        pages = _xml_text(rec.find(".//pages"))
+        url = _xml_text(rec.find(".//urls/related-urls/url")) or _xml_text(
+            rec.find(".//urls/web-urls/url")
+        )
+        raw_doi = _xml_text(rec.find(".//electronic-resource-num"))
+        doi = normalize_doi(raw_doi or url)
+        pmid = normalize_pmid(_xml_text(rec.find(".//accession-num")) or url)
+        arxiv_id = normalize_arxiv_id(url if "arxiv" in url.lower() else None)
+        keywords = [
+            _xml_text(kw)
+            for kw in rec.findall(".//keywords/keyword")
+            if _xml_text(kw)
+        ]
+        language = _xml_text(rec.find(".//language"))
+        ref_type = rec.find(".//ref-type")
+        pub_type = (
+            ref_type.attrib.get("name", "").strip()
+            if ref_type is not None
+            else ""
+        )
+
+        articles.append(
+            ArticleInput(
+                title=title,
+                abstract=abstract,
+                authors=authors,
+                year=year,
+                journal=journal,
+                volume=volume,
+                issue=issue,
+                pages=pages,
+                doi=doi,
+                pmid=pmid,
+                arxiv_id=arxiv_id,
+                url=url,
+                language=language,
+                publication_type=pub_type,
+                keywords=keywords,
+                raw_payload={"xml_flavor": "endnote"},
+            )
+        )
+    return articles, skipped
+
+
+def parse_xml(content: str) -> tuple[list[ArticleInput], int]:
+    """Parse PubMed XML (`<PubmedArticleSet>`) or EndNote XML (`<xml><records>`)."""
+    cleaned = content.lstrip("\ufeff").strip()
+    if not cleaned:
+        return [], 0
+    try:
+        root = ET.fromstring(cleaned)
+    except ET.ParseError as exc:
+        raise ValidationError(f"Failed to parse XML content: {exc}") from exc
+
+    if root.tag == "PubmedArticleSet" or root.find(".//PubmedArticle") is not None:
+        return _parse_pubmed_xml(root)
+    if root.find(".//records/record") is not None or root.tag == "records":
+        return _parse_endnote_xml(root)
+    raise ValidationError(
+        "Unrecognized XML structure. Supported formats: PubMed XML (<PubmedArticleSet>) and EndNote XML (<records>)."
+    )
+
+
 def parse_references(
     content: str,
     *,
@@ -588,6 +787,8 @@ def parse_references(
         items, skipped = parse_delimited(content, default_delimiter="\t")
     elif fmt == ReferenceFormat.CSV:
         items, skipped = parse_delimited(content, default_delimiter=",")
+    elif fmt == ReferenceFormat.XML:
+        items, skipped = parse_xml(content)
     else:
         raise ValidationError(f"Format '{fmt}' cannot be parsed from text file.")
     return fmt, items, skipped

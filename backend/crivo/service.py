@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import sqlite3
 from typing import Any, Literal
 
@@ -11,11 +12,17 @@ from pydantic import ValidationError as PydanticValidationError
 from crivo.analytics import (
     build_inter_rater_stats,
     build_prisma_2020_report,
+    build_prisma_s_appendix,
     compute_workbench_facets,
     find_stage_conflicts,
     row_to_decision_record,
 )
 from crivo.auth import AuthService, NotFoundError, PermissionDeniedError, ValidationError
+from crivo.backup import (
+    export_review_backup_json,
+    export_review_backup_zip,
+    restore_review_backup_bytes,
+)
 from crivo.config import CrivoSettings
 from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
 from crivo.dedup import (
@@ -38,7 +45,10 @@ from crivo.models import (
     ArticleRecord,
     ArticleScreeningView,
     ArticleStage,
+    AuditLogEntry,
+    BatchSourceType,
     BulkPdfUploadReport,
+    CalibrationSampleReport,
     ComputeRatingsReport,
     ConflictItem,
     ConsensusValue,
@@ -62,10 +72,12 @@ from crivo.models import (
     PdfStatus,
     Permission,
     PrismaFlowReport,
+    PrismaSAppendix,
     ProtocolFramework,
     ProtocolUpdateRequest,
     ReferenceFormat,
     ResearchQuestion,
+    ReviewBackupSummary,
     ReviewCreateRequest,
     ReviewDetail,
     ReviewMetadataUpdateRequest,
@@ -77,6 +89,8 @@ from crivo.models import (
     ScreeningQueueResponse,
     ScreeningStage,
     SearchBatchInfo,
+    SnowballDirection,
+    SnowballReport,
     WorkbenchFacets,
     WorkbenchFilterParams,
     deduplicate_clean_strings,
@@ -102,6 +116,7 @@ from crivo.pdf_manager import (
     read_article_fulltext,
 )
 from crivo.ratings import compute_review_ratings
+from crivo.snowball import collect_snowball_candidates
 
 
 def _serialize_protocol_fields(protocol: ReviewProtocol) -> dict[str, str]:
@@ -234,8 +249,8 @@ class CrivoService:
                     id, title, description, framework, framework_data,
                     research_questions, inclusion_criteria, exclusion_criteria,
                     exclusion_reasons, labels_catalog, keywords_include, keywords_exclude,
-                    blind_mode, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    blind_mode, required_reviewers, created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     review_id,
@@ -251,6 +266,7 @@ class CrivoService:
                     serialized["keywords_include"],
                     serialized["keywords_exclude"],
                     1 if req.blind_mode else 0,
+                    req.required_reviewers,
                     creator.id,
                     now,
                     now,
@@ -301,6 +317,7 @@ class CrivoService:
                     r.description,
                     r.framework,
                     r.blind_mode,
+                    r.required_reviewers,
                     r.created_by,
                     r.created_at,
                     r.updated_at,
@@ -325,6 +342,7 @@ class CrivoService:
                 description=row["description"],
                 framework=ProtocolFramework(row["framework"]),
                 blind_mode=bool(row["blind_mode"]),
+                required_reviewers=int(row["required_reviewers"]),
                 my_role=ReviewRole(row["my_role"]),
                 member_count=int(row["member_count"]),
                 total_articles=int(row["total_articles"]),
@@ -363,6 +381,7 @@ class CrivoService:
             title=row["title"],
             description=row["description"],
             blind_mode=bool(row["blind_mode"]),
+            required_reviewers=int(row["required_reviewers"]),
             my_role=my_role,
             protocol=protocol,
             members=members,
@@ -776,6 +795,7 @@ class CrivoService:
         review_id: str,
         caller_user_id: str,
         source_name: str,
+        source_type: BatchSourceType = BatchSourceType.DATABASE,
         search_query: str,
         filename: str,
         file_format: ReferenceFormat,
@@ -793,14 +813,15 @@ class CrivoService:
             conn.execute(
                 """
                 INSERT INTO search_batches (
-                    id, review_id, source_name, search_query, filename,
+                    id, review_id, source_name, source_type, search_query, filename,
                     file_format, records_imported, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     batch_id,
                     review_id,
                     cleaned_source,
+                    source_type.value,
                     search_query.strip(),
                     filename.strip(),
                     file_format.value,
@@ -873,6 +894,7 @@ class CrivoService:
             id=batch_id,
             review_id=review_id,
             source_name=cleaned_source,
+            source_type=source_type,
             search_query=search_query.strip(),
             filename=filename.strip(),
             file_format=file_format,
@@ -1023,6 +1045,7 @@ class CrivoService:
                 id=row["id"],
                 review_id=row["review_id"],
                 source_name=row["source_name"],
+                source_type=BatchSourceType(row["source_type"]),
                 search_query=row["search_query"],
                 filename=row["filename"],
                 file_format=ReferenceFormat(row["file_format"]),
@@ -1339,9 +1362,15 @@ class CrivoService:
         conn: sqlite3.Connection, review_id: str
     ) -> None:
         """
-        When `blind_mode == False`, automatically promote active articles where all active
-        stage reviewers have voted and unanimously agreed (`include` or `exclude`).
+        When `blind_mode == False`, automatically promote active articles where at least
+        `quorum = min(required_reviewers, active_stage_voters)` reviewers voted and agreed
+        without conflict.
         """
+        rev_row = conn.execute(
+            "SELECT required_reviewers FROM reviews WHERE id = ?", (review_id,)
+        ).fetchone()
+        configured_quorum = int(rev_row["required_reviewers"]) if rev_row else 2
+
         for stage_val in ("tiab", "fulltext"):
             voter_count_row = conn.execute(
                 """
@@ -1350,9 +1379,10 @@ class CrivoService:
                 """,
                 (review_id, stage_val),
             ).fetchone()
-            expected_voters = int(voter_count_row[0]) if voter_count_row else 0
-            if expected_voters == 0:
+            active_voters = int(voter_count_row[0]) if voter_count_row else 0
+            if active_voters == 0:
                 continue
+            expected_voters = min(max(1, configured_quorum), active_voters)
 
             consensus_col = (
                 "consensus_tiab" if stage_val == "tiab" else "consensus_fulltext"
@@ -1870,6 +1900,10 @@ class CrivoService:
                 clauses.append("a.batch_id = ?")
                 params.append(f.batch_id)
 
+            if f.pilot_only is not None:
+                clauses.append("a.is_pilot = ?")
+                params.append(1 if f.pilot_only else 0)
+
             if f.year is not None:
                 clauses.append("a.year = ?")
                 params.append(f.year)
@@ -2138,6 +2172,7 @@ class CrivoService:
         caller_user_id: str,
         *,
         stage: ScreeningStage = ScreeningStage.TIAB,
+        pilot_only: bool = False,
     ) -> InterRaterStatsResponse:
         """Compute pairwise % agreement and Cohen's Kappa (strictly blocked while `blind_mode == True`)."""
         review = self.get_review(review_id, caller_user_id)
@@ -2146,7 +2181,7 @@ class CrivoService:
                 "Inter-rater statistics (Cohen's Kappa) are hidden while Blind Mode is ON.",
                 code="blind_mode_active",
             )
-        return build_inter_rater_stats(self.db, review_id, stage)
+        return build_inter_rater_stats(self.db, review_id, stage, pilot_only=pilot_only)
 
     def resolve_conflict(
         self,
@@ -2544,3 +2579,336 @@ class CrivoService:
             export_format=export_format,
             consensus_only=consensus_only,
         )
+
+    # -------------------------------------------------------------------------
+    # Snowballing (OpenAlex), Quorum/Tie-Breaker, Pilot Sample, PRISMA-S & Backup (Subtask 5B)
+    # -------------------------------------------------------------------------
+
+    def update_required_reviewers(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        required_reviewers: int,
+    ) -> ReviewDetail:
+        """Update review consensus quorum (`required_reviewers >= 1`), restricted to `owner`."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        if required_reviewers < 1 or required_reviewers > 20:
+            raise ValidationError("required_reviewers must be between 1 and 20.")
+
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode, required_reviewers FROM reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+            assert rev_row is not None
+            previous = int(rev_row["required_reviewers"])
+            now = utc_now_iso()
+            conn.execute(
+                "UPDATE reviews SET required_reviewers = ?, updated_at = ? WHERE id = ?",
+                (required_reviewers, now, review_id),
+            )
+            if not bool(rev_row["blind_mode"]):
+                self._sync_unanimous_consensus_in_tx(conn, review_id)
+            self.db.record_audit(
+                conn,
+                action="review.quorum_updated",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "previous": previous,
+                    "required_reviewers": required_reviewers,
+                },
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def resolve_conflict_by_tie_breaker(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        stage: ScreeningStage,
+        exclusion_reason: str | None = None,
+    ) -> ArticleRecord:
+        """
+        Resolve an open conflict by majority vote across reviewers (e.g., 3rd Reviewer Tie-Breaker).
+        Requires `owner` role and `blind_mode == False`.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.TOGGLE_BLIND_AND_RESOLVE
+        )
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Turn Blind Mode OFF before resolving conflicts by majority tie-breaker.",
+                code="blind_mode_active",
+            )
+
+        with self.db.connect() as conn:
+            votes = conn.execute(
+                """
+                SELECT decision, exclusion_reason
+                FROM screening_decisions
+                WHERE article_id = ? AND review_id = ? AND stage = ?
+                """,
+                (article_id, review_id, stage.value),
+            ).fetchall()
+            if not votes:
+                raise NotFoundError(
+                    f"No votes found for article '{article_id}' in stage '{stage.value}'."
+                )
+
+            counts: dict[str, int] = {}
+            reasons: list[str] = []
+            for v in votes:
+                dec = str(v["decision"])
+                counts[dec] = counts.get(dec, 0) + 1
+                if v["exclusion_reason"]:
+                    reasons.append(str(v["exclusion_reason"]))
+
+            ordered = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+            if len(ordered) > 1 and ordered[0][1] == ordered[1][1]:
+                raise ValidationError(
+                    f"Votes are still tied ({counts}). A 3rd reviewer or manual owner resolution is required."
+                )
+
+            winner = ordered[0][0]
+            if stage == ScreeningStage.FULLTEXT and winner == "maybe":
+                raise ValidationError("Full-text tie-breaker cannot resolve to 'maybe'.")
+
+            effective_reason = exclusion_reason or (reasons[0] if reasons else None)
+            if winner == "exclude" and stage == ScreeningStage.FULLTEXT and not effective_reason:
+                effective_reason = "Excluded by majority tie-breaker"
+
+        return self.resolve_conflict(
+            review_id,
+            caller_user_id,
+            article_id=article_id,
+            stage=stage,
+            decision=winner,  # type: ignore[arg-type]
+            exclusion_reason=effective_reason,
+        )
+
+    def draw_calibration_sample(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        sample_size: int = 20,
+        seed: int = 42,
+        reset: bool = False,
+    ) -> CalibrationSampleReport:
+        """
+        Reproducibly draw a Pilot Calibration Sample (`is_pilot = 1`) from active non-duplicate articles
+        so teams can measure pilot Cohen's Kappa before screening the entire corpus.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.EDIT_PROTOCOL
+        )
+        if sample_size < 1 or sample_size > 500:
+            raise ValidationError("sample_size must be between 1 and 500.")
+
+        with self.db.connect() as conn:
+            if reset:
+                conn.execute(
+                    "UPDATE articles SET is_pilot = 0 WHERE review_id = ?",
+                    (review_id,),
+                )
+
+            existing_pilots = conn.execute(
+                """
+                SELECT id FROM articles
+                WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND is_pilot = 1
+                ORDER BY created_at ASC, id ASC
+                """,
+                (review_id,),
+            ).fetchall()
+
+            if existing_pilots and not reset:
+                pilot_ids = [str(r["id"]) for r in existing_pilots]
+            else:
+                pool_rows = conn.execute(
+                    """
+                    SELECT id FROM articles
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+                    ORDER BY id ASC
+                    """,
+                    (review_id,),
+                ).fetchall()
+                pool_ids = [str(r["id"]) for r in pool_rows]
+                if not pool_ids:
+                    raise ValidationError("Cannot draw a pilot sample on an empty review.")
+                k = min(sample_size, len(pool_ids))
+                rng = random.Random(seed)
+                pilot_ids = rng.sample(pool_ids, k)
+                placeholders = ",".join("?" for _ in pilot_ids)
+                conn.execute(
+                    f"UPDATE articles SET is_pilot = 1 WHERE id IN ({placeholders})",
+                    pilot_ids,
+                )
+                self.db.record_audit(
+                    conn,
+                    action="review.calibration_sample_drawn",
+                    target_type="review",
+                    target_id=review_id,
+                    user_id=caller_user_id,
+                    review_id=review_id,
+                    details={"seed": seed, "sample_size": len(pilot_ids), "reset": reset},
+                )
+
+        return CalibrationSampleReport(
+            review_id=review_id,
+            seed=seed,
+            sample_size_requested=sample_size,
+            pilot_articles_count=len(pilot_ids),
+            pilot_article_ids=pilot_ids,
+        )
+
+    def run_snowballing(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        seed_article_ids: list[str] | None = None,
+        direction: SnowballDirection = SnowballDirection.BOTH,
+        max_per_direction: int = 50,
+        auto_resolve_duplicates: bool = True,
+        http_client: Any = None,
+    ) -> SnowballReport:
+        """
+        Execute backward/forward Snowballing via OpenAlex from included (or explicitly selected)
+        seed articles, importing candidates as a `citation_searching` Search Batch and deduplicating.
+        """
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        with self.db.connect() as conn:
+            if seed_article_ids:
+                placeholders = ",".join("?" for _ in seed_article_ids)
+                seed_rows = conn.execute(
+                    f"""
+                    SELECT id, title, doi, pmid
+                    FROM articles
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND id IN ({placeholders})
+                    """,
+                    [review_id, *seed_article_ids],
+                ).fetchall()
+            else:
+                seed_rows = conn.execute(
+                    """
+                    SELECT id, title, doi, pmid
+                    FROM articles
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND stage = 'included'
+                    ORDER BY created_at ASC
+                    """,
+                    (review_id,),
+                ).fetchall()
+
+        if not seed_rows:
+            raise ValidationError(
+                "No seed or included articles available for Snowballing."
+            )
+
+        seeds = [dict(r) for r in seed_rows]
+        resolved_seeds, candidates = collect_snowball_candidates(
+            seeds,
+            direction=direction,
+            max_per_direction=max_per_direction,
+            http_client=http_client,
+        )
+        if not candidates:
+            return SnowballReport(
+                review_id=review_id,
+                direction=direction,
+                seed_articles_count=len(seeds),
+                seeds_resolved_in_openalex=resolved_seeds,
+                candidates_fetched=0,
+                batch_id=None,
+                imported_count=0,
+                duplicates_flagged_or_resolved=0,
+            )
+
+        batch_res = self._persist_batch_and_articles(
+            review_id=review_id,
+            caller_user_id=caller_user_id,
+            source_name=f"OpenAlex Snowballing ({direction.value})",
+            source_type=BatchSourceType.CITATION_SEARCHING,
+            search_query=f"snowball:{direction.value} seeds={len(seeds)}",
+            filename="openalex_snowball.json",
+            file_format=ReferenceFormat.MCP,
+            items=candidates,
+            skipped_empty_count=0,
+            run_dedup=True,
+            auto_resolve_duplicates=auto_resolve_duplicates,
+            auto_resolve_threshold=0.98,
+        )
+        dups_found = 0
+        if batch_res.deduplication:
+            dups_found = (
+                batch_res.deduplication.auto_resolved_count
+                + batch_res.deduplication.pending_duplicates_count
+            )
+
+        return SnowballReport(
+            review_id=review_id,
+            direction=direction,
+            seed_articles_count=len(seeds),
+            seeds_resolved_in_openalex=resolved_seeds,
+            candidates_fetched=len(candidates),
+            batch_id=batch_res.batch.id,
+            imported_count=batch_res.imported_count,
+            duplicates_flagged_or_resolved=dups_found,
+        )
+
+    def get_prisma_s_appendix(
+        self, review_id: str, caller_user_id: str
+    ) -> PrismaSAppendix:
+        """Generate PRISMA-S Search Strategy Appendix (JSON, Markdown table, and CSV)."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return build_prisma_s_appendix(self.db, review_id)
+
+    def export_review_backup(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        archive_format: Literal["json", "zip"] = "zip",
+    ) -> str | bytes:
+        """Export full portable review backup as `.crivo.json` (str) or `.zip` (bytes with PDFs)."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        if archive_format == "json":
+            return export_review_backup_json(self.db, review_id)
+        return export_review_backup_zip(self.db, review_id)
+
+    def restore_review_backup(
+        self,
+        caller_user_id: str,
+        *,
+        raw_bytes: bytes,
+        title_override: str | None = None,
+    ) -> ReviewBackupSummary:
+        """Restore a portable `.crivo.json` or `.zip` review backup under `caller_user_id`."""
+        caller = self.auth.get_user_by_id(caller_user_id)
+        if caller.is_system_agent:
+            raise ValidationError("System AI agents cannot restore review backups.")
+        return restore_review_backup_bytes(
+            self.db,
+            self.settings,
+            self.auth,
+            caller_user_id=caller_user_id,
+            raw_bytes=raw_bytes,
+            title_override=title_override,
+        )
+
+    def list_review_audit_logs(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[AuditLogEntry]:
+        """Return chronological audit trail entries for a review (requires `VIEW_REVIEW`)."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return self.db.list_audit_logs(review_id=review_id, limit=limit)

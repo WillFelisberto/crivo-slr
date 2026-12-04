@@ -360,6 +360,7 @@ def row_to_article_record(row: sqlite3.Row) -> ArticleRecord:
         consensus_exclusion_reason=row["consensus_exclusion_reason"],
         labels=json_loads(row["labels"], default=[]),
         pdf_status=PdfStatus(row["pdf_status"]),
+        is_pilot=bool(row["is_pilot"]),
         created_at=row["created_at"],
     )
 
