@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "server": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "C:/Users/willi/.gemini/antigravity/scratch/crivo-slr/backend",
+        "python",
+        "-m",
+        "crivo.mcp_server",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}

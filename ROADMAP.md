@@ -16,7 +16,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
   - Upload individual e em lote com *Auto-Pareamento* (`DOI`/`PMID`/título), extração paginada (`PyMuPDF`) + localizador de página de evidência, auto-busca *Open Access* (arXiv/Unpaywall/OpenAlex/EuropePMC), construtor de formulários + 4 templates (Matriz RSL, Kitchenham, RoB 2 e **Newcastle-Ottawa**), extração às cegas, consenso e exportação da Matriz (`.csv`/`.json`).
 - [x] **Subtask 5B (Issue #11) — Parser XML, Snowballing (OpenAlex), Quórum/Piloto, PRISMA-S & Backup**
   - Importador `.xml` (PubMed/EndNote XML), *Snowballing* *backward/forward* via OpenAlex + ramo *Citation searching* no PRISMA 2020, quórum configurável (`required_reviewers` + 3º Revisor *Tie-Breaker*), sorteio de **Lote Piloto de Calibração**, Apêndice **PRISMA-S** e Backup/Restore completo (`.crivo.json`/`.zip`).
-- [ ] **Subtask 6 (Issue #6) — Servidores FastAPI (REST) + FastMCP & Plugin Antigravity**
+- [x] **Subtask 6 (Issue #6) — Servidores FastAPI (REST) + FastMCP & Plugin Antigravity**
   - Rotas HTTP REST completas para Web/Docker (incluindo *Bulk PDF*, *Snowballing*, PRISMA-S, Audit Log e Backup), servidor MCP com ferramentas auditáveis do agente + *app-only tools* e registro do plugin local `crivo-slr` no Antigravity.
 - [ ] **Subtask 7 (Issue #7) — Frontend Base (React + Tailwind + i18n PT/EN), Auth, Dashboard, Protocolo, Snowballing & Audit Log**
   - Setup Vite + TypeScript + Tailwind, adaptador híbrido (`REST` <-> `MCP App`), dicionários `PT-BR`/`EN`, telas de Login/Equipe, Dashboard com Backup/Restore, Protocolo (Quórum + Amostra Piloto), Importação (`.xml` + *Snowballing* + Duplicatas) e Visualizador de *Audit Log*.

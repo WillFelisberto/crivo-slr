@@ -1,0 +1,17 @@
+{
+  "name": "crivo-slr",
+  "displayName": "Crivo SLR",
+  "version": "0.1.0",
+  "description": "Open-source Rayyan-inspired Systematic Literature Review (SLR) & Scoping Review platform with True Blind Mode, PICO/PICOC, PRISMA 2020, and Human+AI screening.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "Willian de Souza",
+    "url": "https://github.com/WillFelisberto/crivo-slr"
+  },
+  "repository": "https://github.com/WillFelisberto/crivo-slr",
+  "suggestedPrompts": [
+    "Open Crivo SLR in the side pane and list my active systematic reviews",
+    "Run blind Title/Abstract screening on the undecided queue for my active review",
+    "Fetch Open Access PDFs and extract structured data with exact page citations"
+  ]
+}
