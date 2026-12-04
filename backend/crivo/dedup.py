@@ -365,6 +365,144 @@ def row_to_article_record(row: sqlite3.Row) -> ArticleRecord:
     )
 
 
+def _record_duplicate_history(
+    conn: sqlite3.Connection,
+    *,
+    review_id: str,
+    survivor_id: str,
+    discarded_id: str,
+    involved_ids: list[str],
+    similarity: float | None,
+    match_reason: str,
+    user_id: str | None,
+    action: str,
+    snapshot: dict[str, Any] | None,
+) -> None:
+    """Append-only duplicate resolution history record."""
+    import uuid as _uuid
+    from datetime import UTC, datetime
+    conn.execute(
+        """
+        INSERT INTO duplicate_resolution_history (
+            id, review_id, survivor_id, discarded_id, involved_ids_json,
+            similarity, match_reason, algorithm_version, user_id, timestamp,
+            snapshot_json, action
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, '1.0', ?, ?, ?, ?)
+        """,
+        (
+            _uuid.uuid4().hex,
+            review_id,
+            survivor_id,
+            discarded_id,
+            json_dumps(involved_ids),
+            similarity,
+            match_reason,
+            user_id,
+            datetime.now(UTC).isoformat(),
+            json_dumps(snapshot or {}),
+            action,
+        ),
+    )
+
+
+def article_has_conflicting_customizations(
+    conn: sqlite3.Connection,
+    review_id: str,
+    article_id: str,
+) -> bool:
+    """Return True if article has decisions, notes, labels, extractions, PDF, or customizations."""
+    # screening decisions
+    n = conn.execute(
+        "SELECT COUNT(*) FROM screening_decisions WHERE article_id = ?", (article_id,)
+    ).fetchone()[0]
+    if int(n) > 0:
+        return True
+    # article-level labels
+    row = conn.execute(
+        "SELECT labels FROM articles WHERE id = ?", (article_id,)
+    ).fetchone()
+    if row and json_loads(row["labels"], default=[]):
+        return True
+    # PDF attached
+    n = conn.execute(
+        "SELECT COUNT(*) FROM article_pdfs WHERE article_id = ?", (article_id,)
+    ).fetchone()[0]
+    if int(n) > 0:
+        return True
+    # extractions
+    n = conn.execute(
+        "SELECT COUNT(*) FROM extractions WHERE article_id = ?", (article_id,)
+    ).fetchone()[0]
+    if int(n) > 0:
+        return True
+    # stage memberships
+    n = conn.execute(
+        "SELECT COUNT(*) FROM article_stage_memberships WHERE article_id = ? AND status = 'active'",
+        (article_id,),
+    ).fetchone()[0]
+    if int(n) > 0:
+        return True
+    # decision notes inside screening_decisions already counted; check notes field
+    n = conn.execute(
+        "SELECT COUNT(*) FROM screening_decisions WHERE article_id = ? AND (notes != '' OR evidence_quote != '')",
+        (article_id,),
+    ).fetchone()[0]
+    return int(n) > 0
+
+
+def group_has_conflicting_customizations(
+    conn: sqlite3.Connection,
+    review_id: str,
+    article_ids: list[str],
+) -> bool:
+    """Return True if ANY record in the duplicate group has conflicting customizations."""
+    return any(
+        article_has_conflicting_customizations(conn, review_id, aid)
+        for aid in article_ids
+    )
+
+
+def has_reconciliation_conflict(
+    conn: sqlite3.Connection,
+    review_id: str,
+    survivor_id: str,
+    discarded_id: str,
+    stage: str,
+) -> bool:
+    """Two records with diverging votes from same reviewer on same stage -> reconciliation conflict."""
+    rows = conn.execute(
+        """
+        SELECT user_id, decision FROM screening_decisions
+        WHERE article_id = ? AND stage = ? AND review_id = ?
+        """,
+        (survivor_id, stage, review_id),
+    ).fetchall()
+    survivor_votes = {str(r["user_id"]): str(r["decision"]) for r in rows}
+    rows = conn.execute(
+        """
+        SELECT user_id, decision FROM screening_decisions
+        WHERE article_id = ? AND stage = ? AND review_id = ?
+        """,
+        (discarded_id, stage, review_id),
+    ).fetchall()
+    for r in rows:
+        uid = str(r["user_id"])
+        if uid in survivor_votes and survivor_votes[uid] != str(r["decision"]):
+            return True
+    return False
+
+
+def _blocking_key(rec: dict[str, Any]) -> tuple:
+    """Blocking key for candidate generation to avoid O(n^2)."""
+    doi = rec.get("doi") or ""
+    pmid = rec.get("pmid") or ""
+    arxiv = rec.get("arxiv_id") or ""
+    year = rec.get("year") or ""
+    title_tokens = sorted(set((rec.get("normalized_title") or "").split()))[:5]
+    author = extract_first_author_surname(rec.get("authors") or [])
+    return (doi, pmid, arxiv, str(year), tuple(title_tokens), author)
+
+
 def execute_deduplication(
     db: Database,
     review_id: str,
@@ -409,18 +547,49 @@ def execute_deduplication(
 
         # Collect candidate edges >= flag_threshold (skipping pairs where BOTH were marked not_duplicate)
         edges: list[tuple[float, str, str, str]] = []
-        for i in range(n):
+        # Candidate pairs: use blocking for large corpora to avoid O(n^2)
+        candidate_pairs: list[tuple[int, int]] = []
+        if n <= 50:
+            for i in range(n):
+                for j in range(i + 1, n):
+                    candidate_pairs.append((i, j))
+        else:
+            # Blocking by exact identifiers + year + author + title token
+            blocks: dict[tuple, list[int]] = {}
+            for i, rec in enumerate(records):
+                # exact ID blocks
+                if rec.get("doi"):
+                    blocks.setdefault(("doi", rec["doi"]), []).append(i)
+                if rec.get("pmid"):
+                    blocks.setdefault(("pmid", rec["pmid"]), []).append(i)
+                if rec.get("arxiv_id"):
+                    blocks.setdefault(("arxiv", rec["arxiv_id"]), []).append(i)
+                # fuzzy block: year + author + first title token
+                year = rec.get("year") or ""
+                author = extract_first_author_surname(rec.get("authors") or [])
+                tokens = (rec.get("normalized_title") or "").split()
+                first_tok = tokens[0] if tokens else ""
+                blocks.setdefault(("fuzzy", str(year), author, first_tok), []).append(i)
+            seen_pairs: set[tuple[int, int]] = set()
+            for members in blocks.values():
+                members.sort()
+                for a in range(len(members)):
+                    for b in range(a + 1, len(members)):
+                        i, j = members[a], members[b]
+                        if (i, j) not in seen_pairs:
+                            seen_pairs.add((i, j))
+                            candidate_pairs.append((i, j))
+        for i, j in candidate_pairs:
             rec_a = records[i]
-            for j in range(i + 1, n):
-                rec_b = records[j]
-                if (
-                    rec_a["dedup_status"] == DedupStatus.NOT_DUPLICATE.value
-                    and rec_b["dedup_status"] == DedupStatus.NOT_DUPLICATE.value
-                ):
-                    continue
-                sim, reason = compute_pair_similarity(rec_a, rec_b)
-                if sim >= flag_threshold:
-                    edges.append((sim, reason, rec_a["id"], rec_b["id"]))
+            rec_b = records[j]
+            if (
+                rec_a["dedup_status"] == DedupStatus.NOT_DUPLICATE.value
+                and rec_b["dedup_status"] == DedupStatus.NOT_DUPLICATE.value
+            ):
+                continue
+            sim, reason = compute_pair_similarity(rec_a, rec_b)
+            if sim >= flag_threshold:
+                edges.append((sim, reason, rec_a["id"], rec_b["id"]))
 
         # Sort highest confidence first
         edges.sort(key=lambda item: item[0], reverse=True)
@@ -451,9 +620,32 @@ def execute_deduplication(
             if dup["dedup_status"] == DedupStatus.NOT_DUPLICATE.value:
                 continue
 
-            is_auto = auto_resolve and (
-                sim >= auto_resolve_threshold
-                or reason in ("exact_doi", "exact_pmid")
+            # Antes de auto-resolver, verificar se qualquer registro do grupo
+            # possui decisões, notas, labels, extrações, PDF, ou eventos de customização.
+            # Se possuir, não fazer auto-merge silencioso; exigir revisão humana.
+            group_members = [survivor["id"], dup["id"]]
+            # include already-clustered members
+            cluster_members = [rid for rid, root in parent.items() if find_root(rid) == survivor["id"]]
+            group_members = sorted(set(group_members + cluster_members + [survivor["id"], dup["id"]]))
+            group_has_customs = group_has_conflicting_customizations(
+                conn, review_id, group_members
+            )
+            # reconciliation conflict: same reviewer diverging votes on same stage
+            recon_conflict = any(
+                has_reconciliation_conflict(conn, review_id, survivor["id"], member, stage)
+                for stage in ("tiab", "fulltext")
+                for member in group_members
+                if member != survivor["id"]
+            )
+
+            is_auto = (
+                auto_resolve
+                and not group_has_customs
+                and not recon_conflict
+                and (
+                    sim >= auto_resolve_threshold
+                    or reason in ("exact_doi", "exact_pmid")
+                )
             )
             parent[dup["id"]] = survivor["id"]
 
@@ -462,6 +654,7 @@ def execute_deduplication(
                 dup["dedup_status"] = DedupStatus.RESOLVED_DUPLICATE.value
                 dup["duplicate_of_id"] = survivor["id"]
                 dup["duplicate_similarity"] = sim
+                # Preserve PDFs: never delete article_pdfs rows. Keep duplicate's PDFs accessible.
                 conn.execute(
                     """
                     UPDATE articles
@@ -471,6 +664,19 @@ def execute_deduplication(
                     WHERE id = ?
                     """,
                     (survivor["id"], sim, dup["id"]),
+                )
+                # duplicate_resolution_history (transactional, append-only)
+                _record_duplicate_history(
+                    conn,
+                    review_id=review_id,
+                    survivor_id=survivor["id"],
+                    discarded_id=dup["id"],
+                    involved_ids=group_members,
+                    similarity=sim,
+                    match_reason=reason,
+                    user_id=actor_user_id,
+                    action="auto_merge",
+                    snapshot=dup,
                 )
                 auto_resolved_count += 1
             else:

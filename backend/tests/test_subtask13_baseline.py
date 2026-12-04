@@ -631,6 +631,20 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             created_by TEXT NOT NULL REFERENCES users(id),
             UNIQUE (review_id, study_id, article_id)
         );
+        CREATE TABLE IF NOT EXISTS duplicate_resolution_history (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            survivor_id TEXT NOT NULL,
+            discarded_id TEXT NOT NULL,
+            involved_ids_json TEXT NOT NULL DEFAULT '[]',
+            similarity REAL,
+            match_reason TEXT NOT NULL DEFAULT '',
+            algorithm_version TEXT NOT NULL DEFAULT '1.0',
+            user_id TEXT REFERENCES users(id),
+            timestamp TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL DEFAULT '{}',
+            action TEXT NOT NULL DEFAULT 'merge'
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -820,6 +834,20 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             created_at TEXT NOT NULL,
             created_by TEXT NOT NULL REFERENCES users(id),
             UNIQUE (review_id, study_id, article_id)
+        );
+        CREATE TABLE IF NOT EXISTS duplicate_resolution_history (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            survivor_id TEXT NOT NULL,
+            discarded_id TEXT NOT NULL,
+            involved_ids_json TEXT NOT NULL DEFAULT '[]',
+            similarity REAL,
+            match_reason TEXT NOT NULL DEFAULT '',
+            algorithm_version TEXT NOT NULL DEFAULT '1.0',
+            user_id TEXT REFERENCES users(id),
+            timestamp TEXT NOT NULL,
+            snapshot_json TEXT NOT NULL DEFAULT '{}',
+            action TEXT NOT NULL DEFAULT 'merge'
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

@@ -29,6 +29,7 @@ from crivo.dedup import (
     execute_deduplication,
     fetch_duplicate_pairs,
     merge_missing_metadata_into_survivor,
+    _record_duplicate_history,
     normalize_arxiv_id,
     normalize_doi,
     normalize_pmid,
@@ -1393,11 +1394,165 @@ class CrivoService:
                 review_id=review_id,
                 details={"survivor_id": survivor_id, "discarded_id": discarded_id},
             )
+            _record_duplicate_history(
+                conn,
+                review_id=review_id,
+                survivor_id=survivor_id,
+                discarded_id=discarded_id,
+                involved_ids=[survivor_id, discarded_id],
+                similarity=float(sim_val),
+                match_reason="manual",
+                user_id=caller_user_id,
+                action="merge",
+                snapshot=disc_dict,
+            )
             final_surv = conn.execute(
                 "SELECT * FROM articles WHERE id = ?", (survivor_id,)
             ).fetchone()
             assert final_surv is not None
             return row_to_article_record(final_surv)
+
+    def keep_both_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        duplicate_article_id: str,
+    ) -> ArticleRecord:
+        """
+        Keep Both Articles: mark pair as not_duplicate and persist decision for future dedup runs.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM articles WHERE id = ? AND review_id = ?",
+                (duplicate_article_id, review_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(
+                    f"Article '{duplicate_article_id}' not found in review '{review_id}'."
+                )
+            survivor_id = row["duplicate_of_id"]
+            conn.execute(
+                """
+                UPDATE articles
+                SET dedup_status = 'not_duplicate', duplicate_of_id = NULL, duplicate_similarity = NULL
+                WHERE id = ?
+                """,
+                (duplicate_article_id,),
+            )
+            if survivor_id:
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET dedup_status = 'unique'
+                    WHERE id = ? AND dedup_status = 'pending_duplicate'
+                    """,
+                    (survivor_id,),
+                )
+            self.db.record_audit(
+                conn,
+                action="dedup.keep_both",
+                target_type="article",
+                target_id=duplicate_article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={"survivor_id": survivor_id},
+            )
+            updated = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (duplicate_article_id,)
+            ).fetchone()
+            assert updated is not None
+            return row_to_article_record(updated)
+
+    def restore_duplicate(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        discarded_article_id: str,
+        restore_as: Literal["independent", "not_duplicate"] = "independent",
+    ) -> ArticleRecord:
+        """
+        Restore a resolved-duplicate article auditedly without deleting prior audit trail.
+        - independent: reopen as independent (unique), clear duplicate_of_id
+        - not_duplicate: mark not_duplicate, clear duplicate_of_id
+        Requires IMPORT_AND_CURATE.
+        """
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM articles WHERE id = ? AND review_id = ?",
+                (discarded_article_id, review_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(
+                    f"Article '{discarded_article_id}' not found in review '{review_id}'."
+                )
+            previous_status = str(row["dedup_status"])
+            new_status = "unique" if restore_as == "independent" else "not_duplicate"
+            conn.execute(
+                """
+                UPDATE articles
+                SET dedup_status = ?, duplicate_of_id = NULL, duplicate_similarity = NULL
+                WHERE id = ?
+                """,
+                (new_status, discarded_article_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="dedup.restored",
+                target_type="article",
+                target_id=discarded_article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "previous_status": previous_status,
+                    "restored_as": new_status,
+                },
+            )
+            _record_duplicate_history(
+                conn,
+                review_id=review_id,
+                survivor_id=str(row["duplicate_of_id"] or ""),
+                discarded_id=discarded_article_id,
+                involved_ids=[discarded_article_id],
+                similarity=row["duplicate_similarity"],
+                match_reason="restore",
+                user_id=caller_user_id,
+                action="restore",
+                snapshot=row_to_article_dict(row),
+            )
+            updated = conn.execute(
+                "SELECT * FROM articles WHERE id = ?", (discarded_article_id,)
+            ).fetchone()
+            assert updated is not None
+            return row_to_article_record(updated)
+
+    def list_duplicate_resolution_history(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        limit: int = 100,
+    ) -> list[dict]:
+        """Return append-only duplicate resolution history."""
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM duplicate_resolution_history
+                WHERE review_id = ?
+                ORDER BY timestamp DESC, rowid DESC
+                LIMIT ?
+                """,
+                (review_id, max(1, limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def export_review_articles(
         self,

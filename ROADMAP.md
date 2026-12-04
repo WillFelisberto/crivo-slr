@@ -43,8 +43,8 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 16 (Issue #18) — PRISMA 2020 com estados reais de recuperação, avaliação e inclusão** (P0)
   - Estados explícitos `not_sought/sought/retrieved/not_retrieved/assessed/excluded/included`; sought=membership fulltext; retrieved=PDF ou confirmação; assessed=decisão Full Text registrada; `article_study_links` agrupa múltiplos reports por study; `fulltext_status` independente de `pdf_status`; validação de equações + `reconciliation_errors`; `mark_pdf_retrieval_status` sincroniza fulltext_status.
 
-- [ ] **Subtask 17 (Issue #19) — Desduplicação segura: preservar decisões, PDFs, extrações e permitir restauração** (P0)
-  - Merge consolidando decisões, extrações e customizações; recuperação de duplicata excluída; preservação de trabalho já feito.
+- [x] **Subtask 17 (Issue #19) — Desduplicação segura: preservar decisões, PDFs, extrações e permitir restauração** (P0)
+  - `duplicate_resolution_history` append-only + `duplicate_group_id`; antes de auto-merge verifica customizações (decisões/notas/labels/extrações/PDF/membership); conflito de reconciliação (mesmo revisor divergente) → revisão humana; preserva votos originais; PDFs nunca apagados; `restore_duplicate`, `keep_both_articles`, `list_duplicate_resolution_history`; blocking para evitar O(n²).
 
 - [ ] **Subtask 18 (Issue #20) — Workbench paginado, filtros estáveis e otimização de consultas** (P0)
   - Paginação/cursor no Workbench, total de resultados, otimização de consultas N+1, filtros estáveis.
