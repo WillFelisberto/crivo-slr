@@ -226,6 +226,10 @@ CREATE TABLE IF NOT EXISTS article_stage_memberships (
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_review_stage ON article_stage_memberships(review_id, stage);
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_article ON article_stage_memberships(article_id);
 CREATE INDEX IF NOT EXISTS idx_article_stage_memberships_status ON article_stage_memberships(review_id, article_id, stage, status);
+CREATE INDEX IF NOT EXISTS idx_articles_review_dedup_created ON articles(review_id, dedup_status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_articles_review_batch ON articles(review_id, batch_id);
+CREATE INDEX IF NOT EXISTS idx_articles_review_year ON articles(review_id, year);
+CREATE INDEX IF NOT EXISTS idx_articles_review_pdf ON articles(review_id, pdf_status);
 
 CREATE TABLE IF NOT EXISTS article_study_links (
     id TEXT PRIMARY KEY,

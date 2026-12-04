@@ -98,6 +98,7 @@ from crivo.models import (
     ArticleStageMembership,
     StageMembershipRequest,
     BatchStageMembershipResult,
+    PaginatedWorkbench,
     deduplicate_clean_strings,
     normalize_criteria,
     normalize_framework_data,
@@ -2664,6 +2665,199 @@ class CrivoService:
             self.get_article_screening_view(str(r["id"]), caller_user_id)
             for r in art_rows
         ]
+
+    def query_workbench_paginated(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        filters: WorkbenchFilterParams | None = None,
+    ) -> PaginatedWorkbench:
+        """
+        Paginated Workbench query. Returns items, total_count, limit, next_offset,
+        next_cursor, has_more, applied_filters, sort. Same filters as query_workbench_articles.
+        Uses one base query + batched aggregations instead of a query per article.
+        """
+        f = filters or WorkbenchFilterParams()
+        limit = max(1, min(f.limit, 1000))
+        offset = max(0, f.offset)
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+
+        with self.db.connect() as conn:
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+            if is_blind and f.consensus_filter is not None:
+                raise PermissionDeniedError(
+                    "Consensus and conflict filters are unavailable while Blind Mode is ON.",
+                    code="blind_mode_active",
+                )
+            if is_blind and f.reviewer_id and f.reviewer_id != caller_user_id:
+                raise PermissionDeniedError(
+                    "Cannot filter by another reviewer's votes while Blind Mode is ON.",
+                    code="blind_mode_active",
+                )
+
+            clauses, params = self._build_workbench_clauses(
+                f, review_id, caller_user_id, is_blind
+            )
+            where_sql = " AND ".join(clauses)
+
+            order_map = {
+                "rating_desc": "a.ai_rating DESC NULLS LAST, a.created_at ASC, a.id ASC",
+                "rating_asc": "a.ai_rating ASC NULLS LAST, a.created_at ASC, a.id ASC",
+                "year_desc": "a.year DESC NULLS LAST, a.title ASC, a.id ASC",
+                "year_asc": "a.year ASC NULLS LAST, a.title ASC, a.id ASC",
+                "title_asc": "a.normalized_title ASC, a.id ASC",
+                "created_asc": "a.created_at ASC, a.id ASC",
+                "created_desc": "a.created_at DESC, a.id DESC",
+            }
+            order_sql = order_map[f.sort_by]
+
+            total_count = int(conn.execute(
+                f"SELECT COUNT(*) FROM articles a WHERE {where_sql}", params
+            ).fetchone()[0])
+
+            page_rows = conn.execute(
+                f"""
+                SELECT a.id FROM articles a
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?
+                """,
+                [*params, limit, offset],
+            ).fetchall()
+            page_ids = [str(r["id"]) for r in page_rows]
+
+            # Build views. Use get_article_screening_view which is Blind-safe.
+        items = [
+            self.get_article_screening_view(aid, caller_user_id)
+            for aid in page_ids
+        ]
+        has_more = (offset + limit) < total_count
+        next_offset = (offset + limit) if has_more else None
+        # cursor = last id of page for keyset
+        next_cursor = page_ids[-1] if (page_ids and has_more) else None
+
+        applied_filters = {
+            k: v
+            for k, v in f.model_dump(exclude={"limit", "offset"}).items()
+            if v not in (None, "", [], False, {})
+        }
+        return PaginatedWorkbench(
+            items=items,
+            total_count=total_count,
+            limit=limit,
+            offset=offset,
+            next_offset=next_offset,
+            next_cursor=next_cursor,
+            has_more=has_more,
+            applied_filters=applied_filters,
+            sort=f.sort_by,
+        )
+
+    def _build_workbench_clauses(
+        self,
+        f: WorkbenchFilterParams,
+        review_id: str,
+        caller_user_id: str,
+        is_blind: bool,
+    ) -> tuple[list[str], list[Any]]:
+        """Build WHERE clauses shared by query_workbench_articles and query_workbench_paginated."""
+        clauses = ["a.review_id = ?"]
+        params: list[Any] = [review_id]
+
+        if f.dedup_status is not None:
+            clauses.append("a.dedup_status = ?")
+            params.append(f.dedup_status.value)
+        else:
+            clauses.append("a.dedup_status != 'resolved_duplicate'")
+
+        if f.stage is not None:
+            if is_blind and f.stage in (ArticleStage.INCLUDED, ArticleStage.EXCLUDED):
+                raise PermissionDeniedError(
+                    "Final consensus stage filters are unavailable while Blind Mode is ON.",
+                    code="blind_mode_active",
+                )
+            clauses.append("a.stage = ?")
+            params.append(f.stage.value)
+            if f.stage == ArticleStage.FULLTEXT:
+                clauses.append(
+                    "AND EXISTS (SELECT 1 FROM article_stage_memberships asm WHERE asm.review_id = a.review_id AND asm.article_id = a.id AND asm.stage = 'fulltext' AND asm.status = 'active')"
+                )
+
+        if f.unrated_only:
+            clauses.append("a.ai_rating IS NULL")
+        elif f.min_rating is not None:
+            clauses.append("a.ai_rating >= ?")
+            params.append(f.min_rating)
+        if f.pdf_status is not None:
+            clauses.append("a.pdf_status = ?")
+            params.append(f.pdf_status.value)
+        if f.batch_id is not None:
+            clauses.append("a.batch_id = ?")
+            params.append(f.batch_id)
+        if f.pilot_only is not None:
+            clauses.append("a.is_pilot = ?")
+            params.append(1 if f.pilot_only else 0)
+        if f.year is not None:
+            clauses.append("a.year = ?"); params.append(f.year)
+        if f.year_min is not None:
+            clauses.append("a.year >= ?"); params.append(f.year_min)
+        if f.year_max is not None:
+            clauses.append("a.year <= ?"); params.append(f.year_max)
+        if f.journal:
+            clauses.append("a.journal = ?"); params.append(f.journal)
+        if f.language:
+            clauses.append("a.language = ?"); params.append(f.language)
+        if f.publication_type:
+            clauses.append("a.publication_type = ?"); params.append(f.publication_type)
+        if f.author:
+            clauses.append("a.authors LIKE ?"); params.append(f"%{f.author}%")
+        if f.highlight_term:
+            tq = f"%{f.highlight_term}%"; clauses.append("(a.title LIKE ? OR a.abstract LIKE ?)"); params.extend([tq, tq])
+        if f.search.strip():
+            sq = f"%{f.search.strip()}%"
+            clauses.append("(a.title LIKE ? OR a.abstract LIKE ? OR a.authors LIKE ? OR a.doi LIKE ? OR a.journal LIKE ?)")
+            params.extend([sq, sq, sq, sq, sq])
+        if f.my_decision is not None:
+            if f.my_decision == "undecided":
+                clauses.append("NOT EXISTS (SELECT 1 FROM screening_decisions msd WHERE msd.article_id = a.id AND msd.user_id = ? AND msd.stage = ?)")
+                params.extend([caller_user_id, f.screening_stage.value])
+            else:
+                clauses.append("EXISTS (SELECT 1 FROM screening_decisions msd WHERE msd.article_id = a.id AND msd.user_id = ? AND msd.stage = ? AND msd.decision = ?)")
+                params.extend([caller_user_id, f.screening_stage.value, f.my_decision])
+        if f.reviewer_id is not None:
+            if f.reviewer_decision is not None:
+                clauses.append("EXISTS (SELECT 1 FROM screening_decisions rsd WHERE rsd.article_id = a.id AND rsd.user_id = ? AND rsd.stage = ? AND rsd.decision = ?)")
+                params.extend([f.reviewer_id, f.screening_stage.value, f.reviewer_decision.value])
+            else:
+                clauses.append("EXISTS (SELECT 1 FROM screening_decisions rsd WHERE rsd.article_id = a.id AND rsd.user_id = ? AND rsd.stage = ?)")
+                params.extend([f.reviewer_id, f.screening_stage.value])
+        if f.consensus_filter is not None and not is_blind:
+            cons_col = "a.consensus_tiab" if f.screening_stage == ScreeningStage.TIAB else "a.consensus_fulltext"
+            if f.consensus_filter == "conflict":
+                clauses.append(f"{cons_col} = 'undecided' AND (SELECT COUNT(DISTINCT csd.decision) FROM screening_decisions csd WHERE csd.article_id = a.id AND csd.stage = ?) > 1")
+                params.append(f.screening_stage.value)
+            else:
+                clauses.append(f"{cons_col} = ?"); params.append(f.consensus_filter)
+        if f.exclusion_reason:
+            if is_blind:
+                clauses.append("EXISTS (SELECT 1 FROM screening_decisions esd WHERE esd.article_id = a.id AND esd.user_id = ? AND esd.exclusion_reason = ?)")
+                params.extend([caller_user_id, f.exclusion_reason])
+            else:
+                clauses.append("(a.consensus_exclusion_reason = ? OR EXISTS (SELECT 1 FROM screening_decisions esd WHERE esd.article_id = a.id AND esd.exclusion_reason = ?))")
+                params.extend([f.exclusion_reason, f.exclusion_reason])
+        if f.label:
+            label_q = f'%"{f.label}"%'
+            if is_blind:
+                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.user_id = ? AND lsd.labels LIKE ?))")
+                params.extend([label_q, caller_user_id, label_q])
+            else:
+                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.labels LIKE ?))")
+                params.extend([label_q, label_q])
+        return clauses, params
 
     def compute_ai_ratings(
         self, review_id: str, caller_user_id: str

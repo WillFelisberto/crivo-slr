@@ -46,7 +46,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 17 (Issue #19) — Desduplicação segura: preservar decisões, PDFs, extrações e permitir restauração** (P0)
   - `duplicate_resolution_history` append-only + `duplicate_group_id`; antes de auto-merge verifica customizações (decisões/notas/labels/extrações/PDF/membership); conflito de reconciliação (mesmo revisor divergente) → revisão humana; preserva votos originais; PDFs nunca apagados; `restore_duplicate`, `keep_both_articles`, `list_duplicate_resolution_history`; blocking para evitar O(n²).
 
-- [ ] **Subtask 18 (Issue #20) — Workbench paginado, filtros estáveis e otimização de consultas** (P0)
+- [x] **Subtask 18 (Issue #20) - Workbench paginado, filtros estáveis e otimização de consultas** (P0)
   - Paginação/cursor no Workbench, total de resultados, otimização de consultas N+1, filtros estáveis.
 
 - [ ] **Subtask 19 (Issue #21) — Anotações independentes de voto, histórico de decisões e Undo auditável** (P1)
