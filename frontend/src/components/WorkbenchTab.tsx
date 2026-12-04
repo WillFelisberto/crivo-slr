@@ -84,7 +84,7 @@ function buildHighlightRules(protocol: ReviewProtocol): HighlightRule[] {
 function renderHighlightedText(text: string, rules: HighlightRule[], enabled: boolean): React.ReactNode {
   if (!enabled || !text || rules.length === 0) return text;
   const escaped = rules.map((r) => r.term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const regex = new RegExp(`\\b(${escaped.join('|')})\\b`, 'gi');
   const parts = text.split(regex);
   return parts.map((part, i) => {
     const matched = rules.find((r) => r.term.toLowerCase() === part.toLowerCase());
@@ -1406,7 +1406,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          onClick={() => void castVote('include')}
+                          onClick={() => void castVote('include', undefined, autoAdvance)}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
                             myActiveDecision?.decision === 'include'
                               ? 'bg-emerald-600 text-white ring-2 ring-emerald-400'
@@ -1419,7 +1419,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                         {screeningStage === 'tiab' && (
                           <button
                             type="button"
-                            onClick={() => void castVote('maybe')}
+                            onClick={() => void castVote('maybe', undefined, autoAdvance)}
                             className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
                               myActiveDecision?.decision === 'maybe'
                                 ? 'bg-amber-600 text-white ring-2 ring-amber-400'
@@ -1431,7 +1431,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                         )}
                         <button
                           type="button"
-                          onClick={() => void castVote('exclude')}
+                          onClick={() => void castVote('exclude', undefined, autoAdvance)}
                           className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold cursor-pointer ${
                             myActiveDecision?.decision === 'exclude'
                               ? 'bg-rose-600 text-white ring-2 ring-rose-400'
