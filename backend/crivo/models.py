@@ -115,6 +115,12 @@ class DecisionValue(StrEnum):
     MAYBE = "maybe"
 
 
+class ConflictResolutionMethod(StrEnum):
+    """Método de resolução de conflitos de triagem por revisão."""
+    CONSENSUS = "consensus"
+    MAJORITY = "majority"
+
+
 class ConsensusValue(StrEnum):
     UNDECIDED = "undecided"
     INCLUDE = "include"
@@ -517,6 +523,7 @@ class ReviewCreateRequest(BaseModel):
     keywords_exclude: list[str] = Field(default_factory=list)
     blind_mode: bool = True
     required_reviewers: int = Field(default=2, ge=1, le=20)
+    conflict_resolution_method: ConflictResolutionMethod = Field(default=ConflictResolutionMethod.CONSENSUS)
     attach_agent: bool = True
 
     @field_validator("title")
@@ -536,6 +543,7 @@ class ReviewCreateRequest(BaseModel):
 class ReviewMetadataUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=2, max_length=300)
     description: str | None = Field(default=None, max_length=5000)
+    conflict_resolution_method: ConflictResolutionMethod | None = None
 
     @field_validator("title")
     @classmethod
@@ -565,6 +573,7 @@ class ProtocolUpdateRequest(BaseModel):
     labels_catalog: list[str] | None = None
     keywords_include: list[str] | None = None
     keywords_exclude: list[str] | None = None
+    conflict_resolution_method: ConflictResolutionMethod | None = None
 
 
 class ReviewSummary(BaseModel):
@@ -578,6 +587,7 @@ class ReviewSummary(BaseModel):
     framework: ProtocolFramework
     blind_mode: bool
     required_reviewers: int = 2
+    conflict_resolution_method: ConflictResolutionMethod = ConflictResolutionMethod.CONSENSUS
     my_role: ReviewRole
     member_count: int
     total_articles: int
@@ -596,6 +606,7 @@ class ReviewDetail(BaseModel):
     description: str
     blind_mode: bool
     required_reviewers: int = 2
+    conflict_resolution_method: ConflictResolutionMethod = ConflictResolutionMethod.CONSENSUS
     my_role: ReviewRole
     protocol: ReviewProtocol
     members: list[ReviewMemberInfo]

@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS reviews (
     keywords_exclude TEXT NOT NULL DEFAULT '[]',
     blind_mode INTEGER NOT NULL DEFAULT 1 CHECK (blind_mode IN (0, 1)),
     required_reviewers INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1),
+    conflict_resolution_method TEXT NOT NULL DEFAULT 'consensus'
+        CHECK (conflict_resolution_method IN ('consensus', 'majority')),
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -287,6 +289,7 @@ class Database:
             migrations = [
                 ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1))"),
                 ("reviews", "required_reviewers", "INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1)"),
+                ("reviews", "conflict_resolution_method", "TEXT NOT NULL DEFAULT 'consensus' CHECK (conflict_resolution_method IN ('consensus', 'majority'))"),
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
             ]

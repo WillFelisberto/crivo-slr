@@ -93,6 +93,7 @@ from crivo.models import (
     SnowballReport,
     WorkbenchFacets,
     WorkbenchFilterParams,
+    ConflictResolutionMethod,
     deduplicate_clean_strings,
     normalize_criteria,
     normalize_framework_data,
@@ -193,6 +194,69 @@ def _build_validated_protocol(
         raise ValidationError(str(exc)) from exc
 
 
+def _apply_consensus_decision(
+    conn: sqlite3.Connection,
+    article_id: str,
+    stage_val: str,
+    agreed: str,
+    all_votes: list[sqlite3.Row],
+    consensus_col: str,
+) -> None:
+    """Aplica a decisão consolidada a um artigo."""
+    if stage_val == "tiab":
+        if agreed == "include":
+            conn.execute(
+                """
+                UPDATE articles
+                SET consensus_tiab = 'include',
+                    stage = CASE WHEN stage = 'screening' THEN 'fulltext' ELSE stage END
+                WHERE id = ?
+                """,
+                (article_id,),
+            )
+        elif agreed == "exclude":
+            reason = next(
+                (v["exclusion_reason"] for v in all_votes if v["exclusion_reason"]),
+                None,
+            )
+            conn.execute(
+                """
+                UPDATE articles
+                SET consensus_tiab = 'exclude',
+                    stage = 'excluded',
+                    consensus_exclusion_reason = COALESCE(?, consensus_exclusion_reason)
+                WHERE id = ?
+                """,
+                (reason, article_id),
+            )
+    else:
+        if agreed == "include":
+            conn.execute(
+                """
+                UPDATE articles
+                SET consensus_fulltext = 'include',
+                    stage = 'included'
+                WHERE id = ?
+                """,
+                (article_id,),
+            )
+        elif agreed == "exclude":
+            reason = next(
+                (v["exclusion_reason"] for v in all_votes if v["exclusion_reason"]),
+                "Excluded at full-text",
+            )
+            conn.execute(
+                """
+                UPDATE articles
+                SET consensus_fulltext = 'exclude',
+                    stage = 'excluded',
+                    consensus_exclusion_reason = ?
+                WHERE id = ?
+                """,
+                (reason, article_id),
+            )
+
+
 class CrivoService:
     """Core application service orchestrating reviews, protocols, RBAC, and SLR workflows."""
 
@@ -249,8 +313,9 @@ class CrivoService:
                     id, title, description, framework, framework_data,
                     research_questions, inclusion_criteria, exclusion_criteria,
                     exclusion_reasons, labels_catalog, keywords_include, keywords_exclude,
-                    blind_mode, required_reviewers, created_by, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    blind_mode, required_reviewers, conflict_resolution_method,
+                    created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     review_id,
@@ -267,6 +332,7 @@ class CrivoService:
                     serialized["keywords_exclude"],
                     1 if req.blind_mode else 0,
                     req.required_reviewers,
+                    req.conflict_resolution_method.value,
                     creator.id,
                     now,
                     now,
@@ -318,6 +384,7 @@ class CrivoService:
                     r.framework,
                     r.blind_mode,
                     r.required_reviewers,
+                    r.conflict_resolution_method,
                     r.created_by,
                     r.created_at,
                     r.updated_at,
@@ -343,6 +410,7 @@ class CrivoService:
                 framework=ProtocolFramework(row["framework"]),
                 blind_mode=bool(row["blind_mode"]),
                 required_reviewers=int(row["required_reviewers"]),
+                conflict_resolution_method=ConflictResolutionMethod(row["conflict_resolution_method"]),
                 my_role=ReviewRole(row["my_role"]),
                 member_count=int(row["member_count"]),
                 total_articles=int(row["total_articles"]),
@@ -382,6 +450,7 @@ class CrivoService:
             description=row["description"],
             blind_mode=bool(row["blind_mode"]),
             required_reviewers=int(row["required_reviewers"]),
+            conflict_resolution_method=ConflictResolutionMethod(row["conflict_resolution_method"]),
             my_role=my_role,
             protocol=protocol,
             members=members,
@@ -409,16 +478,22 @@ class CrivoService:
         )
         with self.db.connect() as conn:
             row = conn.execute(
-                "SELECT title, description FROM reviews WHERE id = ?",
+                "SELECT title, description, conflict_resolution_method, blind_mode FROM reviews WHERE id = ?",
                 (review_id,),
             ).fetchone()
             assert row is not None
             new_title = req.title if req.title is not None else row["title"]
             new_desc = req.description if req.description is not None else row["description"]
+            new_method = (
+                req.conflict_resolution_method.value
+                if req.conflict_resolution_method is not None
+                else row["conflict_resolution_method"]
+            )
+            previous_method = row["conflict_resolution_method"]
             now = utc_now_iso()
             conn.execute(
-                "UPDATE reviews SET title = ?, description = ?, updated_at = ? WHERE id = ?",
-                (new_title, new_desc, now, review_id),
+                "UPDATE reviews SET title = ?, description = ?, conflict_resolution_method = ?, updated_at = ? WHERE id = ?",
+                (new_title, new_desc, new_method, now, review_id),
             )
             self.db.record_audit(
                 conn,
@@ -427,8 +502,10 @@ class CrivoService:
                 target_id=review_id,
                 user_id=caller_user_id,
                 review_id=review_id,
-                details={"title": new_title},
+                details={"title": new_title, "previous_conflict_resolution_method": previous_method, "new_conflict_resolution_method": new_method},
             )
+            if not bool(row["blind_mode"]):
+                self._recalculate_consensus_in_tx(conn, review_id)
         return self.get_review(review_id, caller_user_id)
 
     def set_blind_mode(
@@ -450,7 +527,7 @@ class CrivoService:
                 (1 if blind_mode else 0, now, review_id),
             )
             if not blind_mode:
-                self._sync_unanimous_consensus_in_tx(conn, review_id)
+                self._recalculate_consensus_in_tx(conn, review_id)
             self.db.record_audit(
                 conn,
                 action="review.blind_mode_toggled",
@@ -562,6 +639,12 @@ class CrivoService:
             )
             serialized = _serialize_protocol_fields(updated_protocol)
             now = utc_now_iso()
+            previous_method = str(row["conflict_resolution_method"])
+            new_method = (
+                req.conflict_resolution_method.value
+                if req.conflict_resolution_method is not None
+                else previous_method
+            )
             conn.execute(
                 """
                 UPDATE reviews
@@ -575,6 +658,7 @@ class CrivoService:
                     labels_catalog = ?,
                     keywords_include = ?,
                     keywords_exclude = ?,
+                    conflict_resolution_method = ?,
                     updated_at = ?
                 WHERE id = ?
                 """,
@@ -588,6 +672,7 @@ class CrivoService:
                     serialized["labels_catalog"],
                     serialized["keywords_include"],
                     serialized["keywords_exclude"],
+                    new_method,
                     now,
                     review_id,
                 ),
@@ -604,8 +689,12 @@ class CrivoService:
                     "rq_count": len(updated_protocol.research_questions),
                     "ci_count": len(updated_protocol.inclusion_criteria),
                     "ce_count": len(updated_protocol.exclusion_criteria),
+                    "previous_conflict_resolution_method": previous_method,
+                    "new_conflict_resolution_method": new_method,
                 },
             )
+            if not bool(row["blind_mode"]):
+                self._recalculate_consensus_in_tx(conn, review_id)
 
         return self.get_review(review_id, caller_user_id)
 
@@ -1358,39 +1447,59 @@ class CrivoService:
         )
 
     @staticmethod
-    def _sync_unanimous_consensus_in_tx(
+    def _recalculate_consensus_in_tx(
         conn: sqlite3.Connection, review_id: str
     ) -> None:
         """
-        When `blind_mode == False`, automatically promote active articles where at least
-        `quorum = min(required_reviewers, active_stage_voters)` reviewers voted and agreed
-        without conflict.
+        Recalcular consenso/maioria para artigos com `consensus_* = 'undecided'`.
+
+        Regras por método configurado na review:
+        - consensus: somente conclui quando TODOS os revisores elegíveis
+          (owner/collaborator/reviewer, excluindo Viewer; agent apenas se membro)
+          registraram decisão final (include/exclude) e todos concordam.
+          Maybe não conta como voto final e nunca conclui o artigo.
+        - majority: conclui quando há maioria clara entre votos finais
+          include/exclude e pelo menos `required_reviewers` votos finais
+          foram registrados. Empate mantém conflito. Maybe é ignorado.
+
+        O quórum `required_reviewers` é um mínimo fixo — nunca cai conforme
+        a primeira pessoa começa a votar.
         """
         rev_row = conn.execute(
-            "SELECT required_reviewers FROM reviews WHERE id = ?", (review_id,)
+            """
+            SELECT required_reviewers, conflict_resolution_method
+            FROM reviews WHERE id = ?
+            """,
+            (review_id,),
         ).fetchone()
-        configured_quorum = int(rev_row["required_reviewers"]) if rev_row else 2
+        if rev_row is None:
+            return
+        configured_quorum = int(rev_row["required_reviewers"])
+        method = str(rev_row["conflict_resolution_method"])
+
+        # Revisores elegíveis a votar (owner, collaborator, reviewer; excluindo viewer)
+        eligible_rows = conn.execute(
+            """
+            SELECT rm.user_id FROM review_members rm
+            JOIN users u ON u.id = rm.user_id
+            WHERE rm.review_id = ?
+              AND rm.role IN ('owner', 'collaborator', 'reviewer')
+              AND u.is_system_agent = 0
+            """,
+            (review_id,),
+        ).fetchall()
+        eligible_user_ids = {str(r["user_id"]) for r in eligible_rows}
+        total_eligible = len(eligible_user_ids)
+        if total_eligible == 0:
+            return
 
         for stage_val in ("tiab", "fulltext"):
-            voter_count_row = conn.execute(
-                """
-                SELECT COUNT(DISTINCT user_id) FROM screening_decisions
-                WHERE review_id = ? AND stage = ?
-                """,
-                (review_id, stage_val),
-            ).fetchone()
-            active_voters = int(voter_count_row[0]) if voter_count_row else 0
-            if active_voters == 0:
-                continue
-            expected_voters = min(max(1, configured_quorum), active_voters)
-
             consensus_col = (
                 "consensus_tiab" if stage_val == "tiab" else "consensus_fulltext"
             )
             art_rows = conn.execute(
                 f"""
-                SELECT id, stage, {consensus_col} AS current_consensus
-                FROM articles
+                SELECT id FROM articles
                 WHERE review_id = ?
                   AND dedup_status != 'resolved_duplicate'
                   AND {consensus_col} = 'undecided'
@@ -1402,78 +1511,52 @@ class CrivoService:
                 aid = str(ar["id"])
                 votes = conn.execute(
                     """
-                    SELECT decision, exclusion_reason
+                    SELECT user_id, decision, exclusion_reason
                     FROM screening_decisions
                     WHERE article_id = ? AND stage = ?
-                    ORDER BY updated_at DESC
+                    ORDER BY updated_at ASC
                     """,
                     (aid, stage_val),
                 ).fetchall()
-                if len(votes) < expected_voters:
-                    continue
-                distinct_decisions = {str(v["decision"]) for v in votes}
-                if len(distinct_decisions) != 1:
-                    continue
 
-                agreed = next(iter(distinct_decisions))
-                if stage_val == "tiab":
-                    if agreed == "include":
-                        conn.execute(
-                            """
-                            UPDATE articles
-                            SET consensus_tiab = 'include',
-                                stage = CASE WHEN stage = 'screening' THEN 'fulltext' ELSE stage END
-                            WHERE id = ?
-                            """,
-                            (aid,),
-                        )
-                    elif agreed == "exclude":
-                        reason = next(
-                            (v["exclusion_reason"] for v in votes if v["exclusion_reason"]),
-                            None,
-                        )
-                        conn.execute(
-                            """
-                            UPDATE articles
-                            SET consensus_tiab = 'exclude',
-                                stage = 'excluded',
-                                consensus_exclusion_reason = COALESCE(?, consensus_exclusion_reason)
-                            WHERE id = ?
-                            """,
-                            (reason, aid),
-                        )
-                    elif agreed == "maybe":
-                        conn.execute(
-                            "UPDATE articles SET consensus_tiab = 'maybe' WHERE id = ?",
-                            (aid,),
-                        )
+                # Separa votos finais (include/exclude) de Maybe (indeciso)
+                final_votes = [
+                    v for v in votes if str(v["decision"]) in ("include", "exclude")
+                ]
+                maybe_votes = [
+                    v for v in votes if str(v["decision"]) == "maybe"
+                ]
+
+                # Distinct decisions finais (ignorando maybe)
+                distinct_final = {str(v["decision"]) for v in final_votes}
+                distinct_users = {str(v["user_id"]) for v in final_votes}
+
+                if method == "consensus":
+                    # Consensus: todos elegíveis devem ter votado final e concordar
+                    if len(distinct_users) < total_eligible:
+                        continue
+                    if len(distinct_final) != 1:
+                        continue
+                    agreed = next(iter(distinct_final))
+                    _apply_consensus_decision(
+                        conn, aid, stage_val, agreed, votes, consensus_col
+                    )
                 else:
-                    # fulltext stage
-                    if agreed == "include":
-                        conn.execute(
-                            """
-                            UPDATE articles
-                            SET consensus_fulltext = 'include',
-                                stage = 'included'
-                            WHERE id = ?
-                            """,
-                            (aid,),
-                        )
-                    elif agreed == "exclude":
-                        reason = next(
-                            (v["exclusion_reason"] for v in votes if v["exclusion_reason"]),
-                            "Excluded at full-text",
-                        )
-                        conn.execute(
-                            """
-                            UPDATE articles
-                            SET consensus_fulltext = 'exclude',
-                                stage = 'excluded',
-                                consensus_exclusion_reason = ?
-                            WHERE id = ?
-                            """,
-                            (reason, aid),
-                        )
+                    # majority: maioria clara entre votos finais, mínimo de required_reviewers
+                    if len(final_votes) < configured_quorum:
+                        continue
+                    if len(distinct_final) != 1:
+                        continue
+                    winner = next(iter(distinct_final))
+                    winner_count = sum(
+                        1 for v in final_votes if str(v["decision"]) == winner
+                    )
+                    loser_count = len(final_votes) - winner_count
+                    if winner_count <= loser_count:
+                        continue  # empate ou sem maioria clara
+                    _apply_consensus_decision(
+                        conn, aid, stage_val, winner, votes, consensus_col
+                    )
 
     def submit_screening_decisions(
         self,
@@ -1527,7 +1610,7 @@ class CrivoService:
 
         with self.db.connect() as conn:
             rev_row = conn.execute(
-                "SELECT blind_mode, labels_catalog FROM reviews WHERE id = ?",
+                "SELECT blind_mode, labels_catalog, conflict_resolution_method, required_reviewers FROM reviews WHERE id = ?",
                 (review_id,),
             ).fetchone()
             assert rev_row is not None
@@ -1626,7 +1709,7 @@ class CrivoService:
                             f"UPDATE articles SET {consensus_col} = 'undecided' WHERE id = ?",
                             (item.article_id,),
                         )
-                self._sync_unanimous_consensus_in_tx(conn, review_id)
+                self._recalculate_consensus_in_tx(conn, review_id)
 
             self.db.record_audit(
                 conn,
@@ -2610,7 +2693,7 @@ class CrivoService:
                 (required_reviewers, now, review_id),
             )
             if not bool(rev_row["blind_mode"]):
-                self._sync_unanimous_consensus_in_tx(conn, review_id)
+                self._recalculate_consensus_in_tx(conn, review_id)
             self.db.record_audit(
                 conn,
                 action="review.quorum_updated",
@@ -2637,6 +2720,7 @@ class CrivoService:
         """
         Resolve an open conflict by majority vote across reviewers (e.g., 3rd Reviewer Tie-Breaker).
         Requires `owner` role and `blind_mode == False`.
+        Maybe votes are ignored — only include/exclude count toward the majority.
         """
         self.auth.require_permission(
             review_id, caller_user_id, Permission.TOGGLE_BLIND_AND_RESOLVE
@@ -2662,9 +2746,18 @@ class CrivoService:
                     f"No votes found for article '{article_id}' in stage '{stage.value}'."
                 )
 
+            # Maybe é ignorado — apenas include/exclude contam para a maioria
+            final_votes = [
+                v for v in votes if str(v["decision"]) in ("include", "exclude")
+            ]
+            if not final_votes:
+                raise ValidationError(
+                    "No final (include/exclude) votes to resolve by tie-breaker."
+                )
+
             counts: dict[str, int] = {}
             reasons: list[str] = []
-            for v in votes:
+            for v in final_votes:
                 dec = str(v["decision"])
                 counts[dec] = counts.get(dec, 0) + 1
                 if v["exclusion_reason"]:

@@ -34,8 +34,8 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 13 (Issue #15) — Baseline de qualidade, contratos de domínio e sincronização do roadmap** (P0)
   - Fixtures reutilizáveis (revisões de 2/3/4 revisores, votos Include/Exclude/Maybe, artigos com PDF, duplicatas com decisões, caixas PRISMA), testes de migração idempotente, separação de testes (unitários / REST / MCP / contrato de payload), atualização de ROADMAP/AGENTS/SKILL para o fluxo 13–39.
 
-- [ ] **Subtask 14 (Issue #16) — Motor de decisão: Consensus, Majority, quórum e semântica de Maybe** (P0)
-  - Quórum baseado em revisores que já votaram, semântica de Maybe como divergência final, regras de Consensus/Majority no service layer.
+- [x] **Subtask 14 (Issue #16) — Motor de decisão: Consensus, Majority, quórum e semântica de Maybe** (P0)
+  - `conflict_resolution_method` (consensus/majority, default consensus) persistido por revisão; Maybe tratado como indeciso; quórum fixo (`required_reviewers` nunca cai); recálculo de consenso no service layer; audit log de troca de método; `find_stage_conflicts` ignora Maybe sozinho.
 
 - [ ] **Subtask 15 (Issue #17) — Pipeline explícito de Full Text Screening e transições entre etapas** (P0)
   - Pipeline explícito de triagem de texto completo, transições entre etapas com ação rastreável de encaminhamento, validação de elegibilidade por etapa.

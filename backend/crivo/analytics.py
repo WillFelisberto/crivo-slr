@@ -153,11 +153,21 @@ def find_stage_conflicts(
                 row_to_decision_record(dr)
             )
 
-        conflict_article_ids = [
-            art_id
-            for art_id, votes in by_article.items()
-            if len({v.decision for v in votes}) > 1
-        ]
+        conflict_article_ids = []
+        for art_id, votes in by_article.items():
+            decisions = {v.decision for v in votes}
+            # Maybe é indeciso: não gera conflito sozinho.
+            # hard_conflict apenas quando há include E exclude (mesmo com maybe).
+            # maybe_conflict apenas quando há maybe + (include XOR exclude), sem ambos.
+            has_include = DecisionValue.INCLUDE in decisions
+            has_exclude = DecisionValue.EXCLUDE in decisions
+            has_maybe = DecisionValue.MAYBE in decisions
+
+            if has_include and has_exclude:
+                conflict_article_ids.append(art_id)
+            elif has_maybe and (has_include or has_exclude) and not (has_include and has_exclude):
+                conflict_article_ids.append(art_id)
+
         if not conflict_article_ids:
             return []
 
@@ -176,10 +186,12 @@ def find_stage_conflicts(
         if only_unresolved and ar[consensus_col] != "undecided":
             continue
         votes = by_article[str(ar["id"])]
-        distinct = {v.decision for v in votes}
+        decisions = {v.decision for v in votes}
+        has_include = DecisionValue.INCLUDE in decisions
+        has_exclude = DecisionValue.EXCLUDE in decisions
         conflict_type: Literal["hard_conflict", "maybe_conflict"] = (
             "hard_conflict"
-            if (DecisionValue.INCLUDE in distinct and DecisionValue.EXCLUDE in distinct)
+            if (has_include and has_exclude)
             else "maybe_conflict"
         )
         items.append(

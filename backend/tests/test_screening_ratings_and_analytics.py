@@ -310,13 +310,12 @@ def test_blind_mode_screening_ml_ratings_conflicts_kappa_and_prisma_2020(
     service.set_blind_mode(review.id, owner.id, False)
 
     conflicts = service.get_conflicts(review.id, owner.id, stage=ScreeningStage.TIAB)
-    assert len(conflicts) == 2
+    assert len(conflicts) == 1
     conflict_types = {c.article.id: c.conflict_type for c in conflicts}
     assert conflict_types[llm_ids[4]] == "hard_conflict"
-    assert conflict_types[marine_ids[4]] == "maybe_conflict"
 
     stats = service.get_inter_rater_stats(review.id, owner.id, stage=ScreeningStage.TIAB)
-    assert stats.total_conflicts_open == 2
+    assert stats.total_conflicts_open == 1
     assert len(stats.pairs) == 1
     pair_stat = stats.pairs[0]
     assert pair_stat.overlapping_articles == 14
@@ -326,21 +325,13 @@ def test_blind_mode_screening_ml_ratings_conflicts_kappa_and_prisma_2020(
     assert pair_stat.cohens_kappa > 0.65
     assert pair_stat.landis_koch_interpretation in ("substantial", "almost_perfect")
 
-    # Resolve the 2 TIAB conflicts: include llm_ids[4], exclude marine_ids[4]
+    # Resolve the 1 TIAB conflict: include llm_ids[4]
     service.resolve_conflict(
         review.id,
         owner.id,
         article_id=llm_ids[4],
         stage=ScreeningStage.TIAB,
         decision="include",
-    )
-    service.resolve_conflict(
-        review.id,
-        owner.id,
-        article_id=marine_ids[4],
-        stage=ScreeningStage.TIAB,
-        decision="exclude",
-        exclusion_reason="Out of scope",
     )
     assert service.get_conflicts(review.id, owner.id, stage=ScreeningStage.TIAB) == []
 
