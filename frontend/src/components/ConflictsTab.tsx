@@ -40,6 +40,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmUnblind, setConfirmUnblind] = useState(false);
 
   const load = useCallback(async () => {
     if (review.blind_mode) return;
@@ -132,13 +133,38 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
           {t.confBlindWarning}
         </p>
         {isOwner && (
-          <button
-            type="button"
-            onClick={() => void handleUnblind()}
-            className="rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
-          >
-            {t.confUnblindNow}
-          </button>
+          confirmUnblind ? (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <span className="text-xs font-medium text-amber-500">
+                {t.confConfirmUnblind}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmUnblind(false);
+                  void handleUnblind();
+                }}
+                className="rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                {t.confirm}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmUnblind(false)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3.5 py-1.5 text-xs cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmUnblind(true)}
+              className="rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              {t.confUnblindNow}
+            </button>
+          )
         )}
       </div>
     );
@@ -323,7 +349,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
                     </div>
                     {d.exclusion_reason && (
                       <div className="text-rose-400 text-[11px]">
-                        Reason: {d.exclusion_reason}
+                        {t.confReasonLabel}: {d.exclusion_reason}
                       </div>
                     )}
                     {d.evidence_quote && (
@@ -349,7 +375,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 font-semibold cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    Include
+                    {t.wbInclude}
                   </button>
                   {stage === 'tiab' && (
                     <button
@@ -357,7 +383,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
                       onClick={() => void handleResolve(item.article.id, 'maybe')}
                       className="rounded-lg bg-amber-600 hover:bg-amber-500 text-white px-3 py-1.5 font-semibold cursor-pointer"
                     >
-                      Maybe
+                      {t.wbMaybe}
                     </button>
                   )}
                   <button
@@ -366,7 +392,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
                     className="inline-flex items-center gap-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 font-semibold cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
-                    Exclude
+                    {t.wbExclude}
                   </button>
                   <select
                     value={reasonByArticle[item.article.id] || ''}

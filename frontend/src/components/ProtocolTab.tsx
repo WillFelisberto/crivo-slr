@@ -65,6 +65,7 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
   const [inviteId, setInviteId] = useState('');
   const [inviteRole, setInviteRole] = useState<ReviewRole>('reviewer');
   const [invitations, setInvitations] = useState<ReviewInvitationInfo[]>([]);
+  const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -299,39 +300,47 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
             <span className="block text-xs text-[var(--crivo-text-secondary)]">
               {t.protoPilotTitle}
             </span>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={1}
-                max={500}
-                disabled={!canEdit}
-                value={pilotSize}
-                onChange={(e) => setPilotSize(Number(e.target.value) || 20)}
-                title={t.protoPilotSize}
-                className="w-20 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-2 text-xs"
-              />
-              <input
-                type="number"
-                disabled={!canEdit}
-                value={pilotSeed}
-                onChange={(e) => setPilotSeed(Number(e.target.value) || 42)}
-                title={t.protoPilotSeed}
-                className="w-20 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-2 text-xs"
-              />
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="space-y-1">
+                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                  {t.protoPilotSize}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  disabled={!canEdit}
+                  value={pilotSize}
+                  onChange={(e) => setPilotSize(Number(e.target.value) || 20)}
+                  className="w-20 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-2 text-xs tabular-nums"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="block text-[10px] uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                  {t.protoPilotSeed}
+                </span>
+                <input
+                  type="number"
+                  disabled={!canEdit}
+                  value={pilotSeed}
+                  onChange={(e) => setPilotSeed(Number(e.target.value) || 42)}
+                  className="w-20 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-2 text-xs tabular-nums"
+                />
+              </label>
               {canEdit && (
                 <>
                   <button
                     type="button"
                     onClick={() => void handleDrawPilot(false)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
                   >
-                    <Dices className="w-3.5 h-3.5 text-emerald-500" />
+                    <Dices className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                     {t.protoPilotDraw}
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleDrawPilot(true)}
-                    className="rounded-lg border border-[var(--crivo-border)] px-2.5 py-2 text-xs hover:border-amber-500 cursor-pointer"
+                    className="whitespace-nowrap rounded-lg border border-[var(--crivo-border)] px-2.5 py-2 text-xs hover:border-amber-500 cursor-pointer"
                   >
                     {t.protoPilotReset}
                   </button>
@@ -746,13 +755,37 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
                       <option value="reviewer">reviewer</option>
                       <option value="viewer">viewer</option>
                     </select>
-                    <button
-                      type="button"
-                      onClick={() => void handleRemoveMember(m.user.id)}
-                      className="p-1 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {confirmRemoveUserId === m.user.id ? (
+                      <div className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmRemoveUserId(null);
+                            void handleRemoveMember(m.user.id);
+                          }}
+                          className="rounded bg-rose-600 hover:bg-rose-500 text-white px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                        >
+                          {t.confirm}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRemoveUserId(null)}
+                          className="rounded border border-[var(--crivo-border)] px-2 py-1 text-[11px] cursor-pointer"
+                        >
+                          {t.cancel}
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveUserId(m.user.id)}
+                        title={t.delete}
+                        aria-label={t.delete}
+                        className="p-1.5 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </>
                 ) : (
                   <span className="rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono">

@@ -309,7 +309,13 @@ export const App: React.FC = () => {
             ))}
           </nav>
 
-          <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
+          <main
+            className={`flex-1 w-full mx-auto px-4 ${
+              activeTab === 'workbench' || activeTab === 'extraction'
+                ? 'py-4'
+                : 'max-w-6xl py-6'
+            }`}
+          >
             {activeTab === 'protocol' && (
               <ProtocolTab
                 t={t}

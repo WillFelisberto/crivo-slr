@@ -87,8 +87,22 @@ export const AuditLogTab: React.FC<AuditLogTabProps> = ({ t, reviewId }) => {
                   <td className="px-4 py-2 font-mono text-[11px] text-[var(--crivo-text-secondary)]">
                     {entry.target_type}:{entry.target_id.slice(0, 8)}
                   </td>
-                  <td className="px-4 py-2 font-mono text-[11px] text-[var(--crivo-text-secondary)] max-w-md truncate">
-                    {JSON.stringify(entry.details)}
+                  <td className="px-4 py-2 max-w-md">
+                    {Object.keys(entry.details || {}).length === 0 ? (
+                      <span className="text-[11px] text-[var(--crivo-text-tertiary)]">—</span>
+                    ) : (
+                      <div className="flex flex-wrap gap-1">
+                        {Object.entries(entry.details).map(([k, v]) => (
+                          <span
+                            key={k}
+                            className="inline-flex items-center gap-1 rounded bg-[var(--crivo-bg-tertiary)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--crivo-text-secondary)]"
+                          >
+                            <span className="text-[var(--crivo-text-tertiary)]">{k}:</span>
+                            <span>{typeof v === 'string' ? v : JSON.stringify(v)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

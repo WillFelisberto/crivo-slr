@@ -43,12 +43,12 @@ interface HighlightRule {
 }
 
 const DIMENSION_COLORS: Record<string, string> = {
-  purple: 'bg-purple-500/20 text-purple-300 border border-purple-500/40',
-  blue: 'bg-sky-500/20 text-sky-300 border border-sky-500/40',
-  amber: 'bg-amber-500/20 text-amber-300 border border-amber-500/40',
-  emerald: 'bg-teal-500/20 text-teal-300 border border-teal-500/40',
-  cyan: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40',
-  indigo: 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/40',
+  purple: 'bg-purple-500/20 text-purple-700 dark:text-purple-300 border border-purple-500/40',
+  blue: 'bg-sky-500/20 text-sky-700 dark:text-sky-300 border border-sky-500/40',
+  amber: 'bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40',
+  emerald: 'bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-500/40',
+  cyan: 'bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border border-cyan-500/40',
+  indigo: 'bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-500/40',
 };
 
 function buildHighlightRules(protocol: ReviewProtocol): HighlightRule[] {
@@ -57,7 +57,7 @@ function buildHighlightRules(protocol: ReviewProtocol): HighlightRule[] {
     if (kw.trim()) {
       rules.push({
         term: kw.trim(),
-        className: 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40 rounded px-0.5',
+        className: 'bg-emerald-500/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/40 rounded px-0.5',
       });
     }
   }
@@ -65,7 +65,7 @@ function buildHighlightRules(protocol: ReviewProtocol): HighlightRule[] {
     if (kw.trim()) {
       rules.push({
         term: kw.trim(),
-        className: 'bg-rose-500/25 text-rose-300 border border-rose-500/40 rounded px-0.5',
+        className: 'bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/40 rounded px-0.5',
       });
     }
   }
@@ -136,6 +136,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [layoutMode, setLayoutMode] = useState<'horizontal' | 'vertical'>('horizontal');
   const [highlightsOn, setHighlightsOn] = useState(true);
+  const [autoAdvance, setAutoAdvance] = useState(true);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -347,19 +348,24 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         notesInputRef.current?.focus();
         return;
       }
+      if (e.key === 'Escape' && showShortcutsModal) {
+        e.preventDefault();
+        setShowShortcutsModal(false);
+        return;
+      }
       if (e.key === 'i' || e.key === 'I') {
         e.preventDefault();
-        void castVote('include', undefined, false);
+        void castVote('include', undefined, autoAdvance);
         return;
       }
       if (e.key === 'e' || e.key === 'E') {
         e.preventDefault();
-        void castVote('exclude', undefined, false);
+        void castVote('exclude', undefined, autoAdvance);
         return;
       }
       if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
-        void castVote('maybe', undefined, false);
+        void castVote('maybe', undefined, autoAdvance);
         return;
       }
       if (e.key === ' ') {
@@ -550,8 +556,9 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           <button
             type="button"
             onClick={() => setSidebarOpen((v) => !v)}
-            className="p-1.5 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
+            className="p-2 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
             title={t.wbFacetsTitle}
+            aria-label={t.wbFacetsTitle}
           >
             {sidebarOpen ? (
               <PanelLeftClose className="w-4 h-4" />
@@ -614,11 +621,24 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             }
             className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
           >
-            <option value="created_asc">Order ↑</option>
-            <option value="rating_desc">AI Rating ★ ↓</option>
-            <option value="year_desc">Year ↓</option>
-            <option value="title_asc">Title A–Z</option>
+            <option value="created_asc">{t.wbTableOrder}</option>
+            <option value="rating_desc">{t.wbTableRating}</option>
+            <option value="year_desc">{t.wbTableYear}</option>
+            <option value="title_asc">{t.wbTableTitleAsc}</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => setAutoAdvance((v) => !v)}
+            aria-pressed={autoAdvance}
+            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              autoAdvance
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-500'
+                : 'border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]'
+            }`}
+          >
+            {t.wbAutoAdvance}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1059,7 +1079,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           <div
             className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] overflow-hidden ${
               layoutMode === 'horizontal'
-                ? 'max-h-[34vh] overflow-y-auto'
+                ? 'max-h-[25vh] overflow-y-auto'
                 : 'lg:col-span-5 max-h-[78vh] overflow-y-auto'
             }`}
           >
@@ -1088,10 +1108,10 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                         }}
                       />
                     </th>
-                    <th className="p-2">Title</th>
-                    <th className="p-2 w-14">Year</th>
+                    <th className="p-2">{t.wbColTitle}</th>
+                    <th className="p-2 w-14">{t.wbColYear}</th>
                     <th className="p-2 w-16">★</th>
-                    <th className="p-2 w-24">My Vote</th>
+                    <th className="p-2 w-24">{t.wbColMyVote}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--crivo-border)]">
@@ -1126,8 +1146,13 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                             }}
                           />
                         </td>
-                        <td className="p-2 font-medium line-clamp-1">
-                          {view.article.title}
+                        <td className="p-2 font-medium">
+                          <div
+                            className="truncate max-w-[360px] xl:max-w-[560px]"
+                            title={view.article.title}
+                          >
+                            {view.article.title}
+                          </div>
                         </td>
                         <td className="p-2 text-[var(--crivo-text-tertiary)]">
                           {view.article.year ?? '-'}
@@ -1150,7 +1175,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                             </span>
                           ) : (
                             <span className="text-[10px] text-[var(--crivo-text-tertiary)]">
-                              undecided
+                              {t.wbUndecided}
                             </span>
                           )}
                         </td>
@@ -1167,7 +1192,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             <div
               className={`rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-4 space-y-4 ${
                 layoutMode === 'horizontal'
-                  ? ''
+                  ? 'max-h-[54vh] overflow-y-auto'
                   : 'lg:col-span-7 max-h-[78vh] overflow-y-auto'
               }`}
             >
@@ -1307,6 +1332,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                           rows={2}
                           value={notesInput}
                           onChange={(e) => setNotesInput(e.target.value)}
+                          onBlur={() => {
+                            if (
+                              myActiveDecision &&
+                              notesInput !== (myActiveDecision.notes || '')
+                            ) {
+                              void castVote(myActiveDecision.decision, undefined, false);
+                            }
+                          }}
                           placeholder={t.wbNotesPlaceholder}
                           className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
                         />
@@ -1315,6 +1348,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                             type="text"
                             value={quoteInput}
                             onChange={(e) => setQuoteInput(e.target.value)}
+                            onBlur={() => {
+                              if (
+                                myActiveDecision &&
+                                quoteInput !== (myActiveDecision.evidence_quote || '')
+                              ) {
+                                void castVote(myActiveDecision.decision, undefined, false);
+                              }
+                            }}
                             placeholder={t.wbQuotePlaceholder}
                             className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
                           />
@@ -1356,7 +1397,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                       {activeView.peer_decisions.map((pd) => (
                         <div
                           key={pd.id}
-                          className="text-xs border-l-2 border-emerald-500 pl-2.5 space-y-1"
+                          className="text-xs rounded-md border border-[var(--crivo-border)] p-2.5 space-y-1"
                         >
                           <div className="flex items-center gap-2">
                             <span className="font-semibold">
@@ -1458,17 +1499,25 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
       {/* Keyboard Shortcuts Modal (?) */}
       {showShortcutsModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="shortcuts-modal-title"
+        >
           <div className="w-full max-w-md rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Keyboard className="w-4 h-4 text-emerald-500" />
-                <h4 className="font-semibold text-sm">{t.wbShortcutsTitle}</h4>
+                <h4 id="shortcuts-modal-title" className="font-semibold text-sm">
+                  {t.wbShortcutsTitle}
+                </h4>
               </div>
               <button
                 type="button"
                 onClick={() => setShowShortcutsModal(false)}
-                className="text-xs text-[var(--crivo-text-tertiary)] cursor-pointer"
+                aria-label={t.close}
+                className="text-xs text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
               >
                 {t.close}
               </button>

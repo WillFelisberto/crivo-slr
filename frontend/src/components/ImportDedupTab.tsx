@@ -284,11 +284,11 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
               <tr>
-                <th className="py-2 pr-4">Source</th>
-                <th className="py-2 pr-4">Method</th>
-                <th className="py-2 pr-4">Format</th>
-                <th className="py-2 pr-4">Records</th>
-                <th className="py-2">Search Query</th>
+                <th className="py-2 pr-4">{t.impColSource}</th>
+                <th className="py-2 pr-4">{t.impColMethod}</th>
+                <th className="py-2 pr-4">{t.impColFormat}</th>
+                <th className="py-2 pr-4">{t.impColRecords}</th>
+                <th className="py-2">{t.impColQuery}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--crivo-border)]">

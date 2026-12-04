@@ -599,7 +599,7 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
                     {extView.peer_extractions.map((pe) => (
                       <div
                         key={pe.id}
-                        className="border-l-2 border-emerald-500 pl-2.5 space-y-1"
+                        className="rounded-md border border-[var(--crivo-border)] p-2.5 space-y-1"
                       >
                         <div className="font-semibold">
                           {pe.display_name} (@{pe.username}) — {t.extQualityScore}:{' '}

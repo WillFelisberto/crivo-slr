@@ -140,7 +140,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                 value={restoreTitle}
                 onChange={(e) => setRestoreTitle(e.target.value)}
                 placeholder={t.dashRestoreTitleOverride}
-                className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-3 py-2 text-xs w-52 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-3 py-2 text-xs w-64 sm:w-72 focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
               <input
                 ref={restoreInputRef}

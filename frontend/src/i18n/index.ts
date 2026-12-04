@@ -220,6 +220,25 @@ export interface Dictionary {
   facetYears: string;
   facetJournals: string;
   facetLanguages: string;
+  // Polish & i18n completions
+  wbAutoAdvance: string;
+  wbSaveNotes: string;
+  wbTableOrder: string;
+  wbTableRating: string;
+  wbTableYear: string;
+  wbTableTitleAsc: string;
+  wbColTitle: string;
+  wbColYear: string;
+  wbColMyVote: string;
+  wbUndecided: string;
+  impColSource: string;
+  impColMethod: string;
+  impColFormat: string;
+  impColRecords: string;
+  impColQuery: string;
+  confConfirmUnblind: string;
+  confReasonLabel: string;
+  confAgreementLabel: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -431,6 +450,24 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     facetYears: 'Ano',
     facetJournals: 'Periódicos / Venues',
     facetLanguages: 'Idiomas',
+    wbAutoAdvance: 'Auto-avançar',
+    wbSaveNotes: 'Salvar notas',
+    wbTableOrder: 'Ordem ↑',
+    wbTableRating: 'Nota IA ★ ↓',
+    wbTableYear: 'Ano ↓',
+    wbTableTitleAsc: 'Título A–Z',
+    wbColTitle: 'Título',
+    wbColYear: 'Ano',
+    wbColMyVote: 'Meu Voto',
+    wbUndecided: 'pendente',
+    impColSource: 'Fonte / Base',
+    impColMethod: 'Método',
+    impColFormat: 'Formato',
+    impColRecords: 'Registros',
+    impColQuery: 'String de Busca',
+    confConfirmUnblind: 'Confirmar desativação do Modo Cego?',
+    confReasonLabel: 'Motivo',
+    confAgreementLabel: 'Concordância',
   },
   en: {
     appName: 'Crivo',
@@ -640,5 +677,23 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     facetYears: 'Year',
     facetJournals: 'Journals / Venues',
     facetLanguages: 'Languages',
+    wbAutoAdvance: 'Auto-advance',
+    wbSaveNotes: 'Save notes',
+    wbTableOrder: 'Order ↑',
+    wbTableRating: 'AI Rating ★ ↓',
+    wbTableYear: 'Year ↓',
+    wbTableTitleAsc: 'Title A–Z',
+    wbColTitle: 'Title',
+    wbColYear: 'Year',
+    wbColMyVote: 'My Vote',
+    wbUndecided: 'undecided',
+    impColSource: 'Source',
+    impColMethod: 'Method',
+    impColFormat: 'Format',
+    impColRecords: 'Records',
+    impColQuery: 'Search Query',
+    confConfirmUnblind: 'Confirm turning Blind Mode OFF?',
+    confReasonLabel: 'Reason',
+    confAgreementLabel: 'Agreement',
   },
 };

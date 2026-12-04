@@ -229,7 +229,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <text x="690" y="115" fontSize="12" fill="#047857">
                 Snowballing: n = {prisma.other_methods_identified}
               </text>
-              <path d="M 800 160 L 800 225 L 365 225" fill="none" stroke="#10b981" strokeWidth="1.5" markerEnd="url(#arrow)" />
+              <path d="M 800 160 L 800 180 L 280 180 L 280 198" fill="none" stroke="#10b981" strokeWidth="1.5" markerEnd="url(#arrow)" />
 
               {/* Screening */}
               <line x1="200" y1="160" x2="200" y2="195" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
