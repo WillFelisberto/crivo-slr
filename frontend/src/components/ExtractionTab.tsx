@@ -19,6 +19,7 @@ import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { LibraryAttachModal } from './LibraryAttachModal';
 import { AttachmentsBar } from './AttachmentsBar';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   ArticleExtractionsView,
   ArticleFullTextResponse,
@@ -80,10 +81,9 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
   review,
   surfaceMode,
 }) => {
-  const canEditSchema =
-    review.my_role === 'owner' || review.my_role === 'collaborator';
-  const canExtract = review.my_role !== 'viewer';
-  const isOwner = review.my_role === 'owner';
+  const canEditSchema = hasReviewPermission(review.my_role, 'edit_protocol');
+  const canExtract = hasReviewPermission(review.my_role, 'screen_and_extract');
+  const isOwner = hasReviewPermission(review.my_role, 'toggle_blind_and_resolve');
   const hostCaps = transport.getHostCapabilities();
 
   const [schema, setSchema] = useState<ExtractionSchemaRecord | null>(null);

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary, Locale } from '../i18n';
 import { transport } from '../lib/transport';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   CalibrationSampleReport,
   CriterionItem,
@@ -36,8 +37,9 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
   review,
   onUpdated,
 }) => {
-  const canEdit = review.my_role === 'owner' || review.my_role === 'collaborator';
+  const canEdit = hasReviewPermission(review.my_role, 'edit_protocol');
   const isOwner = review.my_role === 'owner';
+  const canManageTeam = hasReviewPermission(review.my_role, 'manage_members');
 
   const [framework, setFramework] = useState<ProtocolFramework>(review.protocol.framework);
   const [dimEdits, setDimEdits] = useState<
@@ -726,7 +728,13 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
           </div>
         </div>
 
-        {isOwner && (
+        {!canManageTeam && (
+          <p className="text-xs text-[var(--crivo-text-tertiary)]">
+            {t.protoNoTeamManageHint}
+          </p>
+        )}
+
+        {canManageTeam && (
           <form onSubmit={handleInvite} className="flex flex-wrap gap-2">
             <input
               type="text"
@@ -743,7 +751,12 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
               <option value="reviewer">Reviewer</option>
               <option value="collaborator">Collaborator</option>
               <option value="viewer">Viewer</option>
-              <option value="owner">Owner</option>
+              {isOwner && (
+                <>
+                  <option value="review_admin">{t.protoRoleReviewAdmin}</option>
+                  <option value="owner">Owner</option>
+                </>
+              )}
             </select>
             <button
               type="submit"
@@ -756,7 +769,11 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
         )}
 
         <div className="divide-y divide-[var(--crivo-border)] rounded-lg border border-[var(--crivo-border)]">
-          {review.members.map((m) => (
+          {review.members.map((m) => {
+            const isTargetAdmin = m.role === 'owner' || m.role === 'review_admin';
+            const canEditTargetMember =
+              isOwner || (canManageTeam && !isTargetAdmin);
+            return (
             <div
               key={m.user.id}
               className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
@@ -774,7 +791,7 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
-                {isOwner ? (
+                {canEditTargetMember ? (
                   <>
                     <select
                       value={m.role}
@@ -783,9 +800,16 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
                       }
                       className="rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1 text-xs"
                     >
-                      <option value="owner" disabled={m.user.is_system_agent}>
-                        owner
-                      </option>
+                      {isOwner && (
+                        <>
+                          <option value="owner" disabled={m.user.is_system_agent}>
+                            owner
+                          </option>
+                          <option value="review_admin" disabled={m.user.is_system_agent}>
+                            review_admin
+                          </option>
+                        </>
+                      )}
                       <option value="collaborator">collaborator</option>
                       <option value="reviewer">reviewer</option>
                       <option value="viewer">viewer</option>
@@ -823,13 +847,17 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
                     )}
                   </>
                 ) : (
-                  <span className="rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono">
+                  <span
+                    className="rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono"
+                    title={canManageTeam && isTargetAdmin ? t.protoAdminHierarchyHint : undefined}
+                  >
                     {m.role}
                   </span>
                 )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {invitations.length > 0 && (

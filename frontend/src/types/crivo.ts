@@ -1,4 +1,59 @@
-export type ReviewRole = 'owner' | 'collaborator' | 'reviewer' | 'viewer';
+export type ReviewRole =
+  | 'owner'
+  | 'review_admin'
+  | 'collaborator'
+  | 'reviewer'
+  | 'viewer';
+
+export type ReviewPermission =
+  | 'view_review'
+  | 'screen_and_extract'
+  | 'import_and_curate'
+  | 'edit_protocol'
+  | 'toggle_blind_and_resolve'
+  | 'manage_members'
+  | 'manage_review_lifecycle'
+  | 'delete_review'
+  | 'manage_team_and_review';
+
+export const ROLE_PERMISSIONS: Record<ReviewRole, ReadonlyArray<ReviewPermission>> = {
+  owner: [
+    'view_review',
+    'screen_and_extract',
+    'import_and_curate',
+    'edit_protocol',
+    'toggle_blind_and_resolve',
+    'manage_members',
+    'manage_review_lifecycle',
+    'delete_review',
+    'manage_team_and_review',
+  ],
+  review_admin: [
+    'view_review',
+    'screen_and_extract',
+    'import_and_curate',
+    'edit_protocol',
+    'toggle_blind_and_resolve',
+    'manage_members',
+    'manage_review_lifecycle',
+  ],
+  collaborator: [
+    'view_review',
+    'screen_and_extract',
+    'import_and_curate',
+    'edit_protocol',
+  ],
+  reviewer: ['view_review', 'screen_and_extract'],
+  viewer: ['view_review'],
+};
+
+export function hasReviewPermission(
+  role: ReviewRole | undefined,
+  permission: ReviewPermission,
+): boolean {
+  if (!role) return false;
+  return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
+}
 export type ProtocolFramework = 'PICO' | 'PICOC' | 'PECO' | 'SPIDER' | 'FREE';
 export type DedupStatus = 'unique' | 'pending_duplicate' | 'resolved_duplicate' | 'not_duplicate';
 export type ArticleStage = 'screening' | 'fulltext' | 'included' | 'excluded';

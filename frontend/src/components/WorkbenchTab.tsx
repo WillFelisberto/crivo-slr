@@ -28,6 +28,7 @@ import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { LibraryAttachModal } from './LibraryAttachModal';
 import { AttachmentsBar } from './AttachmentsBar';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   ArticleFullTextResponse,
   ArticleScreeningView,
@@ -127,8 +128,8 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   review,
   surfaceMode,
 }) => {
-  const canVote = review.my_role !== 'viewer';
-  const canCurate = review.my_role === 'owner' || review.my_role === 'collaborator';
+  const canVote = hasReviewPermission(review.my_role, 'screen_and_extract');
+  const canCurate = hasReviewPermission(review.my_role, 'import_and_curate');
   const hostCaps = transport.getHostCapabilities();
 
   const [facets, setFacets] = useState<WorkbenchFacets | null>(null);

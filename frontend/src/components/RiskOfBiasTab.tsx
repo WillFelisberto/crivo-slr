@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary, Locale } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   ArticleFullTextResponse,
   ArticleRobView,
@@ -284,7 +285,7 @@ export const RiskOfBiasTab: React.FC<Props> = ({
   };
 
   const canConsolidate =
-    !review.blind_mode && review.my_role === 'owner';
+    !review.blind_mode && hasReviewPermission(review.my_role, 'toggle_blind_and_resolve');
 
   const summaryByArticle = useMemo(() => {
     const map = new Map<string, RobSummaryItem>();

@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS reviews (
 CREATE TABLE IF NOT EXISTS review_members (
     review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('owner', 'collaborator', 'reviewer', 'viewer')),
+    role TEXT NOT NULL CHECK (role IN ('owner', 'review_admin', 'collaborator', 'reviewer', 'viewer')),
     added_at TEXT NOT NULL,
     PRIMARY KEY (review_id, user_id)
 );
@@ -393,7 +393,7 @@ CREATE TABLE IF NOT EXISTS review_invitations (
     id TEXT PRIMARY KEY,
     review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
     email TEXT NOT NULL COLLATE NOCASE,
-    role TEXT NOT NULL CHECK (role IN ('owner', 'collaborator', 'reviewer', 'viewer')),
+    role TEXT NOT NULL CHECK (role IN ('owner', 'review_admin', 'collaborator', 'reviewer', 'viewer')),
     token_hash TEXT NOT NULL UNIQUE,
     invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked')),
@@ -636,6 +636,65 @@ class Database:
         finally:
             conn.close()
 
+    @staticmethod
+    def _migrate_review_role_checks(conn: sqlite3.Connection) -> None:
+        """Idempotently rebuild review_members / review_invitations if CHECK lacks 'review_admin'."""
+        members_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='review_members'"
+        ).fetchone()
+        inv_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='review_invitations'"
+        ).fetchone()
+        needs_members = members_sql_row is not None and "'review_admin'" not in (members_sql_row["sql"] or "")
+        needs_inv = inv_sql_row is not None and "'review_admin'" not in (inv_sql_row["sql"] or "")
+        if not needs_members and not needs_inv:
+            return
+        conn.execute("PRAGMA foreign_keys = OFF;")
+        try:
+            if needs_members:
+                conn.executescript(
+                    """
+                    CREATE TABLE review_members_new (
+                        review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+                        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        role TEXT NOT NULL CHECK (role IN ('owner', 'review_admin', 'collaborator', 'reviewer', 'viewer')),
+                        added_at TEXT NOT NULL,
+                        PRIMARY KEY (review_id, user_id)
+                    );
+                    INSERT INTO review_members_new (review_id, user_id, role, added_at)
+                    SELECT review_id, user_id, role, added_at FROM review_members;
+                    DROP TABLE review_members;
+                    ALTER TABLE review_members_new RENAME TO review_members;
+                    CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
+                    """
+                )
+            if needs_inv:
+                conn.executescript(
+                    """
+                    CREATE TABLE review_invitations_new (
+                        id TEXT PRIMARY KEY,
+                        review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+                        email TEXT NOT NULL COLLATE NOCASE,
+                        role TEXT NOT NULL CHECK (role IN ('owner', 'review_admin', 'collaborator', 'reviewer', 'viewer')),
+                        token_hash TEXT NOT NULL UNIQUE,
+                        invited_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked')),
+                        expires_at TEXT NOT NULL,
+                        accepted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    INSERT INTO review_invitations_new (
+                        id, review_id, email, role, token_hash, invited_by, status, expires_at, accepted_by, created_at
+                    )
+                    SELECT id, review_id, email, role, token_hash, invited_by, status, expires_at, accepted_by, created_at
+                    FROM review_invitations;
+                    DROP TABLE review_invitations;
+                    ALTER TABLE review_invitations_new RENAME TO review_invitations;
+                    """
+                )
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON;")
+
     def init_schema(self) -> None:
         """Create all tables and indexes idempotently with WAL mode active."""
         with self.connect() as conn:
@@ -692,6 +751,7 @@ class Database:
             conn.executescript(SCHEMA_SQL)
             # Re-assert foreign_keys after executescript (SQLite resets transaction state in scripts)
             conn.execute("PRAGMA foreign_keys = ON;")
+            self._migrate_review_role_checks(conn)
             # Idempotent lightweight column migrations for existing databases
             migrations = [
                 ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1))"),

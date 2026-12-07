@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import { hasReviewPermission } from '../types/crivo';
 import type { ProtocolFramework, ReviewSummary } from '../types/crivo';
 
 interface ReviewDashboardProps {
@@ -458,7 +459,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                       </button>
                     </>
                   )}
-                  {rev.my_role === 'owner' && (
+                  {hasReviewPermission(rev.my_role, 'manage_review_lifecycle') && (
                     <>
                       {reviewFilter === 'active' && (
                         <>
@@ -514,17 +515,19 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                             <RotateCcw className="w-3 h-3" />
                             {t.dashRestoreReview}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPermanentDeleteTarget(rev);
-                              setConfirmTitleInput('');
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white px-2 py-1 text-[11px] font-semibold cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                            {t.dashPermanentDelete}
-                          </button>
+                          {hasReviewPermission(rev.my_role, 'delete_review') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPermanentDeleteTarget(rev);
+                                setConfirmTitleInput('');
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-500 text-white px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              {t.dashPermanentDelete}
+                            </button>
+                          )}
                         </>
                       )}
                     </>

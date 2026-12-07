@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   AttachmentType,
   BatchDeletionImpact,
@@ -37,7 +38,7 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
   review,
   onReviewChanged,
 }) => {
-  const canImport = review.my_role === 'owner' || review.my_role === 'collaborator';
+  const canImport = hasReviewPermission(review.my_role, 'import_and_curate');
 
   const [file, setFile] = useState<File | null>(null);
   const [sourceName, setSourceName] = useState('PubMed');

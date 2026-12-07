@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import { hasReviewPermission } from '../types/crivo';
 import type {
   ConflictItem,
   InterRaterStatsResponse,
@@ -31,7 +32,7 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
   surfaceMode,
   onReviewUpdated,
 }) => {
-  const isOwner = review.my_role === 'owner';
+  const isOwner = hasReviewPermission(review.my_role, 'toggle_blind_and_resolve');
   const hostCaps = transport.getHostCapabilities();
 
   const [stage, setStage] = useState<ScreeningStage>('tiab');

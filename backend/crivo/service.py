@@ -663,9 +663,9 @@ class CrivoService:
         return self.get_review(review_id, caller_user_id)
 
     def archive_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
-        """Archive a review without deleting data (Owner-only)."""
+        """Archive a review without deleting data (Owner or Review Admin)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         now = utc_now_iso()
         with self.db.connect() as conn:
@@ -690,9 +690,9 @@ class CrivoService:
         return self.get_review(review_id, caller_user_id)
 
     def unarchive_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
-        """Restore an archived review back to active status (Owner-only)."""
+        """Restore an archived review back to active status (Owner or Review Admin)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         now = utc_now_iso()
         with self.db.connect() as conn:
@@ -711,9 +711,9 @@ class CrivoService:
         return self.get_review(review_id, caller_user_id)
 
     def soft_delete_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
-        """Move a review to recoverable Trash (`deleted_at`) without erasing data (Owner-only)."""
+        """Move a review to recoverable Trash (`deleted_at`) without erasing data (Owner or Review Admin)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         now = utc_now_iso()
         with self.db.connect() as conn:
@@ -732,9 +732,9 @@ class CrivoService:
         return self.get_review(review_id, caller_user_id)
 
     def restore_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
-        """Restore a soft-deleted or archived review back to active status (Owner-only)."""
+        """Restore a soft-deleted or archived review back to active status (Owner or Review Admin)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         now = utc_now_iso()
         with self.db.connect() as conn:
@@ -761,9 +761,9 @@ class CrivoService:
     def update_review_retention(
         self, review_id: str, caller_user_id: str, retention_days: int
     ) -> ReviewDetail:
-        """Configure Trash retention policy in days for a review (Owner-only)."""
+        """Configure Trash retention policy in days for a review (Owner or Review Admin)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         if retention_days < 1 or retention_days > 3650:
             raise ValidationError("retention_days must be between 1 and 3650.")
@@ -793,7 +793,7 @@ class CrivoService:
     ) -> None:
         """Permanently delete a review and all child records (restricted strictly to `owner`)."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.DELETE_REVIEW
         )
         with self.db.connect() as conn:
             row = conn.execute(
@@ -5623,9 +5623,9 @@ class CrivoService:
         caller_user_id: str,
         required_reviewers: int,
     ) -> ReviewDetail:
-        """Update review consensus quorum (`required_reviewers >= 1`), restricted to `owner`."""
+        """Update review consensus quorum (`required_reviewers >= 1`), restricted to Owner and Review Admin."""
         self.auth.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
         )
         if required_reviewers < 1 or required_reviewers > 20:
             raise ValidationError("required_reviewers must be between 1 and 20.")

@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 class ReviewRole(StrEnum):
     OWNER = "owner"
+    REVIEW_ADMIN = "review_admin"
     COLLABORATOR = "collaborator"
     REVIEWER = "reviewer"
     VIEWER = "viewer"
@@ -21,6 +22,9 @@ class Permission(StrEnum):
     IMPORT_AND_CURATE = "import_and_curate"
     EDIT_PROTOCOL = "edit_protocol"
     TOGGLE_BLIND_AND_RESOLVE = "toggle_blind_and_resolve"
+    MANAGE_MEMBERS = "manage_members"
+    MANAGE_REVIEW_LIFECYCLE = "manage_review_lifecycle"
+    DELETE_REVIEW = "delete_review"
     MANAGE_TEAM_AND_REVIEW = "manage_team_and_review"
 
 

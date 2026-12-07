@@ -53,7 +53,21 @@ ROLE_PERMISSIONS: dict[ReviewRole, frozenset[Permission]] = {
             Permission.IMPORT_AND_CURATE,
             Permission.EDIT_PROTOCOL,
             Permission.TOGGLE_BLIND_AND_RESOLVE,
+            Permission.MANAGE_MEMBERS,
+            Permission.MANAGE_REVIEW_LIFECYCLE,
+            Permission.DELETE_REVIEW,
             Permission.MANAGE_TEAM_AND_REVIEW,
+        }
+    ),
+    ReviewRole.REVIEW_ADMIN: frozenset(
+        {
+            Permission.VIEW_REVIEW,
+            Permission.SCREEN_AND_EXTRACT,
+            Permission.IMPORT_AND_CURATE,
+            Permission.EDIT_PROTOCOL,
+            Permission.TOGGLE_BLIND_AND_RESOLVE,
+            Permission.MANAGE_MEMBERS,
+            Permission.MANAGE_REVIEW_LIFECYCLE,
         }
     ),
     ReviewRole.COLLABORATOR: frozenset(
@@ -76,6 +90,8 @@ ROLE_PERMISSIONS: dict[ReviewRole, frozenset[Permission]] = {
         }
     ),
 }
+
+ADMIN_ROLES: frozenset[ReviewRole] = frozenset({ReviewRole.OWNER, ReviewRole.REVIEW_ADMIN})
 
 
 class CrivoError(Exception):
@@ -613,9 +629,10 @@ class AuthService:
                 ORDER BY
                     CASE rm.role
                         WHEN 'owner' THEN 1
-                        WHEN 'collaborator' THEN 2
-                        WHEN 'reviewer' THEN 3
-                        ELSE 4
+                        WHEN 'review_admin' THEN 2
+                        WHEN 'collaborator' THEN 3
+                        WHEN 'reviewer' THEN 4
+                        ELSE 5
                     END,
                     rm.added_at ASC
                 """,
@@ -639,12 +656,18 @@ class AuthService:
         role: ReviewRole = ReviewRole.REVIEWER,
     ) -> ReviewMemberInfo:
         """Add an existing user (by username or email) or `agent:antigravity` to a review team."""
-        self.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        caller_role = self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_MEMBERS
         )
+        if caller_role == ReviewRole.REVIEW_ADMIN and role in ADMIN_ROLES:
+            raise PermissionDeniedError(
+                "Review Admins cannot assign 'owner' or 'review_admin' roles."
+            )
         target_user = self.find_user_by_identifier(identifier)
-        if target_user.is_system_agent and role == ReviewRole.OWNER:
-            raise ValidationError("System AI agents cannot hold the 'owner' role.")
+        if target_user.is_system_agent and role in ADMIN_ROLES:
+            raise ValidationError(
+                "System AI agents cannot hold 'owner' or 'review_admin' roles."
+            )
 
         added_at = utc_now_iso()
         with self.db.connect() as conn:
@@ -731,13 +754,19 @@ class AuthService:
         target_user_id: str,
         new_role: ReviewRole,
     ) -> ReviewMemberInfo:
-        """Update a member's role while protecting the last Owner invariant."""
-        self.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        """Update a member's role while protecting the last Owner and Review Admin hierarchy invariants."""
+        caller_role = self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_MEMBERS
         )
         target_user = self.get_user_by_id(target_user_id)
-        if target_user.is_system_agent and new_role == ReviewRole.OWNER:
-            raise ValidationError("System AI agents cannot hold the 'owner' role.")
+        if target_user.is_system_agent and new_role in ADMIN_ROLES:
+            raise ValidationError(
+                "System AI agents cannot hold 'owner' or 'review_admin' roles."
+            )
+        if caller_role == ReviewRole.REVIEW_ADMIN and new_role in ADMIN_ROLES:
+            raise PermissionDeniedError(
+                "Review Admins cannot promote members to 'owner' or 'review_admin'."
+            )
 
         with self.db.connect() as conn:
             current = conn.execute(
@@ -750,6 +779,10 @@ class AuthService:
                 )
 
             previous_role = ReviewRole(current["role"])
+            if caller_role == ReviewRole.REVIEW_ADMIN and previous_role in ADMIN_ROLES:
+                raise PermissionDeniedError(
+                    "Review Admins cannot modify the role of an Owner or another Review Admin."
+                )
             if previous_role == ReviewRole.OWNER and new_role != ReviewRole.OWNER:
                 owner_count = conn.execute(
                     "SELECT COUNT(*) FROM review_members WHERE review_id = ? AND role = 'owner'",
@@ -790,9 +823,9 @@ class AuthService:
         caller_user_id: str,
         target_user_id: str,
     ) -> None:
-        """Remove a member from a review while protecting the last Owner invariant."""
-        self.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        """Remove a member from a review while protecting the last Owner and Review Admin hierarchy invariants."""
+        caller_role = self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_MEMBERS
         )
         target_user = self.get_user_by_id(target_user_id)
 
@@ -806,7 +839,13 @@ class AuthService:
                     f"User '{target_user.username}' is not a member of review '{review_id}'."
                 )
 
-            if ReviewRole(current["role"]) == ReviewRole.OWNER:
+            current_role = ReviewRole(current["role"])
+            if caller_role == ReviewRole.REVIEW_ADMIN and current_role in ADMIN_ROLES:
+                raise PermissionDeniedError(
+                    "Review Admins cannot remove an Owner or another Review Admin."
+                )
+
+            if current_role == ReviewRole.OWNER:
                 owner_count = conn.execute(
                     "SELECT COUNT(*) FROM review_members WHERE review_id = ? AND role = 'owner'",
                     (review_id,),
@@ -1126,9 +1165,13 @@ class AuthService:
         locale: Literal["pt-BR", "en"] = "pt-BR",
     ) -> InviteMemberResult:
         """Add an existing user directly OR send an HTML email invitation to an unregistered email."""
-        self.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        caller_role = self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_MEMBERS
         )
+        if caller_role == ReviewRole.REVIEW_ADMIN and role in ADMIN_ROLES:
+            raise PermissionDeniedError(
+                "Review Admins cannot invite users as 'owner' or 'review_admin'."
+            )
         cleaned = identifier.strip()
         if not cleaned:
             raise ValidationError("Username or email is required.")
@@ -1247,11 +1290,23 @@ class AuthService:
         self, review_id: str, caller_user_id: str, invitation_id: str
     ) -> None:
         """Revoke a pending email invitation."""
-        self.require_permission(
-            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        caller_role = self.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_MEMBERS
         )
         with self.db.connect() as conn:
-            cur = conn.execute(
+            inv_row = conn.execute(
+                "SELECT role FROM review_invitations WHERE id = ? AND review_id = ? AND status = 'pending' LIMIT 1",
+                (invitation_id, review_id),
+            ).fetchone()
+            if inv_row is None:
+                raise NotFoundError(
+                    f"Pending invitation '{invitation_id}' not found for review '{review_id}'."
+                )
+            if caller_role == ReviewRole.REVIEW_ADMIN and ReviewRole(inv_row["role"]) in ADMIN_ROLES:
+                raise PermissionDeniedError(
+                    "Review Admins cannot revoke invitations for 'owner' or 'review_admin'."
+                )
+            conn.execute(
                 """
                 UPDATE review_invitations
                 SET status = 'revoked'
@@ -1259,10 +1314,6 @@ class AuthService:
                 """,
                 (invitation_id, review_id),
             )
-            if cur.rowcount == 0:
-                raise NotFoundError(
-                    f"Pending invitation '{invitation_id}' not found for review '{review_id}'."
-                )
             self.db.record_audit(
                 conn,
                 action="member.invitation_revoked",

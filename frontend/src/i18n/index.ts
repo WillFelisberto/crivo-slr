@@ -89,6 +89,9 @@ export interface Dictionary {
   protoTeamTitle: string;
   protoAddMemberPlaceholder: string;
   protoAddMemberBtn: string;
+  protoRoleReviewAdmin: string;
+  protoAdminHierarchyHint: string;
+  protoNoTeamManageHint: string;
   // Import & Dedup Tab
   impTitle: string;
   impFileLabel: string;
@@ -497,6 +500,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoTeamTitle: 'Equipe & Papéis (RBAC)',
     protoAddMemberPlaceholder: 'username ou e-mail do colega',
     protoAddMemberBtn: 'Convidar',
+    protoRoleReviewAdmin: 'Review Admin',
+    protoAdminHierarchyHint: 'Review Admins não podem alterar Owners nem outros Review Admins.',
+    protoNoTeamManageHint: 'Apenas Owner ou Review Admin podem gerenciar membros da revisão.',
     impTitle: 'Importar Referências Bibliográficas',
     impFileLabel: 'Arquivo (.ris, .bib, .enw, .nbib, .csv, .tsv, .xml)',
     impSourceLabel: 'Base / Fonte (ex.: PubMed, Scopus, IEEE)',
@@ -889,6 +895,9 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoTeamTitle: 'Team & Roles (RBAC)',
     protoAddMemberPlaceholder: 'colleague username or email',
     protoAddMemberBtn: 'Invite',
+    protoRoleReviewAdmin: 'Review Admin',
+    protoAdminHierarchyHint: 'Review Admins cannot modify Owners or other Review Admins.',
+    protoNoTeamManageHint: 'Only an Owner or Review Admin can manage review members.',
     impTitle: 'Import Bibliographic References',
     impFileLabel: 'File (.ris, .bib, .enw, .nbib, .csv, .tsv, .xml)',
     impSourceLabel: 'Database / Source (e.g., PubMed, Scopus, IEEE)',
