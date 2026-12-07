@@ -18,9 +18,11 @@ from crivo.analytics import (
     build_prisma_s_appendix,
     compute_workbench_facets,
     find_stage_conflicts,
+    get_prisma_s_checklist,
     row_to_annotation_record,
     row_to_decision_record,
     row_to_history_entry,
+    update_prisma_s_checklist,
 )
 from crivo.auth import (
     AuthService,
@@ -106,6 +108,8 @@ from crivo.models import (
     Permission,
     PrismaFlowReport,
     PrismaSAppendix,
+    PrismaSChecklistItem,
+    PrismaSChecklistUpdateRequest,
     ProtocolFramework,
     ProtocolUpdateRequest,
     ReferenceFormat,
@@ -130,6 +134,7 @@ from crivo.models import (
     ScreeningQueueResponse,
     ScreeningStage,
     SearchBatchInfo,
+    SearchBatchMetadataInput,
     SnowballDirection,
     SnowballReport,
     UndoActionResult,
@@ -1141,8 +1146,23 @@ class CrivoService:
         run_dedup: bool,
         auto_resolve_duplicates: bool,
         auto_resolve_threshold: float,
+        metadata: SearchBatchMetadataInput | dict[str, Any] | None = None,
+        snowball_direction: str | None = None,
+        snowball_seed_count: int | None = None,
+        snowball_provider: str | None = None,
     ) -> ImportBatchResult:
-        cleaned_source = source_name.strip() or "Unspecified Source"
+        meta = (
+            metadata
+            if isinstance(metadata, SearchBatchMetadataInput)
+            else (
+                SearchBatchMetadataInput.model_validate(metadata)
+                if metadata
+                else SearchBatchMetadataInput()
+            )
+        )
+        cleaned_source = (meta.source_name or source_name).strip() or "Unspecified Source"
+        eff_source_type = meta.source_type or source_type
+        eff_query = meta.search_query if meta.search_query is not None else search_query
         batch_id = new_id()
         now = utc_now_iso()
 
@@ -1151,18 +1171,43 @@ class CrivoService:
                 """
                 INSERT INTO search_batches (
                     id, review_id, source_name, source_type, search_query, filename,
-                    file_format, records_imported, created_by, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    file_format, records_imported, records_skipped, database_total_reported,
+                    searched_at, imported_at, search_timezone, platform_interface,
+                    collection_index, date_coverage_start, date_coverage_end,
+                    language_filters, limits_filters, peer_reviewed_by, peer_review_notes,
+                    is_update_search, prior_work_reuse, notes,
+                    snowball_direction, snowball_seed_count, snowball_provider,
+                    created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     batch_id,
                     review_id,
                     cleaned_source,
-                    source_type.value,
-                    search_query.strip(),
+                    eff_source_type.value,
+                    eff_query,
                     filename.strip(),
                     file_format.value,
                     len(items),
+                    skipped_empty_count,
+                    meta.database_total_reported,
+                    meta.searched_at,
+                    now,
+                    meta.search_timezone or "",
+                    meta.platform_interface or "",
+                    meta.collection_index or "",
+                    meta.date_coverage_start or "",
+                    meta.date_coverage_end or "",
+                    meta.language_filters or "",
+                    meta.limits_filters or "",
+                    meta.peer_reviewed_by or "",
+                    meta.peer_review_notes or "",
+                    1 if meta.is_update_search else 0,
+                    meta.prior_work_reuse or "",
+                    meta.notes or "",
+                    snowball_direction,
+                    snowball_seed_count,
+                    snowball_provider,
                     caller_user_id,
                     now,
                 ),
@@ -1248,11 +1293,30 @@ class CrivoService:
             id=batch_id,
             review_id=review_id,
             source_name=cleaned_source,
-            source_type=source_type,
-            search_query=search_query.strip(),
+            source_type=eff_source_type,
+            search_query=eff_query,
             filename=filename.strip(),
             file_format=file_format,
             records_imported=len(items),
+            records_skipped=skipped_empty_count,
+            database_total_reported=meta.database_total_reported,
+            searched_at=meta.searched_at,
+            imported_at=now,
+            search_timezone=meta.search_timezone or "",
+            platform_interface=meta.platform_interface or "",
+            collection_index=meta.collection_index or "",
+            date_coverage_start=meta.date_coverage_start or "",
+            date_coverage_end=meta.date_coverage_end or "",
+            language_filters=meta.language_filters or "",
+            limits_filters=meta.limits_filters or "",
+            peer_reviewed_by=meta.peer_reviewed_by or "",
+            peer_review_notes=meta.peer_review_notes or "",
+            is_update_search=bool(meta.is_update_search),
+            prior_work_reuse=meta.prior_work_reuse or "",
+            notes=meta.notes or "",
+            snowball_direction=snowball_direction,
+            snowball_seed_count=snowball_seed_count,
+            snowball_provider=snowball_provider,
             created_by=caller_user_id,
             created_at=now,
         )
@@ -1287,6 +1351,7 @@ class CrivoService:
         run_dedup: bool = True,
         auto_resolve_duplicates: bool = False,
         auto_resolve_threshold: float = 0.98,
+        metadata: SearchBatchMetadataInput | dict[str, Any] | None = None,
     ) -> ImportBatchResult:
         """Parse `.ris`/`.bib`/`.enw`/`.nbib`/`.csv` content, store Search Batch, and flag duplicates."""
         self._require_curation_or_agent_member(review_id, caller_user_id)
@@ -1305,6 +1370,7 @@ class CrivoService:
             run_dedup=run_dedup,
             auto_resolve_duplicates=auto_resolve_duplicates,
             auto_resolve_threshold=auto_resolve_threshold,
+            metadata=metadata,
         )
 
     def import_reference_file(
@@ -1423,6 +1489,25 @@ class CrivoService:
                     filename=row["filename"],
                     file_format=ReferenceFormat(row["file_format"]),
                     records_imported=int(row["records_imported"]),
+                    records_skipped=int(row["records_skipped"] or 0) if "records_skipped" in keys else 0,
+                    database_total_reported=row["database_total_reported"] if "database_total_reported" in keys else None,
+                    searched_at=row["searched_at"] if "searched_at" in keys else None,
+                    imported_at=(row["imported_at"] if "imported_at" in keys and row["imported_at"] else None) or row["created_at"],
+                    search_timezone=str(row["search_timezone"] or "") if "search_timezone" in keys else "",
+                    platform_interface=str(row["platform_interface"] or "") if "platform_interface" in keys else "",
+                    collection_index=str(row["collection_index"] or "") if "collection_index" in keys else "",
+                    date_coverage_start=str(row["date_coverage_start"] or "") if "date_coverage_start" in keys else "",
+                    date_coverage_end=str(row["date_coverage_end"] or "") if "date_coverage_end" in keys else "",
+                    language_filters=str(row["language_filters"] or "") if "language_filters" in keys else "",
+                    limits_filters=str(row["limits_filters"] or "") if "limits_filters" in keys else "",
+                    peer_reviewed_by=str(row["peer_reviewed_by"] or "") if "peer_reviewed_by" in keys else "",
+                    peer_review_notes=str(row["peer_review_notes"] or "") if "peer_review_notes" in keys else "",
+                    is_update_search=bool(row["is_update_search"]) if "is_update_search" in keys else False,
+                    prior_work_reuse=str(row["prior_work_reuse"] or "") if "prior_work_reuse" in keys else "",
+                    notes=str(row["notes"] or "") if "notes" in keys else "",
+                    snowball_direction=row["snowball_direction"] if "snowball_direction" in keys else None,
+                    snowball_seed_count=row["snowball_seed_count"] if "snowball_seed_count" in keys else None,
+                    snowball_provider=row["snowball_provider"] if "snowball_provider" in keys else None,
                     status=row["status"] if "status" in keys and row["status"] else "active",
                     deleted_at=row["deleted_at"] if "deleted_at" in keys else None,
                     deleted_by=row["deleted_by"] if "deleted_by" in keys else None,
@@ -5799,6 +5884,13 @@ class CrivoService:
             run_dedup=True,
             auto_resolve_duplicates=auto_resolve_duplicates,
             auto_resolve_threshold=0.98,
+            metadata=SearchBatchMetadataInput(
+                searched_at=utc_now_iso(),
+                platform_interface="OpenAlex REST API",
+            ),
+            snowball_direction=direction.value,
+            snowball_seed_count=len(seeds),
+            snowball_provider="OpenAlex",
         )
         dups_found = 0
         if batch_res.deduplication:
@@ -5824,6 +5916,116 @@ class CrivoService:
         """Generate PRISMA-S Search Strategy Appendix (JSON, Markdown table, and CSV)."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
         return build_prisma_s_appendix(self.db, review_id)
+
+    def update_batch_metadata(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        batch_id: str,
+        payload: SearchBatchMetadataInput | dict[str, Any],
+    ) -> SearchBatchInfo:
+        """Edit PRISMA-S reproducibility metadata on an existing Search Batch without touching imported_at."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        meta = (
+            payload
+            if isinstance(payload, SearchBatchMetadataInput)
+            else SearchBatchMetadataInput.model_validate(payload)
+        )
+        updates: dict[str, Any] = {}
+        if meta.source_name is not None:
+            updates["source_name"] = meta.source_name.strip() or "Unspecified Source"
+        if meta.source_type is not None:
+            updates["source_type"] = meta.source_type.value
+        if meta.search_query is not None:
+            updates["search_query"] = meta.search_query
+        for attr in (
+            "searched_at",
+            "search_timezone",
+            "platform_interface",
+            "collection_index",
+            "date_coverage_start",
+            "date_coverage_end",
+            "language_filters",
+            "limits_filters",
+            "database_total_reported",
+            "peer_reviewed_by",
+            "peer_review_notes",
+            "prior_work_reuse",
+            "notes",
+        ):
+            val = getattr(meta, attr)
+            if val is not None:
+                updates[attr] = val
+        if meta.is_update_search is not None:
+            updates["is_update_search"] = 1 if meta.is_update_search else 0
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM search_batches WHERE id = ? AND review_id = ?",
+                (batch_id, review_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(f"Search batch '{batch_id}' not found in review.")
+            if updates:
+                set_clause = ", ".join(f"{col} = ?" for col in updates)
+                conn.execute(
+                    f"UPDATE search_batches SET {set_clause} WHERE id = ? AND review_id = ?",
+                    (*updates.values(), batch_id, review_id),
+                )
+                self.db.record_audit(
+                    conn,
+                    review_id=review_id,
+                    user_id=caller_user_id,
+                    action="search_batch.metadata.updated",
+                    target_type="search_batch",
+                    target_id=batch_id,
+                    details={"updated_fields": sorted(updates.keys())},
+                )
+        batches = self.list_search_batches(review_id, caller_user_id, include_deleted=True)
+        for b in batches:
+            if b.id == batch_id:
+                return b
+        raise NotFoundError(f"Search batch '{batch_id}' not found.")
+
+    def get_prisma_s_checklist(
+        self, review_id: str, caller_user_id: str
+    ) -> list[PrismaSChecklistItem]:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return get_prisma_s_checklist(self.db, review_id)
+
+    def update_prisma_s_checklist(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: PrismaSChecklistUpdateRequest | dict[str, Any],
+    ) -> list[PrismaSChecklistItem]:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.EDIT_PROTOCOL
+        )
+        parsed = (
+            req
+            if isinstance(req, PrismaSChecklistUpdateRequest)
+            else PrismaSChecklistUpdateRequest.model_validate(req)
+        )
+        try:
+            items = update_prisma_s_checklist(
+                self.db, review_id, caller_user_id, parsed.items
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc), code="prisma_s_checklist_error") from exc
+        with self.db.connect() as conn:
+            self.db.record_audit(
+                conn,
+                review_id=review_id,
+                user_id=caller_user_id,
+                action="prisma_s.checklist.updated",
+                target_type="review",
+                target_id=review_id,
+                details={"updated_items": [u.item_number for u in parsed.items]},
+            )
+        return items
 
     def export_review_backup(
         self,

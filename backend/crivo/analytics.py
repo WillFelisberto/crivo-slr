@@ -9,7 +9,7 @@ from itertools import combinations
 import sqlite3
 from typing import Literal
 
-from crivo.db import Database, json_loads
+from crivo.db import Database, json_loads, new_id, utc_now_iso
 from crivo.dedup import row_to_article_record
 from crivo.models import (
     ArticleAnnotationRecord,
@@ -20,6 +20,8 @@ from crivo.models import (
     InterRaterStatsResponse,
     PrismaFlowReport,
     PrismaSAppendix,
+    PrismaSChecklistItem,
+    PrismaSChecklistItemUpdate,
     PrismaSourceCount,
     PrismaSRow,
     ReferenceFormat,
@@ -1045,8 +1047,93 @@ def _validate_prisma_consistency(
     return errors
 
 
+PRISMA_S_CHECKLIST_ITEMS: tuple[tuple[int, str, str, str], ...] = (
+    (1, "Information sources and methods", "Database name", "Nome de cada base de dados buscada"),
+    (2, "Information sources and methods", "Multi-database searching", "Busca simultânea em múltiplas bases (plataforma/provedor)"),
+    (3, "Information sources and methods", "Study registries", "Registros de estudos (ClinicalTrials.gov, ICTRP, etc.)"),
+    (4, "Information sources and methods", "Online resources and browsing", "Recursos online e navegação manual"),
+    (5, "Information sources and methods", "Citation searching", "Busca por citações (backward/forward snowballing)"),
+    (6, "Information sources and methods", "Contacts", "Contato com autores/especialistas"),
+    (7, "Information sources and methods", "Other methods", "Outros métodos de identificação"),
+    (8, "Search strategies", "Full search strategies", "Estratégias de busca integrais para cada base/fonte"),
+    (9, "Search strategies", "Limits and restrictions", "Limites e restrições aplicados (datas, idioma, tipo)"),
+    (10, "Search strategies", "Search filters", "Filtros validados ou customizados utilizados"),
+    (11, "Search strategies", "Prior work", "Reutilização/adaptação de estratégias de revisões anteriores"),
+    (12, "Search strategies", "Updates", "Atualizações de busca e datas cobertas"),
+    (13, "Search strategies", "Dates of searches", "Datas exatas em que cada busca foi executada"),
+    (14, "Peer review", "Peer review of search strategies", "Revisão por pares da estratégia (ex.: PRESS)"),
+    (15, "Managing records", "Total records", "Total de registros recuperados por fonte e no total"),
+    (16, "Managing records", "Deduplication", "Software e método de desduplicação dos registros"),
+)
+
+
+def get_prisma_s_checklist(db: Database, review_id: str) -> list[PrismaSChecklistItem]:
+    """Return all 16 PRISMA-S checklist items for `review_id` (defaulting unrecorded items to `missing`)."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM prisma_s_checklist WHERE review_id = ?",
+            (review_id,),
+        ).fetchall()
+    stored = {int(r["item_number"]): r for r in rows}
+    items: list[PrismaSChecklistItem] = []
+    for num, section, title, title_pt in PRISMA_S_CHECKLIST_ITEMS:
+        r = stored.get(num)
+        items.append(
+            PrismaSChecklistItem(
+                item_number=num,
+                section=section,
+                title=title,
+                title_pt=title_pt,
+                status=r["status"] if r else "missing",
+                comment=str(r["comment"] or "") if r else "",
+                updated_at=r["updated_at"] if r else None,
+            )
+        )
+    return items
+
+
+def update_prisma_s_checklist(
+    db: Database,
+    review_id: str,
+    user_id: str,
+    updates: list[PrismaSChecklistItemUpdate],
+) -> list[PrismaSChecklistItem]:
+    """Persist PRISMA-S checklist statuses, requiring justification comment when `not_applicable`."""
+    now = utc_now_iso()
+    for upd in updates:
+        if upd.status == "not_applicable" and not upd.comment.strip():
+            raise ValueError(
+                f"PRISMA-S item #{upd.item_number} marked 'not_applicable' requires a justification comment."
+            )
+    with db.connect() as conn:
+        for upd in updates:
+            conn.execute(
+                """
+                INSERT INTO prisma_s_checklist (id, review_id, item_number, status, comment, updated_by, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(review_id, item_number) DO UPDATE SET
+                    status = excluded.status,
+                    comment = excluded.comment,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    new_id(),
+                    review_id,
+                    upd.item_number,
+                    upd.status,
+                    upd.comment.strip(),
+                    user_id,
+                    now,
+                ),
+            )
+    return get_prisma_s_checklist(db, review_id)
+
+
 def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
-    """Generate PRISMA-S Search Strategy Appendix table (JSON, Markdown, and CSV)."""
+    """Generate PRISMA-S Search Strategy Appendix (JSON, Markdown, CSV, verbatim strategies & 16-item checklist)."""
+    from crivo.parsers import sanitize_csv_cell
+
     with db.connect() as conn:
         rev_row = conn.execute(
             "SELECT title FROM reviews WHERE id = ?", (review_id,)
@@ -1057,36 +1144,105 @@ def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
             (review_id,),
         ).fetchall()
 
-    rows = [
-        PrismaSRow(
-            batch_id=str(br["id"]),
-            source_name=str(br["source_name"]),
-            source_type=BatchSourceType(br["source_type"]),
-            search_query=str(br["search_query"] or ""),
-            file_format=ReferenceFormat(br["file_format"]),
-            filename=str(br["filename"] or ""),
-            records_imported=int(br["records_imported"]),
-            search_date=str(br["created_at"])[:10],
+    checklist = get_prisma_s_checklist(db, review_id)
+
+    rows: list[PrismaSRow] = []
+    for br in batch_rows:
+        keys = br.keys()
+        searched_at = br["searched_at"] if "searched_at" in keys else None
+        imported_at = (br["imported_at"] if "imported_at" in keys and br["imported_at"] else None) or str(br["created_at"])
+        rows.append(
+            PrismaSRow(
+                batch_id=str(br["id"]),
+                source_name=str(br["source_name"]),
+                source_type=BatchSourceType(br["source_type"]),
+                search_query=str(br["search_query"] or ""),
+                file_format=ReferenceFormat(br["file_format"]),
+                filename=str(br["filename"] or ""),
+                records_imported=int(br["records_imported"]),
+                records_skipped=int(br["records_skipped"] or 0) if "records_skipped" in keys else 0,
+                database_total_reported=br["database_total_reported"] if "database_total_reported" in keys else None,
+                search_date=str(searched_at)[:10] if searched_at else None,
+                searched_at=searched_at,
+                imported_at=imported_at,
+                search_timezone=str(br["search_timezone"] or "") if "search_timezone" in keys else "",
+                platform_interface=str(br["platform_interface"] or "") if "platform_interface" in keys else "",
+                collection_index=str(br["collection_index"] or "") if "collection_index" in keys else "",
+                date_coverage_start=str(br["date_coverage_start"] or "") if "date_coverage_start" in keys else "",
+                date_coverage_end=str(br["date_coverage_end"] or "") if "date_coverage_end" in keys else "",
+                language_filters=str(br["language_filters"] or "") if "language_filters" in keys else "",
+                limits_filters=str(br["limits_filters"] or "") if "limits_filters" in keys else "",
+                peer_reviewed_by=str(br["peer_reviewed_by"] or "") if "peer_reviewed_by" in keys else "",
+                peer_review_notes=str(br["peer_review_notes"] or "") if "peer_review_notes" in keys else "",
+                is_update_search=bool(br["is_update_search"]) if "is_update_search" in keys else False,
+                prior_work_reuse=str(br["prior_work_reuse"] or "") if "prior_work_reuse" in keys else "",
+                notes=str(br["notes"] or "") if "notes" in keys else "",
+                snowball_direction=br["snowball_direction"] if "snowball_direction" in keys else None,
+                snowball_seed_count=br["snowball_seed_count"] if "snowball_seed_count" in keys else None,
+                snowball_provider=br["snowball_provider"] if "snowball_provider" in keys else None,
+            )
         )
-        for br in batch_rows
-    ]
+
     total_records = sum(r.records_imported for r in rows)
 
     md_lines = [
         f"# PRISMA-S Search Strategy Appendix — {review_title}",
         "",
-        "| # | Source / Database | Method | Date | Format | Search Query / Strategy | Records |",
-        "| :- | :--- | :--- | :--- | :--- | :--- | ---: |",
+        "## 1. Search Runs & Reproducibility Metadata",
+        "",
+        "| # | Source / Database | Platform | Method | Searched At | Imported At | DB Total | Imported | Skipped | Limits / Filters |",
+        "| :- | :--- | :--- | :--- | :--- | :--- | ---: | ---: | ---: | :--- |",
     ]
     for idx, r in enumerate(rows, start=1):
-        escaped_q = r.search_query.replace("|", "\\|").replace("\n", " ") or "*(not recorded)*"
+        searched_disp = r.searched_at or "*(not recorded)*"
+        if r.search_timezone and r.searched_at:
+            searched_disp = f"{r.searched_at} ({r.search_timezone})"
+        imported_disp = r.imported_at[:10]
+        db_tot = str(r.database_total_reported) if r.database_total_reported is not None else "-"
+        lim = (r.limits_filters or r.language_filters or "-").replace("|", "\\|").replace("\n", " ")
         md_lines.append(
-            f"| {idx} | {r.source_name} | {r.source_type.value} | {r.search_date} | `{r.file_format.value}` | {escaped_q} | {r.records_imported} |"
+            f"| {idx} | {r.source_name} | {r.platform_interface or '-'} | {r.source_type.value} | {searched_disp} | {imported_disp} | {db_tot} | {r.records_imported} | {r.records_skipped} | {lim} |"
         )
     if not rows:
-        md_lines.append("| - | *(no searches recorded)* | - | - | - | - | 0 |")
-    md_lines.append("")
-    md_lines.append(f"**Total Searches:** {len(rows)} | **Total Records Retrieved:** {total_records}")
+        md_lines.append("| - | *(no searches recorded)* | - | - | - | - | - | 0 | 0 | - |")
+
+    md_lines.extend(
+        [
+            "",
+            f"**Total Searches:** {len(rows)} | **Total Records Imported:** {total_records}",
+            "",
+            "## 2. Verbatim Search Strategies",
+            "",
+        ]
+    )
+    for idx, r in enumerate(rows, start=1):
+        md_lines.append(f"### Search #{idx}: {r.source_name} ({r.platform_interface or r.source_type.value})")
+        if r.searched_at:
+            md_lines.append(f"- **Executed at:** {r.searched_at} {r.search_timezone}".strip())
+        md_lines.append(f"- **Imported at:** {r.imported_at}")
+        if r.snowball_direction:
+            md_lines.append(
+                f"- **Snowballing:** direction=`{r.snowball_direction}`, seeds={r.snowball_seed_count}, provider=`{r.snowball_provider}`"
+            )
+        md_lines.append("")
+        md_lines.append("```text")
+        md_lines.append(r.search_query if r.search_query else "(not recorded)")
+        md_lines.append("```")
+        md_lines.append("")
+
+    md_lines.extend(
+        [
+            "## 3. PRISMA-S 16-Item Reporting Checklist",
+            "",
+            "| # | Section | Item | Status | Comment |",
+            "| :- | :--- | :--- | :--- | :--- |",
+        ]
+    )
+    for item in checklist:
+        c_safe = item.comment.replace("|", "\\|").replace("\n", " ") if item.comment else "-"
+        md_lines.append(
+            f"| {item.item_number} | {item.section} | {item.title} | `{item.status}` | {c_safe} |"
+        )
 
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
@@ -1094,25 +1250,62 @@ def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
         [
             "batch_id",
             "source_name",
+            "platform_interface",
+            "collection_index",
             "source_type",
-            "search_date",
+            "searched_at",
+            "search_timezone",
+            "imported_at",
+            "date_coverage_start",
+            "date_coverage_end",
+            "language_filters",
+            "limits_filters",
+            "database_total_reported",
+            "records_imported",
+            "records_skipped",
             "file_format",
             "filename",
             "search_query",
-            "records_imported",
+            "peer_reviewed_by",
+            "is_update_search",
+            "prior_work_reuse",
+            "snowball_direction",
+            "snowball_seed_count",
+            "snowball_provider",
+            "notes",
         ]
     )
     for r in rows:
         writer.writerow(
             [
-                r.batch_id,
-                r.source_name,
-                r.source_type.value,
-                r.search_date,
-                r.file_format.value,
-                r.filename,
-                r.search_query,
-                r.records_imported,
+                sanitize_csv_cell(v)
+                for v in (
+                    r.batch_id,
+                    r.source_name,
+                    r.platform_interface,
+                    r.collection_index,
+                    r.source_type.value,
+                    r.searched_at or "",
+                    r.search_timezone,
+                    r.imported_at,
+                    r.date_coverage_start,
+                    r.date_coverage_end,
+                    r.language_filters,
+                    r.limits_filters,
+                    r.database_total_reported if r.database_total_reported is not None else "",
+                    r.records_imported,
+                    r.records_skipped,
+                    r.file_format.value,
+                    r.filename,
+                    r.search_query,
+                    r.peer_reviewed_by,
+                    "yes" if r.is_update_search else "no",
+                    r.prior_work_reuse,
+                    r.snowball_direction or "",
+                    r.snowball_seed_count if r.snowball_seed_count is not None else "",
+                    r.snowball_provider or "",
+                    r.notes,
+                )
             ]
         )
 
@@ -1122,6 +1315,7 @@ def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
         total_searches=len(rows),
         total_records_retrieved=total_records,
         rows=rows,
+        checklist=checklist,
         markdown="\n".join(md_lines),
         csv_text=buf.getvalue(),
     )

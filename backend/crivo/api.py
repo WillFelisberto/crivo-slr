@@ -87,6 +87,8 @@ from crivo.models import (
     PdfStatus,
     PrismaFlowReport,
     PrismaSAppendix,
+    PrismaSChecklistItem,
+    PrismaSChecklistUpdateRequest,
     ProtocolUpdateRequest,
     ReviewBackupSummary,
     ReviewCreateRequest,
@@ -108,6 +110,7 @@ from crivo.models import (
     ScreeningQueueResponse,
     ScreeningStage,
     SearchBatchInfo,
+    SearchBatchMetadataInput,
     SnowballDirection,
     SnowballReport,
     StageMembershipRequest,
@@ -1588,6 +1591,39 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> PrismaSAppendix:
         return service.get_prisma_s_appendix(review_id, user.id)
+
+    @app.patch(
+        "/api/reviews/{review_id}/batches/{batch_id}/metadata",
+        response_model=SearchBatchInfo,
+    )
+    def update_batch_metadata(
+        review_id: str,
+        batch_id: str,
+        payload: SearchBatchMetadataInput,
+        user: UserPublic = Depends(get_current_user),
+    ) -> SearchBatchInfo:
+        return service.update_batch_metadata(review_id, user.id, batch_id, payload)
+
+    @app.get(
+        "/api/reviews/{review_id}/prisma-s/checklist",
+        response_model=list[PrismaSChecklistItem],
+    )
+    def get_prisma_s_checklist(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[PrismaSChecklistItem]:
+        return service.get_prisma_s_checklist(review_id, user.id)
+
+    @app.put(
+        "/api/reviews/{review_id}/prisma-s/checklist",
+        response_model=list[PrismaSChecklistItem],
+    )
+    def update_prisma_s_checklist(
+        review_id: str,
+        payload: PrismaSChecklistUpdateRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[PrismaSChecklistItem]:
+        return service.update_prisma_s_checklist(review_id, user.id, payload)
 
     @app.get("/api/reviews/{review_id}/export/{export_format}")
     def export_articles(

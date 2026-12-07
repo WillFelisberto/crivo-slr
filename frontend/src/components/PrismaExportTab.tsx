@@ -8,6 +8,8 @@ import type {
   ExportScopePreview,
   PrismaFlowReport,
   PrismaSAppendix,
+  PrismaSChecklistItem,
+  PrismaSChecklistStatus,
   ReviewDetail,
 } from '../types/crivo';
 
@@ -26,6 +28,8 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
   const [exportStage, setExportStage] = useState<string>('included');
   const [decisionMode, setDecisionMode] = useState<ExportDecisionMode>('individual');
   const [scopePreview, setScopePreview] = useState<ExportScopePreview | null>(null);
+  const [checklist, setChecklist] = useState<PrismaSChecklistItem[]>([]);
+  const [savingChecklist, setSavingChecklist] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   // Live PRISMA: re-fetch on mount, review change, review.updated_at change, or manual refresh
@@ -42,6 +46,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
         if (cancelled) return;
         setPrisma(p);
         setPrismaS(ps);
+        setChecklist(ps.checklist ?? []);
       } catch (err) {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Failed to load PRISMA reports.');
@@ -573,24 +578,37 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
                 <tr>
-                  <th className="py-2 pr-4">Source</th>
+                  <th className="py-2 pr-4">Source / Platform</th>
                   <th className="py-2 pr-4">Method</th>
-                  <th className="py-2 pr-4">Date</th>
-                  <th className="py-2 pr-4">Format</th>
-                  <th className="py-2 pr-4">Search Query</th>
-                  <th className="py-2 text-right">Records</th>
+                  <th className="py-2 pr-4">Searched At</th>
+                  <th className="py-2 pr-4">Imported At</th>
+                  <th className="py-2 pr-4">DB Total / Skipped</th>
+                  <th className="py-2 pr-4">Search Query (Verbatim)</th>
+                  <th className="py-2 text-right">Imported</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--crivo-border)]">
                 {prismaS.rows.map((r) => (
                   <tr key={r.batch_id}>
-                    <td className="py-2 pr-4 font-medium">{r.source_name}</td>
-                    <td className="py-2 pr-4 font-mono text-[11px]">{r.source_type}</td>
-                    <td className="py-2 pr-4 font-mono text-[11px]">{r.search_date}</td>
-                    <td className="py-2 pr-4 uppercase font-mono text-[11px]">
-                      {r.file_format}
+                    <td className="py-2 pr-4 font-medium">
+                      {r.source_name}
+                      {r.platform_interface ? (
+                        <div className="text-[10px] text-[var(--crivo-text-secondary)]">
+                          {r.platform_interface}
+                        </div>
+                      ) : null}
                     </td>
-                    <td className="py-2 pr-4 font-mono text-[11px] text-[var(--crivo-text-tertiary)] max-w-md truncate">
+                    <td className="py-2 pr-4 font-mono text-[11px]">{r.source_type}</td>
+                    <td className="py-2 pr-4 font-mono text-[11px]">
+                      {r.searched_at ? r.searched_at.slice(0, 10) : 'not recorded'}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-[11px]">
+                      {(r.imported_at ?? '').slice(0, 10)}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-[11px]">
+                      {r.database_total_reported ?? '-'} / {r.records_skipped ?? 0}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-[11px] text-[var(--crivo-text-tertiary)] max-w-md whitespace-pre-wrap">
                       {r.search_query || '-'}
                     </td>
                     <td className="py-2 text-right font-semibold">{r.records_imported}</td>
@@ -599,6 +617,96 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               </tbody>
             </table>
           </div>
+
+          {/* PRISMA-S 16-Item Checklist */}
+          {checklist.length > 0 && (
+            <div className="pt-4 border-t border-[var(--crivo-border)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold">PRISMA-S 16-Item Checklist</h4>
+                <button
+                  type="button"
+                  disabled={savingChecklist}
+                  onClick={async () => {
+                    setSavingChecklist(true);
+                    setError(null);
+                    try {
+                      const saved = await transport.updatePrismaSChecklist(
+                        review.id,
+                        checklist.map((c) => ({
+                          item_number: c.item_number,
+                          status: c.status,
+                          comment: c.comment,
+                        }))
+                      );
+                      setChecklist(saved);
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : String(err));
+                    } finally {
+                      setSavingChecklist(false);
+                    }
+                  }}
+                  className="rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  Save PRISMA-S Checklist
+                </button>
+              </div>
+              <div className="space-y-1.5 max-h-80 overflow-y-auto pr-1">
+                {checklist.map((item) => (
+                  <div
+                    key={item.item_number}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-2 text-xs"
+                  >
+                    <div className="sm:col-span-5">
+                      <span className="font-mono font-bold mr-1.5">#{item.item_number}</span>
+                      <span className="font-medium">{item.title}</span>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <select
+                        value={item.status}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as PrismaSChecklistStatus;
+                          setChecklist((prev) =>
+                            prev.map((c) =>
+                              c.item_number === item.item_number
+                                ? { ...c, status: nextStatus }
+                                : c
+                            )
+                          );
+                        }}
+                        className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1 text-[11px]"
+                      >
+                        <option value="missing">Missing</option>
+                        <option value="complete">Complete</option>
+                        <option value="not_applicable">Not applicable</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-4">
+                      <input
+                        type="text"
+                        value={item.comment}
+                        onChange={(e) => {
+                          const nextComment = e.target.value;
+                          setChecklist((prev) =>
+                            prev.map((c) =>
+                              c.item_number === item.item_number
+                                ? { ...c, comment: nextComment }
+                                : c
+                            )
+                          );
+                        }}
+                        placeholder={
+                          item.status === 'not_applicable'
+                            ? 'Required justification for N/A...'
+                            : 'Comment / note...'
+                        }
+                        className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1 text-[11px]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

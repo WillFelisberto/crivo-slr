@@ -61,6 +61,8 @@ import type {
   PdfReferenceSuggestion,
   PrismaFlowReport,
   PrismaSAppendix,
+  PrismaSChecklistItem,
+  PrismaSChecklistStatus,
   ProtocolFramework,
   ReviewBackupSummary,
   ReviewCreatePayload,
@@ -2233,6 +2235,29 @@ class TransportClient {
     );
     if (!resp.ok) throw new Error(`Audit log export failed (HTTP ${resp.status}).`);
     return await resp.text();
+  }
+
+  public async getPrismaSChecklist(reviewId: string): Promise<PrismaSChecklistItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_prisma_s_checklist', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/prisma-s/checklist`);
+  }
+
+  public async updatePrismaSChecklist(
+    reviewId: string,
+    items: Array<{ item_number: number; status: PrismaSChecklistStatus; comment: string }>
+  ): Promise<PrismaSChecklistItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_prisma_s_checklist', {
+        review_id: reviewId,
+        items,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/prisma-s/checklist`, {
+      method: 'PUT',
+      body: JSON.stringify({ items }),
+    });
   }
 
   public async exportScientificZipBlob(

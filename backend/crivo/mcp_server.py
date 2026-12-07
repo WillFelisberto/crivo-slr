@@ -1549,6 +1549,36 @@ def create_mcp_server(
             "size_bytes": len(zip_bytes),
         }
 
+    # -------------------------------------------------------------------------
+    # PRISMA-S Reproducibility & Checklist (Subtask 26)
+    # -------------------------------------------------------------------------
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_batch_metadata(
+        review_id: str, batch_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return service.update_batch_metadata(
+            review_id, owner.id, batch_id, payload
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_prisma_s_checklist(review_id: str) -> list[dict[str, Any]]:
+        return [
+            item.model_dump()
+            for item in service.get_prisma_s_checklist(review_id, owner.id)
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_prisma_s_checklist(
+        review_id: str, items: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        return [
+            item.model_dump()
+            for item in service.update_prisma_s_checklist(
+                review_id, owner.id, {"items": items}
+            )
+        ]
+
     return mcp
 
 

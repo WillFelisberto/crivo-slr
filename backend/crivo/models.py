@@ -724,12 +724,51 @@ class SearchBatchInfo(BaseModel):
     filename: str
     file_format: ReferenceFormat
     records_imported: int
+    records_skipped: int = 0
+    database_total_reported: int | None = None
+    searched_at: str | None = None
+    imported_at: str | None = None
+    search_timezone: str = ""
+    platform_interface: str = ""
+    collection_index: str = ""
+    date_coverage_start: str = ""
+    date_coverage_end: str = ""
+    language_filters: str = ""
+    limits_filters: str = ""
+    peer_reviewed_by: str = ""
+    peer_review_notes: str = ""
+    is_update_search: bool = False
+    prior_work_reuse: str = ""
+    notes: str = ""
+    snowball_direction: str | None = None
+    snowball_seed_count: int | None = None
+    snowball_provider: str | None = None
     status: Literal["active", "deleted"] = "active"
     deleted_at: str | None = None
     deleted_by: str | None = None
     active_articles_count: int = 0
     created_by: str
     created_at: str
+
+
+class SearchBatchMetadataInput(BaseModel):
+    source_name: str | None = None
+    source_type: BatchSourceType | None = None
+    search_query: str | None = None
+    searched_at: str | None = None
+    search_timezone: str | None = None
+    platform_interface: str | None = None
+    collection_index: str | None = None
+    date_coverage_start: str | None = None
+    date_coverage_end: str | None = None
+    language_filters: str | None = None
+    limits_filters: str | None = None
+    database_total_reported: int | None = Field(default=None, ge=0)
+    peer_reviewed_by: str | None = None
+    peer_review_notes: str | None = None
+    is_update_search: bool | None = None
+    prior_work_reuse: str | None = None
+    notes: str | None = None
 
 
 class BatchDeletionImpact(BaseModel):
@@ -1809,6 +1848,31 @@ class CalibrationSampleReport(BaseModel):
     pilot_article_ids: list[str]
 
 
+PrismaSChecklistStatus = Literal["missing", "complete", "not_applicable"]
+
+
+class PrismaSChecklistItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    item_number: int
+    section: str
+    title: str
+    title_pt: str
+    status: PrismaSChecklistStatus = "missing"
+    comment: str = ""
+    updated_at: str | None = None
+
+
+class PrismaSChecklistItemUpdate(BaseModel):
+    item_number: int = Field(ge=1, le=16)
+    status: PrismaSChecklistStatus
+    comment: str = ""
+
+
+class PrismaSChecklistUpdateRequest(BaseModel):
+    items: list[PrismaSChecklistItemUpdate]
+
+
 class PrismaSRow(BaseModel):
     """Single row of a PRISMA-S Search Strategy Appendix table."""
 
@@ -1821,11 +1885,30 @@ class PrismaSRow(BaseModel):
     file_format: ReferenceFormat
     filename: str
     records_imported: int
-    search_date: str
+    records_skipped: int = 0
+    database_total_reported: int | None = None
+    search_date: str | None = None
+    searched_at: str | None = None
+    imported_at: str
+    search_timezone: str = ""
+    platform_interface: str = ""
+    collection_index: str = ""
+    date_coverage_start: str = ""
+    date_coverage_end: str = ""
+    language_filters: str = ""
+    limits_filters: str = ""
+    peer_reviewed_by: str = ""
+    peer_review_notes: str = ""
+    is_update_search: bool = False
+    prior_work_reuse: str = ""
+    notes: str = ""
+    snowball_direction: str | None = None
+    snowball_seed_count: int | None = None
+    snowball_provider: str | None = None
 
 
 class PrismaSAppendix(BaseModel):
-    """Complete PRISMA-S appendix (JSON rows, Markdown table, and CSV)."""
+    """Complete PRISMA-S appendix (JSON rows, Markdown table, CSV, and 16-item checklist)."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -1834,6 +1917,7 @@ class PrismaSAppendix(BaseModel):
     total_searches: int
     total_records_retrieved: int
     rows: list[PrismaSRow]
+    checklist: list[PrismaSChecklistItem] = Field(default_factory=list)
     markdown: str
     csv_text: str
 

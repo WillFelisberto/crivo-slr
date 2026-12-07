@@ -916,6 +916,18 @@ export interface BatchStageMembershipResult {
   memberships: ArticleStageMembership[];
 }
 
+export type PrismaSChecklistStatus = 'missing' | 'complete' | 'not_applicable';
+
+export interface PrismaSChecklistItem {
+  item_number: number;
+  section: string;
+  title: string;
+  title_pt: string;
+  status: PrismaSChecklistStatus;
+  comment: string;
+  updated_at?: string | null;
+}
+
 export interface PrismaSRow {
   batch_id: string;
   source_name: string;
@@ -924,7 +936,18 @@ export interface PrismaSRow {
   file_format: string;
   filename: string;
   records_imported: number;
-  search_date: string;
+  records_skipped?: number;
+  database_total_reported?: number | null;
+  search_date?: string | null;
+  searched_at?: string | null;
+  imported_at?: string;
+  search_timezone?: string;
+  platform_interface?: string;
+  collection_index?: string;
+  limits_filters?: string;
+  snowball_direction?: string | null;
+  snowball_seed_count?: number | null;
+  snowball_provider?: string | null;
 }
 
 export interface PrismaSAppendix {
@@ -933,6 +956,7 @@ export interface PrismaSAppendix {
   total_searches: number;
   total_records_retrieved: number;
   rows: PrismaSRow[];
+  checklist?: PrismaSChecklistItem[];
   markdown: string;
   csv_text: string;
 }

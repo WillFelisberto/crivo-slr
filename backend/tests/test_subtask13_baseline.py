@@ -841,6 +841,16 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             updated_at TEXT NOT NULL,
             UNIQUE (assessment_id, question_id)
         );
+        CREATE TABLE IF NOT EXISTS prisma_s_checklist (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            item_number INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'missing',
+            comment TEXT NOT NULL DEFAULT '',
+            updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (review_id, item_number)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -1240,6 +1250,16 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             evidence_page INTEGER,
             updated_at TEXT NOT NULL,
             UNIQUE (assessment_id, question_id)
+        );
+        CREATE TABLE IF NOT EXISTS prisma_s_checklist (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            item_number INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'missing',
+            comment TEXT NOT NULL DEFAULT '',
+            updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (review_id, item_number)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
