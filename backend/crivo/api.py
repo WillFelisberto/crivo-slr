@@ -294,10 +294,21 @@ def create_app(
     auth.bootstrap_defaults()
     service = CrivoService(db, cfg, auth)
 
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        service.jobs.recover_interrupted_jobs()
+        try:
+            yield
+        finally:
+            service.jobs.stop_background_worker()
+
     app = FastAPI(
         title="Crivo SLR API",
         version=__version__,
         description="Open-source Systematic Literature Review & Scoping Review REST API",
+        lifespan=lifespan,
     )
 
     cors_origins = list(cfg.cors_origins)
@@ -2370,6 +2381,26 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> BackgroundJobRecord:
         return service.retry_background_job(review_id, user.id, job_id)
+
+    @app.get("/api/reviews/{review_id}/jobs/{job_id}/download")
+    def download_job_export_route(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> Response:
+        job = service.get_background_job(review_id, user.id, job_id)
+        if job.status != "completed" or job.job_type != "export_zip":
+            raise CrivoError("Export artifact is not ready.", code="not_ready")
+        export_path = (cfg.data_dir / "exports" / f"{job.id}.zip").resolve()
+        if not export_path.is_file():
+            raise CrivoError("Export archive file not found.", code="not_found")
+        return Response(
+            content=export_path.read_bytes(),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_scientific_package_{review_id}.zip"'
+            },
+        )
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

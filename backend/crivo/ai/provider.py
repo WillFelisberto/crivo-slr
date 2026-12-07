@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
 
@@ -17,6 +20,42 @@ class AiProviderError(RuntimeError):
 
 class AiProviderTimeoutError(AiProviderError):
     """Raised when an AI provider exceeds its configured timeout."""
+
+
+ALLOWED_AI_KEY_ENV_NAMES: frozenset[str] = frozenset(
+    {"CRIVO_AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"}
+)
+
+
+def validate_ai_provider_settings(base_url: str | None, api_key_env: str) -> None:
+    """Block arbitrary env-var exfiltration and SSRF to private/loopback/link-local hosts."""
+    env_name = (api_key_env or "").strip()
+    if env_name and env_name not in ALLOWED_AI_KEY_ENV_NAMES and not env_name.startswith("CRIVO_AI_"):
+        raise ValueError(
+            f"api_key_env '{env_name}' is not permitted; use CRIVO_AI_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, or a CRIVO_AI_* variable."
+        )
+    if base_url:
+        parsed = urlparse(base_url.strip())
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            raise ValueError("base_url must be a valid http(s) URL with a hostname.")
+        host = parsed.hostname.lower()
+        if host in ("localhost", "ip6-localhost") or host.endswith(".local"):
+            raise ValueError("base_url cannot target localhost or .local addresses.")
+        try:
+            infos = socket.getaddrinfo(host, None)
+            for info in infos:
+                ip = ipaddress.ip_address(info[4][0])
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise ValueError(f"base_url cannot target non-public IP address ({ip}).")
+        except socket.gaierror:
+            # If DNS doesn't resolve yet, still block literal private IPs
+            try:
+                ip = ipaddress.ip_address(host)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                    raise ValueError(f"base_url cannot target non-public IP address ({ip}).")
+            except ValueError as exc:
+                if "non-public" in str(exc):
+                    raise
 
 
 _INJECTION_PATTERNS = (
@@ -426,6 +465,7 @@ class OpenAICompatibleAiProvider:
         self.model_name = config.model_name
 
     def _chat_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
+        validate_ai_provider_settings(self.config.base_url, self.config.api_key_env)
         api_key = os.getenv(self.config.api_key_env, "").strip()
         if not api_key:
             raise AiProviderError(

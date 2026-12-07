@@ -889,6 +889,7 @@ def create_mcp_server(
         review_id: str,
         article_id: str | None = None,
         stage: ScreeningStage | None = None,
+        user_id: str | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
         return [
@@ -898,6 +899,7 @@ def create_mcp_server(
                 owner.id,
                 article_id=article_id,
                 stage=stage,
+                target_user_id=user_id,
                 limit=limit,
             )
         ]

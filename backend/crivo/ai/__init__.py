@@ -9,6 +9,7 @@ from crivo.ai.provider import (
     ProviderRuntimeConfig,
     build_ai_provider,
     sanitize_untrusted_text,
+    validate_ai_provider_settings,
     verify_quote_in_sources,
 )
 
@@ -21,5 +22,6 @@ __all__ = [
     "ProviderRuntimeConfig",
     "build_ai_provider",
     "sanitize_untrusted_text",
+    "validate_ai_provider_settings",
     "verify_quote_in_sources",
 ]

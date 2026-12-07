@@ -1132,6 +1132,7 @@ class TransportClient {
         review_id: reviewId,
         article_id: opts?.articleId ?? null,
         stage: opts?.stage ?? null,
+        user_id: opts?.userId ?? null,
         limit: opts?.limit ?? 100,
       });
     }

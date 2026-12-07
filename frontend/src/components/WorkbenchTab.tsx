@@ -361,13 +361,19 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     }
   }, [review.id, screeningStage, filters, pageIndex]);
 
-  useEffect(() => {
-    setPageIndex(0);
-  }, [review.id, screeningStage, filters]);
+  const prevQueryKeyRef = useRef<string>(`${review.id}|${screeningStage}|${JSON.stringify(filters)}`);
 
   useEffect(() => {
+    const nextKey = `${review.id}|${screeningStage}|${JSON.stringify(filters)}`;
+    if (prevQueryKeyRef.current !== nextKey) {
+      prevQueryKeyRef.current = nextKey;
+      if (pageIndex !== 0) {
+        setPageIndex(0);
+        return;
+      }
+    }
     void loadWorkbench();
-  }, [loadWorkbench]);
+  }, [review.id, screeningStage, filters, pageIndex, loadWorkbench]);
 
   // Sync reader inputs when active article changes
   useEffect(() => {
@@ -481,12 +487,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           screeningStage === 'tiab'
             ? activeView.my_tiab_decision
             : activeView.my_fulltext_decision;
+        const effectiveLabels =
+          pendingLabels.length > 0 ? pendingLabels : myDec?.labels ?? [];
         await transport.submitDecisions(review.id, screeningStage, [
           {
             article_id: activeView.article.id,
             decision,
             exclusion_reason: decision === 'exclude' ? effectiveReason || null : null,
-            labels: myDec?.labels ?? pendingLabels,
+            labels: effectiveLabels,
             notes: notesInput,
             evidence_quote: quoteInput,
           },
@@ -521,9 +529,11 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       activeView,
       canVote,
       reasonInput,
+      pendingLabels,
       notesInput,
       quoteInput,
       screeningStage,
+      autoAdvance,
       review.id,
       articles,
       selectedIndex,
@@ -545,7 +555,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       if (!combo) return;
 
       const acts = shortcutPrefs.actions;
-      if (combo === normalizeKeyCombo(acts.toggleHelp) || e.key === '?') {
+      if (combo === normalizeKeyCombo(acts.toggleHelp)) {
         e.preventDefault();
         setDraftShortcuts(shortcutPrefs);
         setShortcutErrors([]);
@@ -601,6 +611,8 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         return;
       }
       if (combo === normalizeKeyCombo(acts.nextUndecided)) {
+        const targetEl = e.target as HTMLElement | null;
+        if (targetEl?.closest?.('button, a, [role="button"]')) return;
         e.preventDefault();
         const nextIdx = articles.findIndex(
           (a, idx) =>
@@ -649,7 +661,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         return;
       }
 
-      if (/^[1-9]$/.test(e.key)) {
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         const reason = review.protocol.exclusion_reasons[idx];
         if (reason) {
@@ -1319,7 +1331,12 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           {/* Keyboard Shortcuts Modal Trigger */}
           <button
             type="button"
-            onClick={() => setShowShortcutsModal(true)}
+            onClick={() => {
+              setDraftShortcuts(shortcutPrefs);
+              setShortcutErrors([]);
+              setShortcutSavedMsg(null);
+              setShowShortcutsModal(true);
+            }}
             className="p-2 rounded-lg border border-[var(--crivo-border)] hover:border-emerald-500 cursor-pointer"
             title={t.wbShortcutsTitle}
             aria-label={t.wbShortcutsTitle}

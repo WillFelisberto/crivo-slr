@@ -1439,10 +1439,11 @@ export interface AiAnalyzerResult {
 
 export interface AiReviewerQueueItemResult {
   article_id: string;
-  decision: DecisionValue;
+  decision?: DecisionValue | null;
   exclusion_reason?: string | null;
   evidence_quote?: string | null;
   evidence_page?: number | null;
+  blind_redacted?: boolean;
 }
 
 export interface AiReviewerBatchResult {

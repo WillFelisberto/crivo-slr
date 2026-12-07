@@ -15,7 +15,7 @@ import {
 import type { Dictionary, Locale } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { hasReviewPermission } from '../types/crivo';
-import type { ProtocolFramework, ReviewSummary } from '../types/crivo';
+import type { ReviewSummary } from '../types/crivo';
 import { ReviewSetupWizard, loadWizardDraft } from './ReviewSetupWizard';
 
 interface ReviewDashboardProps {
@@ -41,15 +41,8 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   onRefresh,
   onSelectReview,
 }) => {
-  const [showCreate, setShowCreate] = useState(false);
   const [showWizard, setShowWizard] = useState(false);
   const [savedWizardDraft, setSavedWizardDraft] = useState(() => loadWizardDraft());
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [framework, setFramework] = useState<ProtocolFramework>('PICO');
-  const [quorum, setQuorum] = useState(2);
-  const [blindMode, setBlindMode] = useState(true);
-  const [attachAgent, setAttachAgent] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -58,31 +51,6 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<ReviewSummary | null>(null);
   const [confirmTitleInput, setConfirmTitleInput] = useState('');
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
-
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setError(null);
-    try {
-      const created = await transport.createReview({
-        title,
-        description,
-        framework,
-        blind_mode: blindMode,
-        required_reviewers: quorum,
-        attach_agent: attachAgent,
-      });
-      setShowCreate(false);
-      setTitle('');
-      setDescription('');
-      await onRefresh();
-      onSelectReview(created.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create review.');
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const handleBackupDownload = async (
     reviewId: string,
@@ -294,120 +262,6 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
         <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-500">
           {statusMsg}
         </div>
-      )}
-
-      {showCreate && (
-        <form
-          onSubmit={handleCreate}
-          className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4 shadow-sm"
-        >
-          <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">{t.createTitle}</h3>
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="text-xs text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
-            >
-              {t.cancel}
-            </button>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-                {t.createFieldTitle}
-              </label>
-              <input
-                type="text"
-                required
-                minLength={2}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-                  {t.createFieldFramework}
-                </label>
-                <select
-                  value={framework}
-                  onChange={(e) => setFramework(e.target.value as ProtocolFramework)}
-                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm"
-                >
-                  <option value="PICO">PICO (Health)</option>
-                  <option value="PICOC">PICOC (Kitchenham SE)</option>
-                  <option value="PECO">PECO (Exposure)</option>
-                  <option value="SPIDER">SPIDER (Qualitative)</option>
-                  <option value="FREE">FREE (Scoping)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-                  {t.createFieldQuorum}
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={quorum}
-                  onChange={(e) => setQuorum(Number(e.target.value) || 2)}
-                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-              {t.createFieldDesc}
-            </label>
-            <textarea
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm"
-            />
-          </div>
-
-          <div className="flex flex-wrap gap-6 text-xs">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={blindMode}
-                onChange={(e) => setBlindMode(e.target.checked)}
-                className="rounded accent-emerald-600"
-              />
-              {t.createFieldBlind}
-            </label>
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={attachAgent}
-                onChange={(e) => setAttachAgent(e.target.checked)}
-                className="rounded accent-emerald-600"
-              />
-              {t.createFieldAgent}
-            </label>
-          </div>
-
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setShowCreate(false)}
-              className="rounded-lg border border-[var(--crivo-border)] px-4 py-2 text-xs font-medium cursor-pointer"
-            >
-              {t.cancel}
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-xs font-semibold cursor-pointer"
-            >
-              {busy ? t.loading : t.save}
-            </button>
-          </div>
-        </form>
       )}
 
       {loading ? (

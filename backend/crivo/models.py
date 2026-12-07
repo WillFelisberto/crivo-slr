@@ -2556,10 +2556,11 @@ class AiReviewerQueueItemResult(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     article_id: str
-    decision: DecisionValue
+    decision: DecisionValue | None = None
     exclusion_reason: str | None = None
     evidence_quote: str | None = None
     evidence_page: int | None = None
+    blind_redacted: bool = False
 
 
 class AiReviewerBatchResult(BaseModel):

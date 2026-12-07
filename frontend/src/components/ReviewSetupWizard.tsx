@@ -122,7 +122,18 @@ export const ReviewSetupWizard: React.FC<ReviewSetupWizardProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    saveWizardDraft(draft);
+    const isUntouched =
+      draft.step === 0 &&
+      !draft.title.trim() &&
+      !draft.domain.trim() &&
+      !draft.description.trim() &&
+      !draft.researchQuestions.trim() &&
+      !draft.inclusionCriteria.trim() &&
+      !draft.exclusionCriteria.trim() &&
+      !draft.invitees.trim();
+    if (!isUntouched) {
+      saveWizardDraft(draft);
+    }
   }, [draft]);
 
   const steps =
@@ -182,12 +193,18 @@ export const ReviewSetupWizard: React.FC<ReviewSetupWizardProps> = ({
         });
       }
 
+      const inviteWarnings: string[] = [];
       for (const ident of inviteeList) {
         try {
-          await transport.addMember(created.id, ident, 'reviewer');
-        } catch {
-          // Non-blocking: user can invite later in Protocol & Team
+          await transport.inviteMember(created.id, ident, 'reviewer', locale);
+        } catch (err) {
+          inviteWarnings.push(
+            `${ident}: ${err instanceof Error ? err.message : String(err)}`
+          );
         }
+      }
+      if (inviteWarnings.length > 0) {
+        setError(inviteWarnings.join(' | '));
       }
 
       if (importFile) {

@@ -94,8 +94,9 @@ export const ResearchPilotTab: React.FC<ResearchPilotTabProps> = ({ t, review })
     try {
       const rows = await transport.listAiExtractionSuggestions(review.id, articleId);
       setSuggestions(rows);
-    } catch {
-      // ignore initial empty state
+    } catch (err) {
+      setSuggestions([]);
+      setError(err instanceof Error ? err.message : String(err));
     }
   }, [review.id]);
 
@@ -411,7 +412,7 @@ export const ResearchPilotTab: React.FC<ResearchPilotTabProps> = ({ t, review })
                 >
                   <span className="font-mono text-[11px]">{it.article_id}</span>
                   <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold uppercase">
-                    {it.decision}
+                    {it.blind_redacted ? 'BLIND' : it.decision ?? '—'}
                   </span>
                 </div>
               ))}

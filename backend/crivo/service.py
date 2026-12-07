@@ -18,6 +18,7 @@ from crivo.ai import (
     AiProviderError,
     ProviderRuntimeConfig,
     build_ai_provider,
+    validate_ai_provider_settings,
     verify_quote_in_sources,
 )
 from crivo.analytics import (
@@ -6078,7 +6079,15 @@ class CrivoService:
         archive_format: Literal["json", "zip"] = "zip",
     ) -> str | bytes:
         """Export full portable review backup as `.crivo.json` (str) or `.zip` (bytes with PDFs)."""
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_REVIEW_LIFECYCLE
+        )
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Full review backup export is blocked while True Blind Mode is active to prevent peer vote leakage.",
+                code="blind_mode_active",
+            )
         if archive_format == "json":
             return export_review_backup_json(self.db, review_id)
         return export_review_backup_zip(self.db, review_id)
@@ -6110,9 +6119,29 @@ class CrivoService:
         *,
         limit: int = 100,
     ) -> list[AuditLogEntry]:
-        """Return chronological audit trail entries for a review (requires `VIEW_REVIEW`)."""
+        """Return chronological audit trail entries for a review, redacting peer judgments while Blind Mode is ON."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
-        return self.db.list_audit_logs(review_id=review_id, limit=limit)
+        review = self.get_review(review_id, caller_user_id)
+        entries = self.db.list_audit_logs(review_id=review_id, limit=limit)
+        if not review.blind_mode:
+            return entries
+        sensitive_prefixes = ("screening.", "extraction.", "rob.", "ai.reviewer_")
+        redacted: list[AuditLogEntry] = []
+        for entry in entries:
+            if entry.user_id != caller_user_id and any(
+                entry.action.startswith(p) for p in sensitive_prefixes
+            ):
+                redacted.append(
+                    entry.model_copy(
+                        update={
+                            "user_id": None,
+                            "details": {"blind_redacted": True},
+                        }
+                    )
+                )
+            else:
+                redacted.append(entry)
+        return redacted
 
     # -------------------------------------------------------------------------
     # Personal My Library (Subtask 21)
@@ -6608,6 +6637,10 @@ class CrivoService:
             if isinstance(config, AiProviderConfig)
             else AiProviderConfig.model_validate(config)
         )
+        try:
+            validate_ai_provider_settings(parsed.base_url, parsed.api_key_env)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
         now = utc_now_iso()
         with self.db.connect() as conn:
             conn.execute(
@@ -6662,22 +6695,50 @@ class CrivoService:
                 f"Article '{article_id}' not found in review '{review_id}'."
             )
         art_dict = row_to_article_dict(art_row)
-        pdf_row = conn.execute(
-            """
-            SELECT extracted_pages_json FROM article_pdfs
-            WHERE article_id = ?
-            ORDER BY created_at DESC LIMIT 1
-            """,
-            (article_id,),
-        ).fetchone()
         pages: list[tuple[int, str]] = []
-        if pdf_row and pdf_row["extracted_pages_json"]:
-            raw_pages = json_loads(pdf_row["extracted_pages_json"], [])
-            if isinstance(raw_pages, list):
+        att_rows = conn.execute(
+            """
+            SELECT ocr_pages_json, extracted_pages_json
+            FROM article_attachments
+            WHERE article_id = ? AND review_id = ? AND status = 'active'
+            ORDER BY is_primary DESC, created_at DESC
+            """,
+            (article_id, review_id),
+        ).fetchall()
+        for att in att_rows:
+            raw_json = att["ocr_pages_json"] or att["extracted_pages_json"]
+            raw_pages = json_loads(raw_json, []) if raw_json else []
+            if isinstance(raw_pages, list) and raw_pages:
                 for p in raw_pages:
                     if isinstance(p, dict) and p.get("text"):
-                        pages.append((int(p.get("page") or 1), str(p["text"])))
+                        pages.append((self._safe_int(p.get("page")) or 1, str(p["text"])))
+                if pages:
+                    break
+        if not pages:
+            pdf_row = conn.execute(
+                """
+                SELECT extracted_pages_json FROM article_pdfs
+                WHERE article_id = ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (article_id,),
+            ).fetchone()
+            if pdf_row and pdf_row["extracted_pages_json"]:
+                raw_pages = json_loads(pdf_row["extracted_pages_json"], [])
+                if isinstance(raw_pages, list):
+                    for p in raw_pages:
+                        if isinstance(p, dict) and p.get("text"):
+                            pages.append((self._safe_int(p.get("page")) or 1, str(p["text"])))
         return art_dict, pages
+
+    @staticmethod
+    def _safe_int(val: Any) -> int | None:
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            return int(val)
+        except (TypeError, ValueError):
+            return None
 
     def _record_ai_run(
         self,
@@ -6812,7 +6873,9 @@ class CrivoService:
         stage: ScreeningStage = ScreeningStage.TIAB,
         provider_override: AiProvider | None = None,
     ) -> AiAnalyzerResult:
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
         protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
         cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
         with self.db.connect() as conn:
@@ -6851,7 +6914,7 @@ class CrivoService:
                     AiEvidenceQuote(
                         criterion=str(q.get("criterion") or "evidence"),
                         quote=str(q["quote"]),
-                        page=int(q["page"]) if q.get("page") is not None else None,
+                        page=self._safe_int(q.get("page")),
                     )
                 )
 
@@ -6870,7 +6933,7 @@ class CrivoService:
                     status=ev.get("status") if ev.get("status") in ("pass", "fail", "uncertain") else "uncertain",
                     rationale=str(ev.get("rationale") or ""),
                     evidence_quote=str(ev_q) if ev_q else None,
-                    evidence_page=int(ev["evidence_page"]) if (ev_q and ev.get("evidence_page") is not None) else None,
+                    evidence_page=self._safe_int(ev.get("evidence_page")) if ev_q else None,
                 )
             )
 
@@ -6919,6 +6982,7 @@ class CrivoService:
         self.auth.require_permission(
             review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
         )
+        review = self.get_review(review_id, caller_user_id)
         agent = self.auth.ensure_agent_reviewer(review_id, actor_user_id=caller_user_id).user
         queue = self.get_screening_queue(review_id, agent.id, stage=stage, limit=limit)
         protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
@@ -6927,44 +6991,76 @@ class CrivoService:
         t0 = time.monotonic()
         decisions_payload: list[dict[str, Any]] = []
         items_out: list[AiReviewerQueueItemResult] = []
-        for art in queue.items:
-            with self.db.connect() as conn:
-                art_dict, pdf_pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, art.id)
-            sources = [str(art_dict.get("title") or ""), str(art_dict.get("abstract") or "")] + [
-                txt for _, txt in pdf_pages
-            ]
-            raw = provider.analyze_article(protocol=protocol, article=art_dict, pdf_pages=pdf_pages)
-            dec_raw = str(raw.get("suggested_decision") or "maybe").lower()
-            dec = DecisionValue(dec_raw if dec_raw in ("include", "exclude", "maybe") else "maybe")
-            exc_reason = raw.get("exclusion_reason") if dec == DecisionValue.EXCLUDE else None
-            if dec == DecisionValue.EXCLUDE and not exc_reason:
-                exc_reason = (protocol.get("exclusion_reasons") or ["Out of scope"])[0]
-            first_q = None
-            first_p = None
-            for q in raw.get("evidence_quotes") or []:
-                if isinstance(q, dict) and verify_quote_in_sources(q.get("quote"), sources):
-                    first_q = str(q["quote"])
-                    first_p = int(q["page"]) if q.get("page") is not None else None
-                    break
-            decisions_payload.append(
-                {
-                    "article_id": art.id,
-                    "decision": dec.value,
-                    "exclusion_reason": exc_reason,
-                    "notes": str(raw.get("summary") or "")[:1000],
-                    "evidence_quote": first_q or "",
-                    "evidence_page": first_p,
-                }
-            )
-            items_out.append(
-                AiReviewerQueueItemResult(
-                    article_id=art.id,
-                    decision=dec,
-                    exclusion_reason=exc_reason,
-                    evidence_quote=first_q,
-                    evidence_page=first_p,
+        try:
+            for art in queue.items:
+                with self.db.connect() as conn:
+                    art_dict, pdf_pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, art.id)
+                sources = [str(art_dict.get("title") or ""), str(art_dict.get("abstract") or "")] + [
+                    txt for _, txt in pdf_pages
+                ]
+                raw = provider.analyze_article(protocol=protocol, article=art_dict, pdf_pages=pdf_pages)
+                dec_raw = str(raw.get("suggested_decision") or "maybe").lower()
+                dec = DecisionValue(dec_raw if dec_raw in ("include", "exclude", "maybe") else "maybe")
+                exc_reason = raw.get("exclusion_reason") if dec == DecisionValue.EXCLUDE else None
+                if dec == DecisionValue.EXCLUDE and not exc_reason:
+                    exc_reason = (protocol.get("exclusion_reasons") or ["Out of scope"])[0]
+                first_q = None
+                first_p = None
+                for q in raw.get("evidence_quotes") or []:
+                    if isinstance(q, dict) and verify_quote_in_sources(q.get("quote"), sources):
+                        first_q = str(q["quote"])
+                        first_p = self._safe_int(q.get("page"))
+                        break
+                decisions_payload.append(
+                    {
+                        "article_id": art.id,
+                        "decision": dec.value,
+                        "exclusion_reason": exc_reason,
+                        "notes": str(raw.get("summary") or "")[:1000],
+                        "evidence_quote": first_q or "",
+                        "evidence_page": first_p,
+                    }
                 )
+                if review.blind_mode:
+                    items_out.append(
+                        AiReviewerQueueItemResult(
+                            article_id=art.id,
+                            decision=None,
+                            exclusion_reason=None,
+                            evidence_quote=None,
+                            evidence_page=None,
+                            blind_redacted=True,
+                        )
+                    )
+                else:
+                    items_out.append(
+                        AiReviewerQueueItemResult(
+                            article_id=art.id,
+                            decision=dec,
+                            exclusion_reason=exc_reason,
+                            evidence_quote=first_q,
+                            evidence_page=first_p,
+                            blind_redacted=False,
+                        )
+                    )
+        except AiProviderError as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            status: AiRunStatus = "timeout" if "timed out" in str(exc).lower() else "failed"
+            self._record_ai_run(
+                review_id=review_id,
+                task_type="reviewer",
+                provider_name=getattr(provider, "name", cfg.provider),
+                model_name=getattr(provider, "model_name", cfg.model_name),
+                prompt_template="reviewer_queue_v1",
+                params={"stage": stage.value, "limit": limit},
+                article_id=None,
+                requested_by=caller_user_id,
+                status=status,
+                output={},
+                error_message=str(exc),
+                duration_ms=duration_ms,
             )
+            raise ValidationError(str(exc)) from exc
 
         if decisions_payload:
             # Always record strictly as `agent:antigravity` — never as human caller
@@ -7009,7 +7105,9 @@ class CrivoService:
         article_ids: list[str] | None = None,
         provider_override: AiProvider | None = None,
     ) -> AiCorpusAnswerResult:
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
         cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
         unique_ids = deduplicate_clean_strings(article_ids or [])
 
@@ -7042,7 +7140,26 @@ class CrivoService:
                 ] + [txt for _, txt in pages]
 
         t0 = time.monotonic()
-        raw = provider.answer_corpus_question(question=question, articles=corpus)
+        try:
+            raw = provider.answer_corpus_question(question=question, articles=corpus)
+        except AiProviderError as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            status: AiRunStatus = "timeout" if "timed out" in str(exc).lower() else "failed"
+            self._record_ai_run(
+                review_id=review_id,
+                task_type="review_articles",
+                provider_name=getattr(provider, "name", cfg.provider),
+                model_name=getattr(provider, "model_name", cfg.model_name),
+                prompt_template="review_articles_v1",
+                params={"article_count": len(corpus)},
+                article_id=None,
+                requested_by=caller_user_id,
+                status=status,
+                output={},
+                error_message=str(exc),
+                duration_ms=duration_ms,
+            )
+            raise ValidationError(str(exc)) from exc
         duration_ms = int((time.monotonic() - t0) * 1000)
 
         verified_citations: list[AiCorpusCitation] = []
@@ -7060,7 +7177,7 @@ class CrivoService:
                     article_id=aid,
                     article_title=str(c.get("article_title") or ""),
                     quote=q,
-                    page=int(c["page"]) if c.get("page") is not None else None,
+                    page=self._safe_int(c.get("page")),
                 )
             )
 
@@ -7116,7 +7233,26 @@ class CrivoService:
         ]
         fields_dicts = [f.model_dump() for f in schema.fields]
         t0 = time.monotonic()
-        raw = provider.extract_fields(fields=fields_dicts, article=art_dict, pdf_pages=pdf_pages)
+        try:
+            raw = provider.extract_fields(fields=fields_dicts, article=art_dict, pdf_pages=pdf_pages)
+        except AiProviderError as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            status: AiRunStatus = "timeout" if "timed out" in str(exc).lower() else "failed"
+            self._record_ai_run(
+                review_id=review_id,
+                task_type="auto_extraction",
+                provider_name=getattr(provider, "name", cfg.provider),
+                model_name=getattr(provider, "model_name", cfg.model_name),
+                prompt_template="auto_extraction_v1",
+                params={"field_count": len(fields_dicts)},
+                article_id=article_id,
+                requested_by=caller_user_id,
+                status=status,
+                output={},
+                error_message=str(exc),
+                duration_ms=duration_ms,
+            )
+            raise ValidationError(str(exc)) from exc
         duration_ms = int((time.monotonic() - t0) * 1000)
 
         run = self._record_ai_run(
@@ -7155,7 +7291,7 @@ class CrivoService:
                     continue
                 sid = new_id()
                 sval = item.get("suggested_value")
-                epage = int(item["evidence_page"]) if item.get("evidence_page") is not None else None
+                epage = self._safe_int(item.get("evidence_page"))
                 conf = float(item.get("confidence") or 0.5)
                 conn.execute(
                     """
@@ -7332,11 +7468,32 @@ class CrivoService:
         question: str,
         provider_override: AiProvider | None = None,
     ) -> AiHelpResponse:
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
         protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
         cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
         t0 = time.monotonic()
-        raw = provider.answer_help(question=question, protocol=protocol)
+        try:
+            raw = provider.answer_help(question=question, protocol=protocol)
+        except AiProviderError as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            status: AiRunStatus = "timeout" if "timed out" in str(exc).lower() else "failed"
+            self._record_ai_run(
+                review_id=review_id,
+                task_type="help_center",
+                provider_name=getattr(provider, "name", cfg.provider),
+                model_name=getattr(provider, "model_name", cfg.model_name),
+                prompt_template="help_center_v1",
+                params={},
+                article_id=None,
+                requested_by=caller_user_id,
+                status=status,
+                output={},
+                error_message=str(exc),
+                duration_ms=duration_ms,
+            )
+            raise ValidationError(str(exc)) from exc
         duration_ms = int((time.monotonic() - t0) * 1000)
         run = self._record_ai_run(
             review_id=review_id,
@@ -7464,13 +7621,17 @@ class CrivoService:
     def cancel_background_job(
         self, review_id: str, caller_user_id: str, job_id: str
     ) -> BackgroundJobRecord:
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
         return self.jobs.cancel_job(review_id, job_id, caller_user_id)
 
     def retry_background_job(
         self, review_id: str, caller_user_id: str, job_id: str, *, start_worker: bool = True
     ) -> BackgroundJobRecord:
-        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
         job = self.jobs.retry_job(review_id, job_id, caller_user_id)
         if start_worker:
             self.jobs.start_background_worker()

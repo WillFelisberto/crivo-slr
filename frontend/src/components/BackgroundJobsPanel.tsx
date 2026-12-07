@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, RefreshCw, RotateCcw, XCircle } from 'lucide-react';
 import { transport } from '../lib/transport';
 import type { BackgroundJobRecord, BackgroundJobType } from '../types/crivo';
@@ -16,23 +16,30 @@ export const BackgroundJobsPanel: React.FC<BackgroundJobsPanelProps> = ({
 }) => {
   const [jobs, setJobs] = useState<BackgroundJobRecord[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const onJobCompletedRef = useRef(onJobCompleted);
+  onJobCompletedRef.current = onJobCompleted;
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const jobTypesKey = jobTypes ? jobTypes.join(',') : '';
 
   const fetchJobs = useCallback(async () => {
     try {
       const all = await transport.listJobs(reviewId, 15);
-      const filtered = jobTypes ? all.filter((j) => jobTypes.includes(j.job_type)) : all;
+      const allowed = jobTypesKey ? new Set(jobTypesKey.split(',')) : null;
+      const filtered = allowed ? all.filter((j) => allowed.has(j.job_type)) : all;
       setJobs(filtered);
       for (const j of filtered) {
-        if (j.status === 'completed' && onJobCompleted) {
-          onJobCompleted(j);
+        if (j.status === 'completed' && !notifiedIdsRef.current.has(j.id)) {
+          notifiedIdsRef.current.add(j.id);
+          onJobCompletedRef.current?.(j);
         }
       }
     } catch {
       // ignore transient poll error
     }
-  }, [reviewId, jobTypes, onJobCompleted]);
+  }, [reviewId, jobTypesKey]);
 
   useEffect(() => {
+    notifiedIdsRef.current.clear();
     void fetchJobs();
   }, [fetchJobs]);
 

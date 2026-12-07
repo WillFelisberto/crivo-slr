@@ -460,6 +460,7 @@ export const App: React.FC = () => {
           >
             {activeTab === 'overview' && (
               <OverviewTab
+                key={activeReview.id}
                 t={t}
                 locale={locale}
                 review={activeReview}
@@ -473,6 +474,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'protocol' && (
               <ProtocolTab
+                key={activeReview.id}
                 t={t}
                 locale={locale}
                 review={activeReview}
@@ -481,6 +483,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'import' && (
               <ImportDedupTab
+                key={activeReview.id}
                 t={t}
                 review={activeReview}
                 onReviewChanged={() => openReview(activeReview.id)}
@@ -488,6 +491,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'workbench' && (
               <WorkbenchTab
+                key={activeReview.id}
                 t={t}
                 review={activeReview}
                 surfaceMode={surfaceMode}
@@ -495,6 +499,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'extraction' && (
               <ExtractionTab
+                key={activeReview.id}
                 t={t}
                 review={activeReview}
                 surfaceMode={surfaceMode}
@@ -502,6 +507,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'rob' && (
               <RiskOfBiasTab
+                key={activeReview.id}
                 t={t}
                 locale={locale}
                 review={activeReview}
@@ -510,6 +516,7 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'conflicts' && (
               <ConflictsTab
+                key={activeReview.id}
                 t={t}
                 review={activeReview}
                 surfaceMode={surfaceMode}
@@ -517,13 +524,13 @@ export const App: React.FC = () => {
               />
             )}
             {activeTab === 'prisma' && (
-              <PrismaExportTab t={t} locale={locale} review={activeReview} />
+              <PrismaExportTab key={activeReview.id} t={t} locale={locale} review={activeReview} />
             )}
             {activeTab === 'researchpilot' && (
-              <ResearchPilotTab t={t} review={activeReview} />
+              <ResearchPilotTab key={activeReview.id} t={t} review={activeReview} />
             )}
             {activeTab === 'audit' && (
-              <AuditLogTab t={t} reviewId={activeReview.id} />
+              <AuditLogTab key={activeReview.id} t={t} reviewId={activeReview.id} />
             )}
           </main>
         </div>

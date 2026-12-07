@@ -98,6 +98,7 @@ def test_backup_restore_keeps_data(tmp_path: Path) -> None:
     """Backup/restore: exportar ZIP, restaurar em banco vazio, comparar contagens."""
     service, auth, owner_id, review_id, _ = _env(tmp_path)
     service.import_articles_direct(review_id, owner_id, source_name="Scopus", run_dedup=False, articles=[{"title": f"A{i}", "doi": f"10.1000/b.{i}"} for i in range(5)])
+    service.set_blind_mode(review_id, owner_id, False)
     backup = service.export_review_backup(review_id, owner_id, archive_format="zip")
     # restore into same service (creates new review)
     summary = service.restore_review_backup(owner_id, raw_bytes=backup)

@@ -331,7 +331,7 @@ class JobQueueManager:
                 ).fetchone()
                 if row is None:
                     return None
-                conn.execute(
+                cur = conn.execute(
                     """
                     UPDATE background_jobs
                     SET status = 'running',
@@ -344,6 +344,8 @@ class JobQueueManager:
                     """,
                     (now, now, row["id"]),
                 )
+                if cur.rowcount != 1:
+                    return None
                 claimed = conn.execute(
                     "SELECT * FROM background_jobs WHERE id = ?", (row["id"],)
                 ).fetchone()
@@ -381,7 +383,15 @@ class JobQueueManager:
             zip_bytes = self.service.export_scientific_zip(
                 job.review_id, job.requested_by, p
             )
-            return {"byte_length": len(zip_bytes), "status": "ready"}
+            exports_dir = self.service.settings.data_dir / "exports"
+            exports_dir.mkdir(parents=True, exist_ok=True)
+            out_path = exports_dir / f"{job.id}.zip"
+            out_path.write_bytes(zip_bytes)
+            return {
+                "byte_length": len(zip_bytes),
+                "status": "ready",
+                "file_path": str(out_path),
+            }
         raise ValidationError(f"Unsupported job_type: {job.job_type}")
 
     def process_next_job(self) -> BackgroundJobRecord | None:
@@ -389,6 +399,9 @@ class JobQueueManager:
         job = self._claim_next_job()
         if job is None:
             return None
+        return self._run_claimed_job(job)
+
+    def _run_claimed_job(self, job: BackgroundJobRecord) -> BackgroundJobRecord:
 
         try:
             result = self._execute_job(job)
@@ -502,10 +515,16 @@ class JobQueueManager:
         self._executor = ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="crivo-job")
 
         def _loop() -> None:
+            active_futures: set[Any] = set()
             while not self._stop_event.is_set():
-                processed = self.process_next_job()
-                if processed is None:
-                    self._stop_event.wait(poll_interval)
+                done = {f for f in active_futures if f.done()}
+                active_futures -= done
+                if len(active_futures) < self.max_workers:
+                    job = self._claim_next_job()
+                    if job is not None and self._executor is not None:
+                        active_futures.add(self._executor.submit(self._run_claimed_job, job))
+                        continue
+                self._stop_event.wait(poll_interval)
 
         self._worker_thread = threading.Thread(target=_loop, daemon=True, name="crivo-job-poller")
         self._worker_thread.start()
