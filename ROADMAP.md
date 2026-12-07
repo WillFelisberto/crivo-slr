@@ -79,7 +79,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 28 (Issue #30) — Papel Review Admin e matriz de permissões completa** (P2)
   - Papel Review Admin, matriz completa de permissões RBAC.
 
-- [ ] **Subtask 29 (Issue #31) — ResearchPilot integrado ao produto: Analyzer, Reviewer, Review Articles e Auto Extraction** (P2)
+- [x] **Subtask 29 (Issue #31) — ResearchPilot integrado ao produto: Analyzer, Reviewer, Review Articles e Auto Extraction** (P2)
   - Integração web do conjunto ResearchPilot (Analyzer, Reviewer, Review Articles, Auto Extraction).
 
 - [x] **Subtask 30 (Issue #32) — Fidelidade de importação/exportação e mapeamento de metadados bibliográficos** *(Consolidada na Subtask 25 / Issue #27)*

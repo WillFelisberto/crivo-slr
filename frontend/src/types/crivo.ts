@@ -1388,3 +1388,131 @@ export interface ReviewProgressReport {
   alerts: OverviewAlert[];
   session_time_rule: string;
 }
+
+export type AiProviderType = 'local_heuristic' | 'openai_compatible' | 'mcp_agent';
+export type AiTaskType = 'analyzer' | 'reviewer' | 'review_articles' | 'auto_extraction' | 'help_center';
+export type AiRunStatus = 'completed' | 'failed' | 'timeout';
+export type AiSuggestionStatus = 'suggested' | 'accepted' | 'rejected';
+
+export interface AiProviderConfig {
+  provider: AiProviderType;
+  model_name: string;
+  base_url?: string | null;
+  api_key_env: string;
+  timeout_seconds: number;
+  max_retries: number;
+  max_tokens: number;
+  temperature: number;
+}
+
+export interface AiCriterionEvaluation {
+  code: string;
+  kind: 'inclusion' | 'exclusion';
+  text: string;
+  status: 'pass' | 'fail' | 'uncertain';
+  rationale: string;
+  evidence_quote?: string | null;
+  evidence_page?: number | null;
+}
+
+export interface AiEvidenceQuote {
+  criterion: string;
+  quote: string;
+  page?: number | null;
+}
+
+export interface AiAnalyzerResult {
+  ai_run_id: string;
+  review_id: string;
+  article_id: string;
+  stage: ScreeningStage;
+  suggested_decision: DecisionValue;
+  confidence: number;
+  exclusion_reason?: string | null;
+  summary: string;
+  criteria_evaluations: AiCriterionEvaluation[];
+  evidence_quotes: AiEvidenceQuote[];
+  provider_name: string;
+  model_name: string;
+}
+
+export interface AiReviewerQueueItemResult {
+  article_id: string;
+  decision: DecisionValue;
+  exclusion_reason?: string | null;
+  evidence_quote?: string | null;
+  evidence_page?: number | null;
+}
+
+export interface AiReviewerBatchResult {
+  ai_run_id: string;
+  review_id: string;
+  stage: ScreeningStage;
+  reviewer_username: string;
+  processed_count: number;
+  items: AiReviewerQueueItemResult[];
+}
+
+export interface AiCorpusCitation {
+  article_id: string;
+  article_title: string;
+  quote: string;
+  page?: number | null;
+}
+
+export interface AiCorpusAnswerResult {
+  ai_run_id: string;
+  review_id: string;
+  question: string;
+  answer: string;
+  insufficient_evidence: boolean;
+  citations: AiCorpusCitation[];
+}
+
+export interface AiExtractionSuggestionRecord {
+  id: string;
+  review_id: string;
+  article_id: string;
+  ai_run_id: string;
+  field_id: string;
+  suggested_value: unknown;
+  evidence_quote: string;
+  evidence_page?: number | null;
+  confidence: number;
+  status: AiSuggestionStatus;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export interface AiAutoExtractionResult {
+  ai_run_id: string;
+  review_id: string;
+  article_id: string;
+  suggestions: AiExtractionSuggestionRecord[];
+}
+
+export interface AiRunRecord {
+  id: string;
+  review_id: string;
+  task_type: AiTaskType;
+  provider_name: string;
+  model_name: string;
+  prompt_template: string;
+  params_json: Record<string, unknown>;
+  article_id?: string | null;
+  requested_by: string;
+  status: AiRunStatus;
+  output_json: Record<string, unknown>;
+  error_message: string;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AiHelpResponse {
+  ai_run_id: string;
+  review_id: string;
+  question: string;
+  answer: string;
+  sources: string[];
+}

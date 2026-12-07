@@ -61,7 +61,26 @@ export interface Dictionary {
   tabRiskOfBias: string;
   tabConflicts: string;
   tabPrisma: string;
+  tabResearchPilot: string;
   tabAudit: string;
+  // ResearchPilot
+  rpTitle: string;
+  rpSubtitle: string;
+  rpTabAnalyzer: string;
+  rpTabReviewer: string;
+  rpTabCorpus: string;
+  rpTabAutoExtract: string;
+  rpTabHelp: string;
+  rpSelectArticle: string;
+  rpRunAnalyzer: string;
+  rpRunQueue: string;
+  rpAskCorpus: string;
+  rpAskCorpusPlaceholder: string;
+  rpRunAutoExtract: string;
+  rpAccept: string;
+  rpReject: string;
+  rpSaveConfig: string;
+  rpRunsTitle: string;
   // Protocol Tab
   protoFramework: string;
   protoDimensions: string;
@@ -473,7 +492,25 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     tabRiskOfBias: 'Risco de Viés',
     tabConflicts: 'Conflitos & Kappa',
     tabPrisma: 'PRISMA 2020 & Exportar',
+    tabResearchPilot: 'ResearchPilot (IA)',
     tabAudit: 'Trilha de Auditoria',
+    rpTitle: 'ResearchPilot — Suíte de IA Auditável',
+    rpSubtitle: 'IA sugere com citações literais; o pesquisador decide. Nenhum voto humano é sobrescrito.',
+    rpTabAnalyzer: 'AI Analyzer',
+    rpTabReviewer: 'AI Reviewer (Fila Cega)',
+    rpTabCorpus: 'Review Articles (Corpus)',
+    rpTabAutoExtract: 'Auto Extraction',
+    rpTabHelp: 'Help Center & Auditoria IA',
+    rpSelectArticle: 'Selecione um artigo',
+    rpRunAnalyzer: 'Analisar Artigo contra CI/CE',
+    rpRunQueue: 'Executar Triagem Cega (agent:antigravity)',
+    rpAskCorpus: 'Consultar Artigos Selecionados',
+    rpAskCorpusPlaceholder: 'Pergunte sobre métodos, população, métricas ou achados nos artigos…',
+    rpRunAutoExtract: 'Gerar Sugestões de Extração',
+    rpAccept: 'Aceitar',
+    rpReject: 'Rejeitar',
+    rpSaveConfig: 'Salvar Configuração do Provedor',
+    rpRunsTitle: 'Histórico Auditável de Execuções (ai_runs)',
     protoFramework: 'Framework Estruturado',
     protoDimensions: 'Dimensões & Termos para Highlight Colorido',
     protoDimDesc: 'Descrição da dimensão',
@@ -868,7 +905,25 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     tabRiskOfBias: 'Risk of Bias',
     tabConflicts: 'Conflicts & Kappa',
     tabPrisma: 'PRISMA 2020 & Export',
+    tabResearchPilot: 'ResearchPilot (AI)',
     tabAudit: 'Audit Log',
+    rpTitle: 'ResearchPilot — Auditable AI Suite',
+    rpSubtitle: 'AI suggests with verbatim quotes; researcher decides. Human votes are never overwritten.',
+    rpTabAnalyzer: 'AI Analyzer',
+    rpTabReviewer: 'AI Reviewer (Blind Queue)',
+    rpTabCorpus: 'Review Articles (Corpus)',
+    rpTabAutoExtract: 'Auto Extraction',
+    rpTabHelp: 'Help Center & AI Audit',
+    rpSelectArticle: 'Select an article',
+    rpRunAnalyzer: 'Analyze Article vs CI/CE',
+    rpRunQueue: 'Run Blind Screening (agent:antigravity)',
+    rpAskCorpus: 'Query Selected Articles',
+    rpAskCorpusPlaceholder: 'Ask about methods, population, metrics, or findings across articles…',
+    rpRunAutoExtract: 'Generate Extraction Suggestions',
+    rpAccept: 'Accept',
+    rpReject: 'Reject',
+    rpSaveConfig: 'Save Provider Config',
+    rpRunsTitle: 'Auditable AI Runs History (ai_runs)',
     protoFramework: 'Structured Framework',
     protoDimensions: 'Dimensions & Colored Highlight Terms',
     protoDimDesc: 'Dimension description',

@@ -18,6 +18,7 @@ import { ImportDedupTab } from './components/ImportDedupTab';
 import { LibraryView } from './components/LibraryView';
 import { OverviewTab } from './components/OverviewTab';
 import { PrismaExportTab } from './components/PrismaExportTab';
+import { ResearchPilotTab } from './components/ResearchPilotTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
 import { RiskOfBiasTab } from './components/RiskOfBiasTab';
@@ -37,6 +38,7 @@ type ActiveTab =
   | 'rob'
   | 'conflicts'
   | 'prisma'
+  | 'researchpilot'
   | 'audit';
 
 const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
@@ -48,6 +50,7 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
   'rob',
   'conflicts',
   'prisma',
+  'researchpilot',
   'audit',
 ]);
 
@@ -263,6 +266,7 @@ export const App: React.FC = () => {
     { id: 'rob', label: t.tabRiskOfBias },
     { id: 'conflicts', label: t.tabConflicts },
     { id: 'prisma', label: t.tabPrisma },
+    { id: 'researchpilot', label: t.tabResearchPilot },
     { id: 'audit', label: t.tabAudit },
   ];
 
@@ -513,6 +517,9 @@ export const App: React.FC = () => {
             )}
             {activeTab === 'prisma' && (
               <PrismaExportTab t={t} locale={locale} review={activeReview} />
+            )}
+            {activeTab === 'researchpilot' && (
+              <ResearchPilotTab t={t} review={activeReview} />
             )}
             {activeTab === 'audit' && (
               <AuditLogTab t={t} reviewId={activeReview.id} />

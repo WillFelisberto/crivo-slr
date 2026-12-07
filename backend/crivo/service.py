@@ -8,10 +8,18 @@ from pathlib import Path
 import random
 import shutil
 import sqlite3
+import time
 from typing import Any, Literal
 
 from pydantic import ValidationError as PydanticValidationError
 
+from crivo.ai import (
+    AiProvider,
+    AiProviderError,
+    ProviderRuntimeConfig,
+    build_ai_provider,
+    verify_quote_in_sources,
+)
 from crivo.analytics import (
     build_inter_rater_stats,
     build_prisma_2020_report,
@@ -54,6 +62,21 @@ from crivo.dedup import (
 )
 from crivo.models import (
     DEFAULT_EXCLUSION_REASONS,
+    AiAnalyzerResult,
+    AiAutoExtractionResult,
+    AiCorpusAnswerResult,
+    AiCorpusCitation,
+    AiCriterionEvaluation,
+    AiEvidenceQuote,
+    AiExtractionSuggestionRecord,
+    AiHelpResponse,
+    AiProviderConfig,
+    AiReviewerBatchResult,
+    AiReviewerQueueItemResult,
+    AiRunRecord,
+    AiRunStatus,
+    AiSuggestionStatus,
+    AiTaskType,
     ArticleAnnotationInput,
     ArticleAnnotationRecord,
     ArticleAttachmentInfo,
@@ -6548,4 +6571,786 @@ class CrivoService:
             requester_id=caller_user_id,
             blind_mode=review.blind_mode,
             req=parsed,
+        )
+
+    # -------------------------------------------------------------------------
+    # ResearchPilot Integrated AI Suite (Subtask 29 / Issue #31)
+    # -------------------------------------------------------------------------
+
+    def get_ai_config(self, review_id: str, caller_user_id: str) -> AiProviderConfig:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT ai_config_json FROM reviews WHERE id = ? LIMIT 1",
+                (review_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(f"Review '{review_id}' not found.")
+            raw = json_loads(row["ai_config_json"], {})
+            if not isinstance(raw, dict):
+                raw = {}
+            return AiProviderConfig.model_validate(raw)
+
+    def update_ai_config(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        config: AiProviderConfig | dict[str, Any],
+    ) -> AiProviderConfig:
+        self.auth.require_permission(review_id, caller_user_id, Permission.EDIT_PROTOCOL)
+        parsed = (
+            config
+            if isinstance(config, AiProviderConfig)
+            else AiProviderConfig.model_validate(config)
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE reviews SET ai_config_json = ?, updated_at = ? WHERE id = ?",
+                (json_dumps(parsed.model_dump()), now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="ai.config_updated",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "provider": parsed.provider,
+                    "model_name": parsed.model_name,
+                    "timeout_seconds": parsed.timeout_seconds,
+                },
+            )
+        return parsed
+
+    def _resolve_ai_provider(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        provider_override: AiProvider | None = None,
+    ) -> tuple[AiProviderConfig, AiProvider]:
+        cfg = self.get_ai_config(review_id, caller_user_id)
+        if provider_override is not None:
+            return cfg, provider_override
+        runtime = ProviderRuntimeConfig(
+            provider=cfg.provider,
+            model_name=cfg.model_name,
+            base_url=cfg.base_url,
+            api_key_env=cfg.api_key_env,
+            timeout_seconds=cfg.timeout_seconds,
+            max_retries=cfg.max_retries,
+            max_tokens=cfg.max_tokens,
+            temperature=cfg.temperature,
+        )
+        return cfg, build_ai_provider(runtime)
+
+    def _load_article_and_pdf_pages_for_ai(
+        self, conn: sqlite3.Connection, review_id: str, article_id: str
+    ) -> tuple[dict[str, Any], list[tuple[int, str]]]:
+        art_row = conn.execute(
+            "SELECT * FROM articles WHERE id = ? AND review_id = ? LIMIT 1",
+            (article_id, review_id),
+        ).fetchone()
+        if art_row is None:
+            raise NotFoundError(
+                f"Article '{article_id}' not found in review '{review_id}'."
+            )
+        art_dict = row_to_article_dict(art_row)
+        pdf_row = conn.execute(
+            """
+            SELECT extracted_pages_json FROM article_pdfs
+            WHERE article_id = ?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (article_id,),
+        ).fetchone()
+        pages: list[tuple[int, str]] = []
+        if pdf_row and pdf_row["extracted_pages_json"]:
+            raw_pages = json_loads(pdf_row["extracted_pages_json"], [])
+            if isinstance(raw_pages, list):
+                for p in raw_pages:
+                    if isinstance(p, dict) and p.get("text"):
+                        pages.append((int(p.get("page") or 1), str(p["text"])))
+        return art_dict, pages
+
+    def _record_ai_run(
+        self,
+        *,
+        review_id: str,
+        task_type: AiTaskType,
+        provider_name: str,
+        model_name: str,
+        prompt_template: str,
+        params: dict[str, Any],
+        article_id: str | None,
+        requested_by: str,
+        status: AiRunStatus,
+        output: dict[str, Any],
+        error_message: str,
+        duration_ms: int,
+    ) -> AiRunRecord:
+        run_id = new_id()
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO ai_runs (
+                    id, review_id, task_type, provider_name, model_name, prompt_template,
+                    params_json, article_id, requested_by, status,
+                    input_summary_json, output_json, error_message, duration_ms, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    review_id,
+                    task_type,
+                    provider_name,
+                    model_name,
+                    prompt_template,
+                    json_dumps(params),
+                    article_id,
+                    requested_by,
+                    status,
+                    json_dumps(output),
+                    error_message,
+                    duration_ms,
+                    now,
+                ),
+            )
+            self.db.record_audit(
+                conn,
+                action=f"ai.{task_type}_{status}",
+                target_type="ai_run",
+                target_id=run_id,
+                user_id=requested_by,
+                review_id=review_id,
+                details={
+                    "provider": provider_name,
+                    "model": model_name,
+                    "article_id": article_id,
+                    "duration_ms": duration_ms,
+                },
+            )
+        return AiRunRecord(
+            id=run_id,
+            review_id=review_id,
+            task_type=task_type,
+            provider_name=provider_name,
+            model_name=model_name,
+            prompt_template=prompt_template,
+            params_json=params,
+            article_id=article_id,
+            requested_by=requested_by,
+            status=status,
+            output_json=output,
+            error_message=error_message,
+            duration_ms=duration_ms,
+            created_at=now,
+        )
+
+    def list_ai_runs(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        task_type: AiTaskType | None = None,
+        article_id: str | None = None,
+        limit: int = 50,
+    ) -> list[AiRunRecord]:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        clauses = ["review_id = ?"]
+        params: list[Any] = [review_id]
+        if task_type is not None:
+            clauses.append("task_type = ?")
+            params.append(task_type)
+        if article_id is not None:
+            clauses.append("article_id = ?")
+            params.append(article_id)
+        params.append(max(1, min(limit, 200)))
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM ai_runs
+                WHERE {' AND '.join(clauses)}
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        return [
+            AiRunRecord(
+                id=r["id"],
+                review_id=r["review_id"],
+                task_type=r["task_type"],
+                provider_name=r["provider_name"],
+                model_name=r["model_name"],
+                prompt_template=r["prompt_template"],
+                params_json=json_loads(r["params_json"], {}),
+                article_id=r["article_id"],
+                requested_by=r["requested_by"],
+                status=r["status"],
+                output_json=json_loads(r["output_json"], {}),
+                error_message=r["error_message"],
+                duration_ms=int(r["duration_ms"]),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def run_ai_analyzer(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        provider_override: AiProvider | None = None,
+    ) -> AiAnalyzerResult:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
+        cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
+        with self.db.connect() as conn:
+            art_dict, pdf_pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, article_id)
+
+        sources = [str(art_dict.get("title") or ""), str(art_dict.get("abstract") or "")] + [
+            txt for _, txt in pdf_pages
+        ]
+        t0 = time.monotonic()
+        try:
+            raw = provider.analyze_article(protocol=protocol, article=art_dict, pdf_pages=pdf_pages)
+            duration_ms = int((time.monotonic() - t0) * 1000)
+        except AiProviderError as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            status: AiRunStatus = "timeout" if "timed out" in str(exc).lower() else "failed"
+            self._record_ai_run(
+                review_id=review_id,
+                task_type="analyzer",
+                provider_name=getattr(provider, "name", cfg.provider),
+                model_name=getattr(provider, "model_name", cfg.model_name),
+                prompt_template="analyzer_v1",
+                params={"stage": stage.value, "timeout_seconds": cfg.timeout_seconds},
+                article_id=article_id,
+                requested_by=caller_user_id,
+                status=status,
+                output={},
+                error_message=str(exc),
+                duration_ms=duration_ms,
+            )
+            raise ValidationError(str(exc)) from exc
+
+        verified_quotes: list[AiEvidenceQuote] = []
+        for q in raw.get("evidence_quotes") or []:
+            if isinstance(q, dict) and verify_quote_in_sources(q.get("quote"), sources):
+                verified_quotes.append(
+                    AiEvidenceQuote(
+                        criterion=str(q.get("criterion") or "evidence"),
+                        quote=str(q["quote"]),
+                        page=int(q["page"]) if q.get("page") is not None else None,
+                    )
+                )
+
+        evals: list[AiCriterionEvaluation] = []
+        for ev in raw.get("criteria_evaluations") or []:
+            if not isinstance(ev, dict):
+                continue
+            ev_q = ev.get("evidence_quote")
+            if ev_q and not verify_quote_in_sources(str(ev_q), sources):
+                ev_q = None
+            evals.append(
+                AiCriterionEvaluation(
+                    code=str(ev.get("code") or ""),
+                    kind="exclusion" if ev.get("kind") == "exclusion" else "inclusion",
+                    text=str(ev.get("text") or ""),
+                    status=ev.get("status") if ev.get("status") in ("pass", "fail", "uncertain") else "uncertain",
+                    rationale=str(ev.get("rationale") or ""),
+                    evidence_quote=str(ev_q) if ev_q else None,
+                    evidence_page=int(ev["evidence_page"]) if (ev_q and ev.get("evidence_page") is not None) else None,
+                )
+            )
+
+        dec_raw = str(raw.get("suggested_decision") or "maybe").lower()
+        suggested_decision = DecisionValue(
+            dec_raw if dec_raw in ("include", "exclude", "maybe") else "maybe"
+        )
+        run = self._record_ai_run(
+            review_id=review_id,
+            task_type="analyzer",
+            provider_name=getattr(provider, "name", cfg.provider),
+            model_name=getattr(provider, "model_name", cfg.model_name),
+            prompt_template="analyzer_v1",
+            params={"stage": stage.value, "timeout_seconds": cfg.timeout_seconds},
+            article_id=article_id,
+            requested_by=caller_user_id,
+            status="completed",
+            output=raw,
+            error_message="",
+            duration_ms=duration_ms,
+        )
+        return AiAnalyzerResult(
+            ai_run_id=run.id,
+            review_id=review_id,
+            article_id=article_id,
+            stage=stage,
+            suggested_decision=suggested_decision,
+            confidence=float(raw.get("confidence") or 0.5),
+            exclusion_reason=raw.get("exclusion_reason"),
+            summary=str(raw.get("summary") or ""),
+            criteria_evaluations=evals,
+            evidence_quotes=verified_quotes,
+            provider_name=run.provider_name,
+            model_name=run.model_name,
+        )
+
+    def run_ai_reviewer(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        limit: int = 10,
+        provider_override: AiProvider | None = None,
+    ) -> AiReviewerBatchResult:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        agent = self.auth.ensure_agent_reviewer(review_id, actor_user_id=caller_user_id).user
+        queue = self.get_screening_queue(review_id, agent.id, stage=stage, limit=limit)
+        protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
+        cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
+
+        t0 = time.monotonic()
+        decisions_payload: list[dict[str, Any]] = []
+        items_out: list[AiReviewerQueueItemResult] = []
+        for art in queue.items:
+            with self.db.connect() as conn:
+                art_dict, pdf_pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, art.id)
+            sources = [str(art_dict.get("title") or ""), str(art_dict.get("abstract") or "")] + [
+                txt for _, txt in pdf_pages
+            ]
+            raw = provider.analyze_article(protocol=protocol, article=art_dict, pdf_pages=pdf_pages)
+            dec_raw = str(raw.get("suggested_decision") or "maybe").lower()
+            dec = DecisionValue(dec_raw if dec_raw in ("include", "exclude", "maybe") else "maybe")
+            exc_reason = raw.get("exclusion_reason") if dec == DecisionValue.EXCLUDE else None
+            if dec == DecisionValue.EXCLUDE and not exc_reason:
+                exc_reason = (protocol.get("exclusion_reasons") or ["Out of scope"])[0]
+            first_q = None
+            first_p = None
+            for q in raw.get("evidence_quotes") or []:
+                if isinstance(q, dict) and verify_quote_in_sources(q.get("quote"), sources):
+                    first_q = str(q["quote"])
+                    first_p = int(q["page"]) if q.get("page") is not None else None
+                    break
+            decisions_payload.append(
+                {
+                    "article_id": art.id,
+                    "decision": dec.value,
+                    "exclusion_reason": exc_reason,
+                    "notes": str(raw.get("summary") or "")[:1000],
+                    "evidence_quote": first_q or "",
+                    "evidence_page": first_p,
+                }
+            )
+            items_out.append(
+                AiReviewerQueueItemResult(
+                    article_id=art.id,
+                    decision=dec,
+                    exclusion_reason=exc_reason,
+                    evidence_quote=first_q,
+                    evidence_page=first_p,
+                )
+            )
+
+        if decisions_payload:
+            # Always record strictly as `agent:antigravity` — never as human caller
+            self.submit_screening_decisions(
+                review_id,
+                agent.id,
+                stage=stage,
+                decisions=decisions_payload,
+                source="mcp",
+            )
+
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        run = self._record_ai_run(
+            review_id=review_id,
+            task_type="reviewer",
+            provider_name=getattr(provider, "name", cfg.provider),
+            model_name=getattr(provider, "model_name", cfg.model_name),
+            prompt_template="reviewer_queue_v1",
+            params={"stage": stage.value, "limit": limit},
+            article_id=None,
+            requested_by=caller_user_id,
+            status="completed",
+            output={"processed_count": len(items_out)},
+            error_message="",
+            duration_ms=duration_ms,
+        )
+        return AiReviewerBatchResult(
+            ai_run_id=run.id,
+            review_id=review_id,
+            stage=stage,
+            reviewer_username=agent.username,
+            processed_count=len(items_out),
+            items=items_out,
+        )
+
+    def run_ai_review_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        question: str,
+        article_ids: list[str] | None = None,
+        provider_override: AiProvider | None = None,
+    ) -> AiCorpusAnswerResult:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
+        unique_ids = deduplicate_clean_strings(article_ids or [])
+
+        with self.db.connect() as conn:
+            if unique_ids:
+                placeholders = ",".join("?" for _ in unique_ids)
+                rows = conn.execute(
+                    f"SELECT id FROM articles WHERE review_id = ? AND id IN ({placeholders}) AND COALESCE(record_status, 'active') = 'active'",
+                    [review_id, *unique_ids],
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id FROM articles WHERE review_id = ? AND COALESCE(record_status, 'active') = 'active' ORDER BY created_at DESC LIMIT 20",
+                    (review_id,),
+                ).fetchall()
+            target_ids = [str(r["id"]) for r in rows]
+            if unique_ids and len(target_ids) != len(unique_ids):
+                raise PermissionDeniedError(
+                    "One or more requested articles do not belong to this review."
+                )
+            corpus: list[dict[str, Any]] = []
+            sources_by_art: dict[str, list[str]] = {}
+            for aid in target_ids:
+                art_dict, pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, aid)
+                art_dict["pdf_pages"] = pages
+                corpus.append(art_dict)
+                sources_by_art[aid] = [
+                    str(art_dict.get("title") or ""),
+                    str(art_dict.get("abstract") or ""),
+                ] + [txt for _, txt in pages]
+
+        t0 = time.monotonic()
+        raw = provider.answer_corpus_question(question=question, articles=corpus)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+
+        verified_citations: list[AiCorpusCitation] = []
+        for c in raw.get("citations") or []:
+            if not isinstance(c, dict):
+                continue
+            aid = str(c.get("article_id") or "")
+            if aid not in sources_by_art:
+                continue
+            q = str(c.get("quote") or "")
+            if not verify_quote_in_sources(q, sources_by_art[aid]):
+                continue
+            verified_citations.append(
+                AiCorpusCitation(
+                    article_id=aid,
+                    article_title=str(c.get("article_title") or ""),
+                    quote=q,
+                    page=int(c["page"]) if c.get("page") is not None else None,
+                )
+            )
+
+        insufficient = bool(raw.get("insufficient_evidence")) or len(verified_citations) == 0
+        answer = (
+            "Insufficient evidence: no verifiable passages in the selected articles support an answer to this question."
+            if insufficient
+            else str(raw.get("answer") or "")
+        )
+        run = self._record_ai_run(
+            review_id=review_id,
+            task_type="review_articles",
+            provider_name=getattr(provider, "name", cfg.provider),
+            model_name=getattr(provider, "model_name", cfg.model_name),
+            prompt_template="review_articles_v1",
+            params={"article_count": len(corpus)},
+            article_id=None,
+            requested_by=caller_user_id,
+            status="completed",
+            output={"insufficient_evidence": insufficient, "citations": [c.model_dump() for c in verified_citations]},
+            error_message="",
+            duration_ms=duration_ms,
+        )
+        return AiCorpusAnswerResult(
+            ai_run_id=run.id,
+            review_id=review_id,
+            question=question,
+            answer=answer,
+            insufficient_evidence=insufficient,
+            citations=verified_citations,
+        )
+
+    def run_ai_auto_extraction(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+        *,
+        provider_override: AiProvider | None = None,
+    ) -> AiAutoExtractionResult:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        schema = self.get_extraction_schema(review_id, caller_user_id)
+        if schema is None or not schema.fields:
+            raise ValidationError("No extraction schema configured for this review.")
+        cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
+        with self.db.connect() as conn:
+            art_dict, pdf_pages = self._load_article_and_pdf_pages_for_ai(conn, review_id, article_id)
+
+        sources = [str(art_dict.get("title") or ""), str(art_dict.get("abstract") or "")] + [
+            txt for _, txt in pdf_pages
+        ]
+        fields_dicts = [f.model_dump() for f in schema.fields]
+        t0 = time.monotonic()
+        raw = provider.extract_fields(fields=fields_dicts, article=art_dict, pdf_pages=pdf_pages)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+
+        run = self._record_ai_run(
+            review_id=review_id,
+            task_type="auto_extraction",
+            provider_name=getattr(provider, "name", cfg.provider),
+            model_name=getattr(provider, "model_name", cfg.model_name),
+            prompt_template="auto_extraction_v1",
+            params={"field_count": len(fields_dicts)},
+            article_id=article_id,
+            requested_by=caller_user_id,
+            status="completed",
+            output=raw,
+            error_message="",
+            duration_ms=duration_ms,
+        )
+
+        valid_field_ids = {f.id for f in schema.fields}
+        now = utc_now_iso()
+        records: list[AiExtractionSuggestionRecord] = []
+        with self.db.connect() as conn:
+            # Replace prior unreviewed suggestions for this article
+            conn.execute(
+                "DELETE FROM ai_extraction_suggestions WHERE review_id = ? AND article_id = ? AND status = 'suggested'",
+                (review_id, article_id),
+            )
+            for item in raw.get("suggestions") or []:
+                if not isinstance(item, dict):
+                    continue
+                fid = str(item.get("field_id") or "")
+                if fid not in valid_field_ids:
+                    continue
+                quote = str(item.get("evidence_quote") or "")
+                found = bool(item.get("found")) and verify_quote_in_sources(quote, sources)
+                if not found:
+                    continue
+                sid = new_id()
+                sval = item.get("suggested_value")
+                epage = int(item["evidence_page"]) if item.get("evidence_page") is not None else None
+                conf = float(item.get("confidence") or 0.5)
+                conn.execute(
+                    """
+                    INSERT INTO ai_extraction_suggestions (
+                        id, review_id, article_id, ai_run_id, field_id,
+                        suggested_value_json, evidence_quote, evidence_page, confidence,
+                        status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'suggested', ?)
+                    """,
+                    (
+                        sid,
+                        review_id,
+                        article_id,
+                        run.id,
+                        fid,
+                        json_dumps(sval),
+                        quote,
+                        epage,
+                        conf,
+                        now,
+                    ),
+                )
+                records.append(
+                    AiExtractionSuggestionRecord(
+                        id=sid,
+                        review_id=review_id,
+                        article_id=article_id,
+                        ai_run_id=run.id,
+                        field_id=fid,
+                        suggested_value=sval,
+                        evidence_quote=quote,
+                        evidence_page=epage,
+                        confidence=conf,
+                        status="suggested",
+                        created_at=now,
+                    )
+                )
+        return AiAutoExtractionResult(
+            ai_run_id=run.id,
+            review_id=review_id,
+            article_id=article_id,
+            suggestions=records,
+        )
+
+    def list_ai_extraction_suggestions(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+    ) -> list[AiExtractionSuggestionRecord]:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM ai_extraction_suggestions
+                WHERE review_id = ? AND article_id = ?
+                ORDER BY created_at DESC, field_id ASC
+                """,
+                (review_id, article_id),
+            ).fetchall()
+        return [
+            AiExtractionSuggestionRecord(
+                id=r["id"],
+                review_id=r["review_id"],
+                article_id=r["article_id"],
+                ai_run_id=r["ai_run_id"],
+                field_id=r["field_id"],
+                suggested_value=json_loads(r["suggested_value_json"], None),
+                evidence_quote=r["evidence_quote"],
+                evidence_page=r["evidence_page"],
+                confidence=float(r["confidence"]),
+                status=r["status"],
+                reviewed_by=r["reviewed_by"],
+                reviewed_at=r["reviewed_at"],
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def review_ai_extraction_suggestion(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        suggestion_id: str,
+        *,
+        action: Literal["accept", "reject"],
+        edited_value: Any = None,
+    ) -> AiExtractionSuggestionRecord:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM ai_extraction_suggestions WHERE id = ? AND review_id = ? LIMIT 1",
+                (suggestion_id, review_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(
+                    f"Suggestion '{suggestion_id}' not found in review '{review_id}'."
+                )
+            new_status: AiSuggestionStatus = "accepted" if action == "accept" else "rejected"
+            final_val = (
+                edited_value
+                if (action == "accept" and edited_value is not None)
+                else json_loads(row["suggested_value_json"], None)
+            )
+            conn.execute(
+                """
+                UPDATE ai_extraction_suggestions
+                SET status = ?, suggested_value_json = ?, reviewed_by = ?, reviewed_at = ?
+                WHERE id = ?
+                """,
+                (new_status, json_dumps(final_val), caller_user_id, now, suggestion_id),
+            )
+            self.db.record_audit(
+                conn,
+                action=f"ai.extraction_suggestion_{new_status}",
+                target_type="ai_extraction_suggestion",
+                target_id=suggestion_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={"article_id": row["article_id"], "field_id": row["field_id"]},
+            )
+            updated = conn.execute(
+                "SELECT * FROM ai_extraction_suggestions WHERE id = ?", (suggestion_id,)
+            ).fetchone()
+            assert updated is not None
+
+        if action == "accept":
+            # Write accepted value to caller's extraction draft without marking completed=True
+            ext_view = self.get_article_extractions(
+                review_id, caller_user_id, article_id=str(updated["article_id"])
+            )
+            own_values: dict[str, Any] = (
+                dict(ext_view.my_extraction.values)
+                if ext_view.my_extraction is not None
+                else {}
+            )
+            own_values[str(updated["field_id"])] = {
+                "value": final_val,
+                "evidence_quote": updated["evidence_quote"],
+                "evidence_page": updated["evidence_page"],
+            }
+            self.submit_extraction(
+                review_id,
+                caller_user_id,
+                article_id=str(updated["article_id"]),
+                values=own_values,
+                mark_completed=False,
+            )
+
+        return AiExtractionSuggestionRecord(
+            id=updated["id"],
+            review_id=updated["review_id"],
+            article_id=updated["article_id"],
+            ai_run_id=updated["ai_run_id"],
+            field_id=updated["field_id"],
+            suggested_value=json_loads(updated["suggested_value_json"], None),
+            evidence_quote=updated["evidence_quote"],
+            evidence_page=updated["evidence_page"],
+            confidence=float(updated["confidence"]),
+            status=updated["status"],
+            reviewed_by=updated["reviewed_by"],
+            reviewed_at=updated["reviewed_at"],
+            created_at=updated["created_at"],
+        )
+
+    def run_ai_help_center(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        question: str,
+        provider_override: AiProvider | None = None,
+    ) -> AiHelpResponse:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        protocol = self.get_review_protocol(review_id, caller_user_id).model_dump()
+        cfg, provider = self._resolve_ai_provider(review_id, caller_user_id, provider_override)
+        t0 = time.monotonic()
+        raw = provider.answer_help(question=question, protocol=protocol)
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        run = self._record_ai_run(
+            review_id=review_id,
+            task_type="help_center",
+            provider_name=getattr(provider, "name", cfg.provider),
+            model_name=getattr(provider, "model_name", cfg.model_name),
+            prompt_template="help_center_v1",
+            params={},
+            article_id=None,
+            requested_by=caller_user_id,
+            status="completed",
+            output=raw,
+            error_message="",
+            duration_ms=duration_ms,
+        )
+        return AiHelpResponse(
+            ai_run_id=run.id,
+            review_id=review_id,
+            question=question,
+            answer=str(raw.get("answer") or ""),
+            sources=[str(s) for s in (raw.get("sources") or [])],
         )

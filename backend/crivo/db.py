@@ -544,8 +544,44 @@ CREATE INDEX IF NOT EXISTS idx_article_attachments_sha ON article_attachments(ar
 CREATE INDEX IF NOT EXISTS idx_extraction_enrollments_review ON extraction_article_enrollments(review_id, status, added_at);
 CREATE INDEX IF NOT EXISTS idx_extraction_snapshots_review ON extraction_schema_snapshots(review_id, version);
 CREATE INDEX IF NOT EXISTS idx_rob_assessments_review_article ON rob_assessments(review_id, article_id, instrument_key);
+CREATE TABLE IF NOT EXISTS ai_runs (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    task_type TEXT NOT NULL CHECK (task_type IN ('analyzer', 'reviewer', 'review_articles', 'auto_extraction', 'help_center')),
+    provider_name TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    prompt_template TEXT NOT NULL,
+    params_json TEXT NOT NULL DEFAULT '{}',
+    article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+    requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL CHECK (status IN ('completed', 'failed', 'timeout')),
+    input_summary_json TEXT NOT NULL DEFAULT '{}',
+    output_json TEXT NOT NULL DEFAULT '{}',
+    error_message TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_extraction_suggestions (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    ai_run_id TEXT NOT NULL REFERENCES ai_runs(id) ON DELETE CASCADE,
+    field_id TEXT NOT NULL,
+    suggested_value_json TEXT NOT NULL DEFAULT 'null',
+    evidence_quote TEXT NOT NULL DEFAULT '',
+    evidence_page INTEGER,
+    confidence REAL NOT NULL DEFAULT 0.0,
+    status TEXT NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'accepted', 'rejected')),
+    reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    reviewed_at TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_rob_assessments_assessor ON rob_assessments(review_id, assessor_id, status);
 CREATE INDEX IF NOT EXISTS idx_rob_responses_assessment ON rob_responses(assessment_id, domain_id);
+CREATE INDEX IF NOT EXISTS idx_ai_runs_review_created ON ai_runs(review_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_extraction_suggestions_article ON ai_extraction_suggestions(review_id, article_id, status);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -576,6 +612,8 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "rob_assessments",
         "rob_responses",
         "prisma_s_checklist",
+        "ai_runs",
+        "ai_extraction_suggestions",
     }
 )
 
@@ -706,6 +744,7 @@ class Database:
                 ("reviews", "deleted_at", "TEXT"),
                 ("reviews", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
                 ("reviews", "retention_days", "INTEGER NOT NULL DEFAULT 30 CHECK (retention_days >= 1)"),
+                ("reviews", "ai_config_json", "TEXT NOT NULL DEFAULT '{}'"),
                 ("search_batches", "status", "TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted'))"),
                 ("search_batches", "deleted_at", "TEXT"),
                 ("search_batches", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
@@ -762,6 +801,7 @@ class Database:
                 ("reviews", "deleted_at", "TEXT"),
                 ("reviews", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
                 ("reviews", "retention_days", "INTEGER NOT NULL DEFAULT 30 CHECK (retention_days >= 1)"),
+                ("reviews", "ai_config_json", "TEXT NOT NULL DEFAULT '{}'"),
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
                 ("search_batches", "status", "TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted'))"),
                 ("search_batches", "deleted_at", "TEXT"),

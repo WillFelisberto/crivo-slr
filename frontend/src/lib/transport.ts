@@ -4,6 +4,15 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import type {
+  AiAnalyzerResult,
+  AiAutoExtractionResult,
+  AiCorpusAnswerResult,
+  AiExtractionSuggestionRecord,
+  AiHelpResponse,
+  AiProviderConfig,
+  AiReviewerBatchResult,
+  AiRunRecord,
+  AiTaskType,
   ArticleAnnotationRecord,
   ArticleAttachmentInfo,
   ArticleExtractionsView,
@@ -2315,6 +2324,168 @@ class TransportClient {
     );
     if (!resp.ok) throw new Error(`ZIP package export failed (HTTP ${resp.status}).`);
     return await resp.blob();
+  }
+
+  // ---------------------------------------------------------------------------
+  // ResearchPilot Integrated AI Suite (Subtask 29 / Issue #31)
+  // ---------------------------------------------------------------------------
+
+  public async getAiConfig(reviewId: string): Promise<AiProviderConfig> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_ai_config', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/config`);
+  }
+
+  public async updateAiConfig(
+    reviewId: string,
+    config: AiProviderConfig
+  ): Promise<AiProviderConfig> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_ai_config', { review_id: reviewId, config });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/config`, {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    });
+  }
+
+  public async listAiRuns(
+    reviewId: string,
+    taskType?: AiTaskType
+  ): Promise<AiRunRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_ai_runs', {
+        review_id: reviewId,
+        task_type: taskType ?? null,
+      });
+    }
+    const q = taskType ? `?task_type=${encodeURIComponent(taskType)}` : '';
+    return this.http(`/api/reviews/${reviewId}/ai/runs${q}`);
+  }
+
+  public async runAiAnalyzer(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage = 'tiab'
+  ): Promise<AiAnalyzerResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_ai_analyzer', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/analyze`, {
+      method: 'POST',
+      body: JSON.stringify({ article_id: articleId, stage }),
+    });
+  }
+
+  public async runAiReviewer(
+    reviewId: string,
+    stage: ScreeningStage = 'tiab',
+    limit = 10
+  ): Promise<AiReviewerBatchResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_ai_reviewer', {
+        review_id: reviewId,
+        stage,
+        limit,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/review-queue`, {
+      method: 'POST',
+      body: JSON.stringify({ stage, limit }),
+    });
+  }
+
+  public async runAiReviewArticles(
+    reviewId: string,
+    question: string,
+    articleIds: string[] = []
+  ): Promise<AiCorpusAnswerResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_ai_review_articles', {
+        review_id: reviewId,
+        question,
+        article_ids: articleIds,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/review-articles`, {
+      method: 'POST',
+      body: JSON.stringify({ question, article_ids: articleIds }),
+    });
+  }
+
+  public async runAiAutoExtraction(
+    reviewId: string,
+    articleId: string
+  ): Promise<AiAutoExtractionResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_ai_auto_extraction', {
+        review_id: reviewId,
+        article_id: articleId,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/auto-extract`, {
+      method: 'POST',
+      body: JSON.stringify({ article_id: articleId }),
+    });
+  }
+
+  public async listAiExtractionSuggestions(
+    reviewId: string,
+    articleId: string
+  ): Promise<AiExtractionSuggestionRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_ai_extraction_suggestions', {
+        review_id: reviewId,
+        article_id: articleId,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/ai/extraction-suggestions?article_id=${encodeURIComponent(articleId)}`
+    );
+  }
+
+  public async decideAiExtractionSuggestion(
+    reviewId: string,
+    suggestionId: string,
+    action: 'accept' | 'reject',
+    editedValue?: unknown
+  ): Promise<AiExtractionSuggestionRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_decide_ai_extraction_suggestion', {
+        review_id: reviewId,
+        suggestion_id: suggestionId,
+        action,
+        edited_value: editedValue ?? null,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/ai/extraction-suggestions/${suggestionId}/decide`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action, edited_value: editedValue ?? null }),
+      }
+    );
+  }
+
+  public async runAiHelp(
+    reviewId: string,
+    question: string
+  ): Promise<AiHelpResponse> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_ai_help', {
+        review_id: reviewId,
+        question,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/ai/help`, {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    });
   }
 }
 

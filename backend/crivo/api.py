@@ -27,6 +27,21 @@ from crivo.db import Database, new_id
 from crivo.export_center import ExportCenterRequest, ExportScopePreview
 from crivo.models import (
     AddMemberRequest,
+    AiAnalyzerRequest,
+    AiAnalyzerResult,
+    AiAutoExtractionResult,
+    AiAutoExtractRequest,
+    AiCorpusAnswerResult,
+    AiCorpusQuestionRequest,
+    AiExtractionSuggestionRecord,
+    AiHelpRequest,
+    AiHelpResponse,
+    AiProviderConfig,
+    AiReviewerBatchResult,
+    AiReviewerQueueRequest,
+    AiRunRecord,
+    AiSuggestionDecisionRequest,
+    AiTaskType,
     ArticleAnnotationInput,
     ArticleAnnotationRecord,
     ArticleAttachmentInfo,
@@ -2164,6 +2179,115 @@ def create_app(
             media_type="application/zip",
             filename=f"crivo_scientific_package_{review_id}.zip",
         )
+
+    # -------------------------------------------------------------------------
+    # ResearchPilot Integrated AI Suite (Subtask 29 / Issue #31)
+    # -------------------------------------------------------------------------
+
+    @app.get("/api/reviews/{review_id}/ai/config", response_model=AiProviderConfig)
+    def get_ai_config_route(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiProviderConfig:
+        return service.get_ai_config(review_id, user.id)
+
+    @app.put("/api/reviews/{review_id}/ai/config", response_model=AiProviderConfig)
+    def update_ai_config_route(
+        review_id: str,
+        payload: AiProviderConfig,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiProviderConfig:
+        return service.update_ai_config(review_id, user.id, payload)
+
+    @app.get("/api/reviews/{review_id}/ai/runs", response_model=list[AiRunRecord])
+    def list_ai_runs_route(
+        review_id: str,
+        task_type: AiTaskType | None = None,
+        article_id: str | None = None,
+        limit: int = Query(default=50, ge=1, le=200),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[AiRunRecord]:
+        return service.list_ai_runs(
+            review_id, user.id, task_type=task_type, article_id=article_id, limit=limit
+        )
+
+    @app.post("/api/reviews/{review_id}/ai/analyze", response_model=AiAnalyzerResult)
+    def run_ai_analyzer_route(
+        review_id: str,
+        payload: AiAnalyzerRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiAnalyzerResult:
+        return service.run_ai_analyzer(
+            review_id, user.id, payload.article_id, stage=payload.stage
+        )
+
+    @app.post("/api/reviews/{review_id}/ai/review-queue", response_model=AiReviewerBatchResult)
+    def run_ai_reviewer_route(
+        review_id: str,
+        payload: AiReviewerQueueRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiReviewerBatchResult:
+        return service.run_ai_reviewer(
+            review_id, user.id, stage=payload.stage, limit=payload.limit
+        )
+
+    @app.post("/api/reviews/{review_id}/ai/review-articles", response_model=AiCorpusAnswerResult)
+    def run_ai_review_articles_route(
+        review_id: str,
+        payload: AiCorpusQuestionRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiCorpusAnswerResult:
+        return service.run_ai_review_articles(
+            review_id,
+            user.id,
+            question=payload.question,
+            article_ids=payload.article_ids,
+        )
+
+    @app.post("/api/reviews/{review_id}/ai/auto-extract", response_model=AiAutoExtractionResult)
+    def run_ai_auto_extract_route(
+        review_id: str,
+        payload: AiAutoExtractRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiAutoExtractionResult:
+        return service.run_ai_auto_extraction(review_id, user.id, payload.article_id)
+
+    @app.get(
+        "/api/reviews/{review_id}/ai/extraction-suggestions",
+        response_model=list[AiExtractionSuggestionRecord],
+    )
+    def list_ai_extraction_suggestions_route(
+        review_id: str,
+        article_id: str = Query(..., min_length=1),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[AiExtractionSuggestionRecord]:
+        return service.list_ai_extraction_suggestions(review_id, user.id, article_id)
+
+    @app.post(
+        "/api/reviews/{review_id}/ai/extraction-suggestions/{suggestion_id}/decide",
+        response_model=AiExtractionSuggestionRecord,
+    )
+    def decide_ai_extraction_suggestion_route(
+        review_id: str,
+        suggestion_id: str,
+        payload: AiSuggestionDecisionRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiExtractionSuggestionRecord:
+        return service.review_ai_extraction_suggestion(
+            review_id,
+            user.id,
+            suggestion_id,
+            action=payload.action,
+            edited_value=payload.edited_value,
+        )
+
+    @app.post("/api/reviews/{review_id}/ai/help", response_model=AiHelpResponse)
+    def run_ai_help_route(
+        review_id: str,
+        payload: AiHelpRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> AiHelpResponse:
+        return service.run_ai_help_center(review_id, user.id, question=payload.question)
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

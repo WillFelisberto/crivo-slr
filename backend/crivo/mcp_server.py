@@ -16,6 +16,7 @@ from crivo.auth import AuthService
 from crivo.config import CrivoSettings
 from crivo.db import Database
 from crivo.models import (
+    AiTaskType,
     ArticleAnnotationInput,
     ArticleStage,
     AttachmentType,
@@ -1586,6 +1587,92 @@ def create_mcp_server(
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_review_progress(review_id: str) -> dict[str, Any]:
         return service.get_review_progress(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_ai_config(review_id: str) -> dict[str, Any]:
+        return service.get_ai_config(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_ai_config(review_id: str, config: dict[str, Any]) -> dict[str, Any]:
+        return service.update_ai_config(review_id, owner.id, config).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_ai_runs(
+        review_id: str,
+        task_type: AiTaskType | None = None,
+        article_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        return [
+            r.model_dump()
+            for r in service.list_ai_runs(
+                review_id, owner.id, task_type=task_type, article_id=article_id, limit=limit
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_ai_analyzer(
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+    ) -> dict[str, Any]:
+        return service.run_ai_analyzer(
+            review_id, owner.id, article_id, stage=stage
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_ai_reviewer(
+        review_id: str,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        return service.run_ai_reviewer(
+            review_id, owner.id, stage=stage, limit=limit
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_ai_review_articles(
+        review_id: str,
+        question: str,
+        article_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return service.run_ai_review_articles(
+            review_id, owner.id, question=question, article_ids=article_ids
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_ai_auto_extraction(review_id: str, article_id: str) -> dict[str, Any]:
+        return service.run_ai_auto_extraction(review_id, owner.id, article_id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_ai_extraction_suggestions(
+        review_id: str, article_id: str
+    ) -> list[dict[str, Any]]:
+        return [
+            s.model_dump()
+            for s in service.list_ai_extraction_suggestions(review_id, owner.id, article_id)
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_decide_ai_extraction_suggestion(
+        review_id: str,
+        suggestion_id: str,
+        action: Literal["accept", "reject"],
+        edited_value: Any = None,
+    ) -> dict[str, Any]:
+        return service.review_ai_extraction_suggestion(
+            review_id,
+            owner.id,
+            suggestion_id,
+            action=action,
+            edited_value=edited_value,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_ai_help(review_id: str, question: str) -> dict[str, Any]:
+        return service.run_ai_help_center(
+            review_id, owner.id, question=question
+        ).model_dump()
 
     return mcp
 

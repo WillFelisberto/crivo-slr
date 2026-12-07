@@ -2461,3 +2461,188 @@ class ReviewProgressReport(BaseModel):
     reviewers: list[ReviewerOverviewProgress] = Field(default_factory=list)
     alerts: list[OverviewAlert] = Field(default_factory=list)
     session_time_rule: str
+
+
+# -----------------------------------------------------------------------------
+# ResearchPilot Integrated AI Suite (Subtask 29 / Issue #31)
+# -----------------------------------------------------------------------------
+
+AiProviderType = Literal["local_heuristic", "openai_compatible", "mcp_agent"]
+AiTaskType = Literal["analyzer", "reviewer", "review_articles", "auto_extraction", "help_center"]
+AiRunStatus = Literal["completed", "failed", "timeout"]
+AiSuggestionStatus = Literal["suggested", "accepted", "rejected"]
+
+
+class AiProviderConfig(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    provider: AiProviderType = "local_heuristic"
+    model_name: str = "crivo-local-researchpilot-v1"
+    base_url: str | None = None
+    api_key_env: str = "CRIVO_AI_API_KEY"
+    timeout_seconds: float = Field(default=20.0, ge=1.0, le=120.0)
+    max_retries: int = Field(default=1, ge=0, le=5)
+    max_tokens: int = Field(default=1200, ge=128, le=8192)
+    temperature: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class AiCriterionEvaluation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    kind: Literal["inclusion", "exclusion"]
+    text: str
+    status: Literal["pass", "fail", "uncertain"]
+    rationale: str
+    evidence_quote: str | None = None
+    evidence_page: int | None = None
+
+
+class AiEvidenceQuote(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    criterion: str
+    quote: str
+    page: int | None = None
+
+
+class AiRunRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    task_type: AiTaskType
+    provider_name: str
+    model_name: str
+    prompt_template: str
+    params_json: dict[str, Any] = Field(default_factory=dict)
+    article_id: str | None = None
+    requested_by: str
+    status: AiRunStatus
+    output_json: dict[str, Any] = Field(default_factory=dict)
+    error_message: str = ""
+    duration_ms: int = 0
+    created_at: str
+
+
+class AiAnalyzerRequest(BaseModel):
+    article_id: str = Field(..., min_length=1)
+    stage: ScreeningStage = ScreeningStage.TIAB
+
+
+class AiAnalyzerResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ai_run_id: str
+    review_id: str
+    article_id: str
+    stage: ScreeningStage
+    suggested_decision: DecisionValue
+    confidence: float
+    exclusion_reason: str | None = None
+    summary: str
+    criteria_evaluations: list[AiCriterionEvaluation] = Field(default_factory=list)
+    evidence_quotes: list[AiEvidenceQuote] = Field(default_factory=list)
+    provider_name: str
+    model_name: str
+
+
+class AiReviewerQueueRequest(BaseModel):
+    stage: ScreeningStage = ScreeningStage.TIAB
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class AiReviewerQueueItemResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    decision: DecisionValue
+    exclusion_reason: str | None = None
+    evidence_quote: str | None = None
+    evidence_page: int | None = None
+
+
+class AiReviewerBatchResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ai_run_id: str
+    review_id: str
+    stage: ScreeningStage
+    reviewer_username: str
+    processed_count: int
+    items: list[AiReviewerQueueItemResult] = Field(default_factory=list)
+
+
+class AiCorpusQuestionRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=2000)
+    article_ids: list[str] = Field(default_factory=list)
+
+
+class AiCorpusCitation(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    article_title: str
+    quote: str
+    page: int | None = None
+
+
+class AiCorpusAnswerResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ai_run_id: str
+    review_id: str
+    question: str
+    answer: str
+    insufficient_evidence: bool
+    citations: list[AiCorpusCitation] = Field(default_factory=list)
+
+
+class AiAutoExtractRequest(BaseModel):
+    article_id: str = Field(..., min_length=1)
+
+
+class AiExtractionSuggestionRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    ai_run_id: str
+    field_id: str
+    suggested_value: Any = None
+    evidence_quote: str = ""
+    evidence_page: int | None = None
+    confidence: float = 0.0
+    status: AiSuggestionStatus = "suggested"
+    reviewed_by: str | None = None
+    reviewed_at: str | None = None
+    created_at: str
+
+
+class AiAutoExtractionResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ai_run_id: str
+    review_id: str
+    article_id: str
+    suggestions: list[AiExtractionSuggestionRecord] = Field(default_factory=list)
+
+
+class AiSuggestionDecisionRequest(BaseModel):
+    action: Literal["accept", "reject"]
+    edited_value: Any = None
+
+
+class AiHelpRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=2000)
+
+
+class AiHelpResponse(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    ai_run_id: str
+    review_id: str
+    question: str
+    answer: str
+    sources: list[str] = Field(default_factory=list)
