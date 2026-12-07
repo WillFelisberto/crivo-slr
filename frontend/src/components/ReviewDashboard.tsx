@@ -12,13 +12,15 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Dictionary } from '../i18n';
+import type { Dictionary, Locale } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { hasReviewPermission } from '../types/crivo';
 import type { ProtocolFramework, ReviewSummary } from '../types/crivo';
+import { ReviewSetupWizard, loadWizardDraft } from './ReviewSetupWizard';
 
 interface ReviewDashboardProps {
   t: Dictionary;
+  locale: Locale;
   surfaceMode: SurfaceMode;
   reviews: ReviewSummary[];
   reviewFilter: 'active' | 'archived' | 'deleted';
@@ -30,6 +32,7 @@ interface ReviewDashboardProps {
 
 export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   t,
+  locale,
   surfaceMode,
   reviews,
   reviewFilter,
@@ -39,6 +42,8 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   onSelectReview,
 }) => {
   const [showCreate, setShowCreate] = useState(false);
+  const [showWizard, setShowWizard] = useState(false);
+  const [savedWizardDraft, setSavedWizardDraft] = useState(() => loadWizardDraft());
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [framework, setFramework] = useState<ProtocolFramework>('PICO');
@@ -242,9 +247,18 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
               </button>
             </>
           )}
+          {savedWizardDraft && (
+            <button
+              type="button"
+              onClick={() => setShowWizard(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/10 text-amber-500 px-3 py-2 text-xs font-semibold hover:bg-amber-500/20 cursor-pointer"
+            >
+              {t.wizardResumeDraft}
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setShowCreate(true)}
+            onClick={() => setShowWizard(true)}
             className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white px-4 py-2 text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -252,6 +266,24 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {showWizard && (
+        <ReviewSetupWizard
+          t={t}
+          locale={locale}
+          initialDraft={savedWizardDraft}
+          onClose={() => {
+            setShowWizard(false);
+            setSavedWizardDraft(loadWizardDraft());
+          }}
+          onCreated={async (created) => {
+            setShowWizard(false);
+            setSavedWizardDraft(null);
+            await onRefresh();
+            onSelectReview(created.id);
+          }}
+        />
+      )}
 
       {error && (
         <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-500">

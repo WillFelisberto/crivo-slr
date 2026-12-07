@@ -2646,3 +2646,23 @@ class AiHelpResponse(BaseModel):
     question: str
     answer: str
     sources: list[str] = Field(default_factory=list)
+
+
+class ReviewReadinessChecklist(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    has_criteria: bool
+    inclusion_criteria_count: int
+    exclusion_criteria_count: int
+    decision_method_configured: bool
+    conflict_resolution_method: ConflictResolutionMethod
+    required_reviewers: int
+    has_multiple_reviewers: bool
+    member_count: int
+    blind_mode_enabled: bool
+    has_imported_batches: bool
+    total_articles: int
+    pending_duplicates: int
+    dedup_completed: bool
+    warnings: list[str] = Field(default_factory=list)

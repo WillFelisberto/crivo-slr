@@ -115,6 +115,7 @@ from crivo.models import (
     ReviewProgressReport,
     ReviewMetadataUpdateRequest,
     ReviewProtocol,
+    ReviewReadinessChecklist,
     ReviewSummary,
     RobAssessmentRecord,
     RobInstrumentKey,
@@ -2301,6 +2302,16 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> dict[str, Any]:
         return auth.update_user_preferences(user.id, payload)
+
+    @app.get(
+        "/api/reviews/{review_id}/readiness",
+        response_model=ReviewReadinessChecklist,
+    )
+    def get_review_readiness_route(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewReadinessChecklist:
+        return service.get_review_readiness(review_id, user.id)
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

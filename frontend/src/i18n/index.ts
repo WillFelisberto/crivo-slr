@@ -52,6 +52,14 @@ export interface Dictionary {
   createFieldQuorum: string;
   createFieldBlind: string;
   createFieldAgent: string;
+  wizardTitle: string;
+  wizardResumeDraft: string;
+  wizardNext: string;
+  wizardBack: string;
+  wizardSkip: string;
+  wizardFinish: string;
+  wizardSaveExit: string;
+  wizardReadinessTitle: string;
   // Navigation tabs inside a review
   tabProtocol: string;
   tabOverview: string;
@@ -489,6 +497,14 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     createFieldQuorum: 'Quórum de revisores para consenso',
     createFieldBlind: 'Iniciar com Modo Cego (True Blind Mode) ativado',
     createFieldAgent: 'Vincular agente Antigravity como 2º Revisor Cego',
+    wizardTitle: 'Assistente de Configuração da Revisão',
+    wizardResumeDraft: 'Retomar Rascunho',
+    wizardNext: 'Avançar',
+    wizardBack: 'Voltar',
+    wizardSkip: 'Pular etapa',
+    wizardFinish: 'Criar e Abrir Revisão',
+    wizardSaveExit: 'Salvar rascunho e fechar',
+    wizardReadinessTitle: 'Checklist de Preparação da Revisão',
     tabProtocol: 'Protocolo & Equipe',
     tabOverview: 'Visão Geral',
     tabImport: 'Importação, Snowballing & Duplicatas',
@@ -907,6 +923,14 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     createFieldQuorum: 'Consensus reviewer quorum',
     createFieldBlind: 'Start with True Blind Mode enabled',
     createFieldAgent: 'Attach Antigravity agent as Blind 2nd Reviewer',
+    wizardTitle: 'Review Setup Wizard',
+    wizardResumeDraft: 'Resume Setup Draft',
+    wizardNext: 'Next',
+    wizardBack: 'Back',
+    wizardSkip: 'Skip step',
+    wizardFinish: 'Create & Open Review',
+    wizardSaveExit: 'Save draft & close',
+    wizardReadinessTitle: 'Review Readiness Checklist',
     tabProtocol: 'Protocol & Team',
     tabOverview: 'Overview',
     tabImport: 'Import, Snowballing & Duplicates',

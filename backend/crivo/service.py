@@ -77,6 +77,7 @@ from crivo.models import (
     AiRunStatus,
     AiSuggestionStatus,
     AiTaskType,
+    ReviewReadinessChecklist,
     ArticleAnnotationInput,
     ArticleAnnotationRecord,
     ArticleAttachmentInfo,
@@ -7353,4 +7354,52 @@ class CrivoService:
             question=question,
             answer=str(raw.get("answer") or ""),
             sources=[str(s) for s in (raw.get("sources") or [])],
+        )
+
+    def get_review_readiness(
+        self, review_id: str, caller_user_id: str
+    ) -> ReviewReadinessChecklist:
+        """Compute live setup/onboarding readiness checklist from actual backend state."""
+        review = self.get_review(review_id, caller_user_id)
+        inc_count = len(review.protocol.inclusion_criteria)
+        exc_count = len(review.protocol.exclusion_criteria)
+        has_criteria = inc_count > 0 or exc_count > 0
+        member_count = len(review.members)
+        has_multiple_reviewers = member_count >= max(2, review.required_reviewers)
+        has_imported_batches = review.total_articles > 0
+        with self.db.connect() as conn:
+            pending_duplicates = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM articles WHERE review_id = ? AND dedup_status = 'pending_duplicate' AND COALESCE(record_status, 'active') = 'active'",
+                    (review.id,),
+                ).fetchone()[0]
+            )
+        dedup_completed = review.total_articles > 0 and pending_duplicates == 0
+
+        warnings: list[str] = []
+        if not has_criteria:
+            warnings.append("no_criteria_defined")
+        if not has_multiple_reviewers:
+            warnings.append("insufficient_reviewers")
+        if not has_imported_batches:
+            warnings.append("no_references_imported")
+        elif pending_duplicates > 0:
+            warnings.append("pending_duplicates_unresolved")
+
+        return ReviewReadinessChecklist(
+            review_id=review.id,
+            has_criteria=has_criteria,
+            inclusion_criteria_count=inc_count,
+            exclusion_criteria_count=exc_count,
+            decision_method_configured=True,
+            conflict_resolution_method=review.conflict_resolution_method,
+            required_reviewers=review.required_reviewers,
+            has_multiple_reviewers=has_multiple_reviewers,
+            member_count=member_count,
+            blind_mode_enabled=review.blind_mode,
+            has_imported_batches=has_imported_batches,
+            total_articles=review.total_articles,
+            pending_duplicates=pending_duplicates,
+            dedup_completed=dedup_completed,
+            warnings=warnings,
         )

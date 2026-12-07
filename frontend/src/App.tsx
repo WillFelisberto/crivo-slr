@@ -407,6 +407,7 @@ export const App: React.FC = () => {
         <main className="flex-1">
           <ReviewDashboard
             t={t}
+            locale={locale}
             surfaceMode={surfaceMode}
             reviews={reviews}
             reviewFilter={reviewFilter}

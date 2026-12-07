@@ -87,7 +87,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 31 (Issue #33) — Atalhos configuráveis, produtividade e navegação acessível no Workbench** (P2)
   - Atalhos de teclado configuráveis, navegação acessível, melhorias de produtividade.
 
-- [ ] **Subtask 32 (Issue #34) — Onboarding e assistente de configuração da revisão** (P2)
+- [x] **Subtask 32 (Issue #34) — Onboarding e assistente de configuração da revisão** (P2)
   - Assistente de configuração de revisão, onboarding de novos usuários.
 
 - [x] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)

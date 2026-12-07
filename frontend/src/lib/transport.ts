@@ -76,6 +76,7 @@ import type {
   ReviewBackupSummary,
   ReviewCreatePayload,
   ReviewDetail,
+  ReviewReadinessChecklist,
   ReviewInvitationInfo,
   ReviewLifecycleFilter,
   ReviewMemberInfo,
@@ -2505,6 +2506,15 @@ class TransportClient {
       method: 'PUT',
       body: JSON.stringify(preferences),
     });
+  }
+
+  public async getReviewReadiness(
+    reviewId: string
+  ): Promise<ReviewReadinessChecklist> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_review_readiness', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/readiness`);
   }
 }
 

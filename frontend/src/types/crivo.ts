@@ -370,6 +370,7 @@ export interface ReviewCreatePayload {
   framework?: ProtocolFramework;
   blind_mode?: boolean;
   required_reviewers?: number;
+  conflict_resolution_method?: 'consensus' | 'majority';
   attach_agent?: boolean;
 }
 
@@ -1515,4 +1516,22 @@ export interface AiHelpResponse {
   question: string;
   answer: string;
   sources: string[];
+}
+
+export interface ReviewReadinessChecklist {
+  review_id: string;
+  has_criteria: boolean;
+  inclusion_criteria_count: number;
+  exclusion_criteria_count: number;
+  decision_method_configured: boolean;
+  conflict_resolution_method: 'consensus' | 'majority';
+  required_reviewers: number;
+  has_multiple_reviewers: boolean;
+  member_count: number;
+  blind_mode_enabled: boolean;
+  has_imported_batches: boolean;
+  total_articles: number;
+  pending_duplicates: number;
+  dedup_completed: boolean;
+  warnings: string[];
 }
