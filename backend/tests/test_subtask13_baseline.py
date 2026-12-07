@@ -645,6 +645,48 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             snapshot_json TEXT NOT NULL DEFAULT '{}',
             action TEXT NOT NULL DEFAULT 'merge'
         );
+        CREATE TABLE IF NOT EXISTS article_user_annotations (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            notes TEXT NOT NULL DEFAULT '',
+            labels TEXT NOT NULL DEFAULT '[]',
+            criteria_checks TEXT NOT NULL DEFAULT '{}',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (article_id, user_id, stage)
+        );
+        CREATE TABLE IF NOT EXISTS screening_decision_history (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            action_type TEXT NOT NULL CHECK (action_type IN ('decision', 'annotation', 'undo')),
+            prev_decision TEXT,
+            new_decision TEXT,
+            prev_reason TEXT,
+            new_reason TEXT,
+            prev_labels TEXT NOT NULL DEFAULT '[]',
+            new_labels TEXT NOT NULL DEFAULT '[]',
+            prev_notes TEXT NOT NULL DEFAULT '',
+            new_notes TEXT NOT NULL DEFAULT '',
+            prev_evidence_quote TEXT NOT NULL DEFAULT '',
+            new_evidence_quote TEXT NOT NULL DEFAULT '',
+            prev_evidence_page INTEGER,
+            new_evidence_page INTEGER,
+            actor_id TEXT NOT NULL REFERENCES users(id),
+            source TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web', 'mcp', 'ai')),
+            correlation_id TEXT NOT NULL DEFAULT '',
+            target_version INTEGER NOT NULL DEFAULT 1,
+            undoes_history_id TEXT REFERENCES screening_decision_history(id),
+            created_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -848,6 +890,48 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             timestamp TEXT NOT NULL,
             snapshot_json TEXT NOT NULL DEFAULT '{}',
             action TEXT NOT NULL DEFAULT 'merge'
+        );
+        CREATE TABLE IF NOT EXISTS article_user_annotations (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            notes TEXT NOT NULL DEFAULT '',
+            labels TEXT NOT NULL DEFAULT '[]',
+            criteria_checks TEXT NOT NULL DEFAULT '{}',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE (article_id, user_id, stage)
+        );
+        CREATE TABLE IF NOT EXISTS screening_decision_history (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+            action_type TEXT NOT NULL CHECK (action_type IN ('decision', 'annotation', 'undo')),
+            prev_decision TEXT,
+            new_decision TEXT,
+            prev_reason TEXT,
+            new_reason TEXT,
+            prev_labels TEXT NOT NULL DEFAULT '[]',
+            new_labels TEXT NOT NULL DEFAULT '[]',
+            prev_notes TEXT NOT NULL DEFAULT '',
+            new_notes TEXT NOT NULL DEFAULT '',
+            prev_evidence_quote TEXT NOT NULL DEFAULT '',
+            new_evidence_quote TEXT NOT NULL DEFAULT '',
+            prev_evidence_page INTEGER,
+            new_evidence_page INTEGER,
+            actor_id TEXT NOT NULL REFERENCES users(id),
+            source TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web', 'mcp', 'ai')),
+            correlation_id TEXT NOT NULL DEFAULT '',
+            target_version INTEGER NOT NULL DEFAULT 1,
+            undoes_history_id TEXT REFERENCES screening_decision_history(id),
+            created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

@@ -833,7 +833,110 @@ class ScreeningDecisionRecord(BaseModel):
     notes: str = ""
     evidence_quote: str = ""
     evidence_page: int | None = None
+    version: int = 1
     updated_at: str
+
+
+class ArticleAnnotationInput(BaseModel):
+    """Independent per-user article annotation payload (valid without a screening vote)."""
+
+    notes: str | None = Field(default=None, max_length=10000)
+    labels: list[str] | None = None
+    criteria_checks: dict[str, Any] | None = None
+    evidence_quote: str | None = Field(default=None, max_length=2000)
+    evidence_page: int | None = Field(default=None, ge=1)
+    expected_version: int | None = Field(default=None, ge=1)
+
+    @field_validator("notes", "evidence_quote")
+    @classmethod
+    def _strip_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+    @field_validator("labels")
+    @classmethod
+    def _clean_optional_labels(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return deduplicate_clean_strings(value)
+
+
+class ArticleAnnotationRecord(BaseModel):
+    """Persisted independent annotation for an article, user, and stage."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    user_id: str
+    username: str
+    display_name: str
+    stage: ScreeningStage
+    notes: str = ""
+    labels: list[str] = Field(default_factory=list)
+    criteria_checks: dict[str, Any] = Field(default_factory=dict)
+    evidence_quote: str = ""
+    evidence_page: int | None = None
+    version: int = 1
+    created_at: str
+    updated_at: str
+
+
+class ScreeningHistoryEntry(BaseModel):
+    """Append-only event recording screening decision, annotation, or undo transitions."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    user_id: str
+    username: str
+    display_name: str
+    stage: ScreeningStage
+    action_type: Literal["decision", "annotation", "undo"]
+    prev_decision: DecisionValue | None = None
+    new_decision: DecisionValue | None = None
+    prev_reason: str | None = None
+    new_reason: str | None = None
+    prev_labels: list[str] = Field(default_factory=list)
+    new_labels: list[str] = Field(default_factory=list)
+    prev_notes: str = ""
+    new_notes: str = ""
+    prev_evidence_quote: str = ""
+    new_evidence_quote: str = ""
+    prev_evidence_page: int | None = None
+    new_evidence_page: int | None = None
+    actor_id: str
+    source: Literal["web", "mcp", "ai"] = "web"
+    correlation_id: str = ""
+    target_version: int = 1
+    undoes_history_id: str | None = None
+    created_at: str
+
+
+class UndoActionRequest(BaseModel):
+    """Request to undo the caller's most recent decision or annotation on an article/stage."""
+
+    article_id: str = Field(min_length=1)
+    stage: ScreeningStage = ScreeningStage.TIAB
+    expected_version: int | None = Field(default=None, ge=1)
+
+
+class UndoActionResult(BaseModel):
+    """Result returned after an auditable undo transition."""
+
+    model_config = ConfigDict(frozen=True)
+
+    undone_history_id: str
+    new_history_id: str
+    article_id: str
+    stage: ScreeningStage
+    restored_decision: DecisionValue | None = None
+    restored_annotation: ArticleAnnotationRecord | None = None
+    current_version: int
 
 
 class ArticleStageMembership(BaseModel):
@@ -891,8 +994,10 @@ class ArticleScreeningView(BaseModel):
     blind_mode: bool
     my_tiab_decision: ScreeningDecisionRecord | None = None
     my_fulltext_decision: ScreeningDecisionRecord | None = None
+    my_annotation: ArticleAnnotationRecord | None = None
     visible_labels: list[str] = Field(default_factory=list)
     peer_decisions: list[ScreeningDecisionRecord] = Field(default_factory=list)
+    peer_annotations: list[ArticleAnnotationRecord] = Field(default_factory=list)
     has_conflict: bool | None = None
 
 

@@ -7,9 +7,11 @@ import {
   FileUp,
   HelpCircle,
   Highlighter,
+  History,
   Keyboard,
   PanelLeftClose,
   PanelLeftOpen,
+  RotateCcw,
   Rows2,
   Search,
   Sparkles,
@@ -26,6 +28,7 @@ import type {
   DecisionValue,
   ReviewDetail,
   ReviewProtocol,
+  ScreeningHistoryEntry,
   ScreeningStage,
   WorkbenchFacets,
   WorkbenchFilterParams,
@@ -178,6 +181,11 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [quoteInput, setQuoteInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
   const [pendingLabels, setPendingLabels] = useState<string[]>([]);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyEntries, setHistoryEntries] = useState<ScreeningHistoryEntry[]>([]);
+  const saveTimerRef = useRef<number | null>(null);
 
   // Side-by-side PDF reader state
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -264,21 +272,41 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
   // Sync reader inputs when active article changes
   useEffect(() => {
+    if (saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    setSaveStatus('idle');
     if (!activeView) {
       setReasonInput('');
       setNotesInput('');
       setQuoteInput('');
+      setPendingLabels([]);
+      setHistoryEntries([]);
       return;
     }
     const myDec =
       screeningStage === 'tiab'
         ? activeView.my_tiab_decision
         : activeView.my_fulltext_decision;
+    const myAnn = activeView.my_annotation;
     setReasonInput(myDec?.exclusion_reason ?? '');
-    setNotesInput(myDec?.notes ?? '');
-    setQuoteInput(myDec?.evidence_quote ?? '');
-    setPendingLabels(myDec?.labels ?? []);
-  }, [activeView?.article.id, screeningStage]);
+    setNotesInput(myAnn?.notes ?? myDec?.notes ?? '');
+    setQuoteInput(myAnn?.evidence_quote ?? myDec?.evidence_quote ?? '');
+    setPendingLabels(myAnn?.labels ?? myDec?.labels ?? []);
+    if (historyOpen) {
+      setHistoryLoading(true);
+      void transport
+        .getScreeningHistory(review.id, {
+          articleId: activeView.article.id,
+          stage: screeningStage,
+          limit: 50,
+        })
+        .then(setHistoryEntries)
+        .catch(() => setHistoryEntries([]))
+        .finally(() => setHistoryLoading(false));
+    }
+  }, [activeView?.article.id, screeningStage, historyOpen, review.id]);
 
   // Clean up Blob URL when switching articles or closing PDF
   useEffect(() => {
@@ -465,33 +493,122 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [articles, selectedIndex, screeningStage, review.protocol.exclusion_reasons, castVote]);
 
+  const persistAnnotation = useCallback(
+    async (patch: {
+      notes?: string;
+      labels?: string[];
+      evidence_quote?: string;
+    }) => {
+      if (!activeView || !canVote) return;
+      setSaveStatus('saving');
+      setError(null);
+      try {
+        await transport.saveAnnotation(
+          review.id,
+          activeView.article.id,
+          screeningStage,
+          patch
+        );
+        const [updatedView, updatedFacets] = await Promise.all([
+          transport.getArticleView(activeView.article.id, screeningStage),
+          transport.getFacets(review.id, screeningStage),
+        ]);
+        setFacets(updatedFacets);
+        setArticles((prev) =>
+          prev.map((item) =>
+            item.article.id === updatedView.article.id ? updatedView : item
+          )
+        );
+        setSaveStatus('saved');
+        if (historyOpen) {
+          void transport
+            .getScreeningHistory(review.id, {
+              articleId: activeView.article.id,
+              stage: screeningStage,
+              limit: 50,
+            })
+            .then(setHistoryEntries)
+            .catch(() => {});
+        }
+      } catch (err) {
+        setSaveStatus('error');
+        setError(err instanceof Error ? err.message : t.wbSaveError);
+      }
+    },
+    [activeView, canVote, review.id, screeningStage, historyOpen, t.wbSaveError]
+  );
+
+  const scheduleAnnotationSave = useCallback(
+    (patch: { notes?: string; evidence_quote?: string }) => {
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      setSaveStatus('saving');
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        void persistAnnotation(patch);
+      }, 650);
+    },
+    [persistAnnotation]
+  );
+
+  const handleUndoLastAction = async () => {
+    if (!activeView || !canVote) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await transport.undoLastAction(
+        review.id,
+        activeView.article.id,
+        screeningStage
+      );
+      const [updatedView, updatedFacets] = await Promise.all([
+        transport.getArticleView(activeView.article.id, screeningStage),
+        transport.getFacets(review.id, screeningStage),
+      ]);
+      setFacets(updatedFacets);
+      setArticles((prev) =>
+        prev.map((item) =>
+          item.article.id === updatedView.article.id ? updatedView : item
+        )
+      );
+      const myDec =
+        screeningStage === 'tiab'
+          ? updatedView.my_tiab_decision
+          : updatedView.my_fulltext_decision;
+      const myAnn = updatedView.my_annotation;
+      setReasonInput(myDec?.exclusion_reason ?? '');
+      setNotesInput(myAnn?.notes ?? myDec?.notes ?? '');
+      setQuoteInput(myAnn?.evidence_quote ?? myDec?.evidence_quote ?? '');
+      setPendingLabels(myAnn?.labels ?? myDec?.labels ?? []);
+      setNotice(t.wbUndoSuccess);
+      if (historyOpen) {
+        void transport
+          .getScreeningHistory(review.id, {
+            articleId: activeView.article.id,
+            stage: screeningStage,
+            limit: 50,
+          })
+          .then(setHistoryEntries)
+          .catch(() => {});
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Undo failed.');
+    }
+  };
+
   const toggleLabel = async (rawLabel: string) => {
     const clean = rawLabel.trim();
     if (!activeView || !clean) return;
-    const myDec =
+    const current = activeView.my_annotation?.labels ?? activeView.my_tiab_decision?.labels ?? pendingLabels;
+    const baseLabels =
       screeningStage === 'tiab'
-        ? activeView.my_tiab_decision
-        : activeView.my_fulltext_decision;
-    if (!myDec) {
-      setPendingLabels((prev) =>
-        prev.includes(clean) ? prev.filter((l) => l !== clean) : [...prev, clean]
-      );
-      return;
-    }
-    const nextLabels = myDec.labels.includes(clean)
-      ? myDec.labels.filter((l) => l !== clean)
-      : [...myDec.labels, clean];
-    await transport.submitDecisions(review.id, screeningStage, [
-      {
-        article_id: activeView.article.id,
-        decision: myDec.decision,
-        exclusion_reason: myDec.exclusion_reason,
-        labels: nextLabels,
-        notes: notesInput,
-        evidence_quote: quoteInput,
-      },
-    ]);
-    await loadWorkbench();
+        ? (activeView.my_annotation?.labels ?? activeView.my_tiab_decision?.labels ?? pendingLabels)
+        : (activeView.my_annotation?.labels ?? activeView.my_fulltext_decision?.labels ?? pendingLabels);
+    void current;
+    const nextLabels = baseLabels.includes(clean)
+      ? baseLabels.filter((l) => l !== clean)
+      : [...baseLabels, clean];
+    setPendingLabels(nextLabels);
+    await persistAnnotation({ labels: nextLabels });
   };
 
   const handleAddLabel = async (e: React.FormEvent) => {
@@ -499,26 +616,13 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     const clean = labelInput.trim();
     if (!activeView || !clean) return;
     setLabelInput('');
-    const myDec =
+    const baseLabels =
       screeningStage === 'tiab'
-        ? activeView.my_tiab_decision
-        : activeView.my_fulltext_decision;
-    if (!myDec) {
-      setPendingLabels((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
-      return;
-    }
-    const nextLabels = Array.from(new Set([...myDec.labels, clean]));
-    await transport.submitDecisions(review.id, screeningStage, [
-      {
-        article_id: activeView.article.id,
-        decision: myDec.decision,
-        exclusion_reason: myDec.exclusion_reason,
-        labels: nextLabels,
-        notes: notesInput,
-        evidence_quote: quoteInput,
-      },
-    ]);
-    await loadWorkbench();
+        ? (activeView.my_annotation?.labels ?? activeView.my_tiab_decision?.labels ?? pendingLabels)
+        : (activeView.my_annotation?.labels ?? activeView.my_fulltext_decision?.labels ?? pendingLabels);
+    const nextLabels = Array.from(new Set([...baseLabels, clean]));
+    setPendingLabels(nextLabels);
+    await persistAnnotation({ labels: nextLabels });
   };
 
   const handleBulkVote = async (decision: DecisionValue) => {
@@ -1507,6 +1611,50 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                             </option>
                           ))}
                         </select>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleUndoLastAction()}
+                          title={t.wbUndo}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs hover:border-teal-600 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>{t.wbUndo}</span>
+                        </button>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px]">
+                        <div className="flex items-center gap-2">
+                          {saveStatus === 'saving' && (
+                            <span className="text-[var(--crivo-text-tertiary)]">{t.wbSaveSaving}</span>
+                          )}
+                          {saveStatus === 'saved' && (
+                            <span className="text-emerald-600 dark:text-emerald-400 font-medium">{t.wbSaveSaved}</span>
+                          )}
+                          {saveStatus === 'error' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void persistAnnotation({
+                                  notes: notesInput,
+                                  evidence_quote: quoteInput,
+                                  labels: pendingLabels,
+                                })
+                              }
+                              className="text-rose-500 hover:underline font-medium cursor-pointer"
+                            >
+                              {t.wbSaveError} — {t.wbRetry}
+                            </button>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryOpen((v) => !v)}
+                          className="inline-flex items-center gap-1 text-[var(--crivo-text-secondary)] hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
+                        >
+                          <History className="w-3 h-3" />
+                          {t.wbHistoryTitle}
+                        </button>
                       </div>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -1514,13 +1662,16 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                           ref={notesInputRef}
                           rows={2}
                           value={notesInput}
-                          onChange={(e) => setNotesInput(e.target.value)}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNotesInput(val);
+                            scheduleAnnotationSave({ notes: val });
+                          }}
                           onBlur={() => {
-                            if (
-                              myActiveDecision &&
-                              notesInput !== (myActiveDecision.notes || '')
-                            ) {
-                              void castVote(myActiveDecision.decision, undefined, false);
+                            if (saveTimerRef.current) {
+                              window.clearTimeout(saveTimerRef.current);
+                              saveTimerRef.current = null;
+                              void persistAnnotation({ notes: notesInput });
                             }
                           }}
                           placeholder={t.wbNotesPlaceholder}
@@ -1530,13 +1681,16 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                           <input
                             type="text"
                             value={quoteInput}
-                            onChange={(e) => setQuoteInput(e.target.value)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setQuoteInput(val);
+                              scheduleAnnotationSave({ evidence_quote: val });
+                            }}
                             onBlur={() => {
-                              if (
-                                myActiveDecision &&
-                                quoteInput !== (myActiveDecision.evidence_quote || '')
-                              ) {
-                                void castVote(myActiveDecision.decision, undefined, false);
+                              if (saveTimerRef.current) {
+                                window.clearTimeout(saveTimerRef.current);
+                                saveTimerRef.current = null;
+                                void persistAnnotation({ evidence_quote: quoteInput });
                               }
                             }}
                             placeholder={t.wbQuotePlaceholder}
@@ -1565,9 +1719,10 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                       {review.protocol.labels_catalog.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-0.5">
                           {review.protocol.labels_catalog.map((lb) => {
-                            const activeLabels = myActiveDecision
-                              ? activeView.visible_labels
-                              : pendingLabels;
+                            const activeLabels =
+                              activeView.my_annotation?.labels ??
+                              myActiveDecision?.labels ??
+                              pendingLabels;
                             const isSelected = activeLabels.includes(lb);
                             return (
                               <button
@@ -1587,15 +1742,17 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                         </div>
                       )}
 
-                      {(myActiveDecision
-                        ? activeView.visible_labels
-                        : pendingLabels
+                      {(
+                        activeView.my_annotation?.labels ??
+                        myActiveDecision?.labels ??
+                        pendingLabels
                       ).filter((lb) => !review.protocol.labels_catalog.includes(lb))
                         .length > 0 && (
                         <div className="flex flex-wrap gap-1">
-                          {(myActiveDecision
-                            ? activeView.visible_labels
-                            : pendingLabels
+                          {(
+                            activeView.my_annotation?.labels ??
+                            myActiveDecision?.labels ??
+                            pendingLabels
                           )
                             .filter(
                               (lb) => !review.protocol.labels_catalog.includes(lb)
@@ -1610,6 +1767,44 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                                 #{lb} ×
                               </button>
                             ))}
+                        </div>
+                      )}
+
+                      {historyOpen && (
+                        <div className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-2.5 space-y-1.5 text-[11px]">
+                          <div className="font-semibold uppercase tracking-wider text-[var(--crivo-text-tertiary)]">
+                            {t.wbHistoryTitle}
+                          </div>
+                          {historyLoading ? (
+                            <div className="text-[var(--crivo-text-tertiary)]">{t.loading}</div>
+                          ) : historyEntries.length === 0 ? (
+                            <div className="text-[var(--crivo-text-tertiary)]">{t.wbHistoryEmpty}</div>
+                          ) : (
+                            <div className="space-y-1 max-h-36 overflow-y-auto">
+                              {historyEntries.map((h) => (
+                                <div
+                                  key={h.id}
+                                  className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--crivo-border)]/50 pb-1 last:border-0"
+                                >
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="font-mono uppercase text-[10px] px-1 rounded bg-[var(--crivo-bg-tertiary)]">
+                                      {h.action_type}
+                                    </span>
+                                    <span className="font-medium">@{h.username}</span>
+                                    <span>
+                                      {h.prev_decision || '∅'} → {h.new_decision || '∅'}
+                                    </span>
+                                    {h.new_reason && (
+                                      <span className="text-rose-400">({h.new_reason})</span>
+                                    )}
+                                  </div>
+                                  <span className="font-mono text-[10px] text-[var(--crivo-text-tertiary)]">
+                                    v{h.target_version} · {h.source} · {h.created_at.slice(11, 19)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

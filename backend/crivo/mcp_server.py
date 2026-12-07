@@ -16,6 +16,7 @@ from crivo.auth import AuthService
 from crivo.config import CrivoSettings
 from crivo.db import Database
 from crivo.models import (
+    ArticleAnnotationInput,
     ArticleStage,
     ChangePasswordRequest,
     DecisionValue,
@@ -367,8 +368,40 @@ def create_mcp_server(
             agent.id,
             stage=stage,
             decisions=decisions,
+            source="mcp",
         )
         return [d.model_dump() for d in saved]
+
+    @mcp.tool(
+        description=(
+            "Save independent notes, labels, criteria checks, or evidence quotes for an article "
+            "as `agent:antigravity` without casting a vote."
+        )
+    )
+    def save_article_annotation(
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        notes: str | None = None,
+        labels: list[str] | None = None,
+        evidence_quote: str | None = None,
+        evidence_page: int | None = None,
+    ) -> dict[str, Any]:
+        auth.ensure_agent_reviewer(review_id, actor_user_id=owner.id)
+        payload = ArticleAnnotationInput(
+            notes=notes,
+            labels=labels,
+            evidence_quote=evidence_quote,
+            evidence_page=evidence_page,
+        )
+        return service.save_article_annotation(
+            review_id,
+            agent.id,
+            article_id,
+            stage=stage,
+            annotation=payload,
+            source="mcp",
+        ).model_dump()
 
     @mcp.tool(
         description="Read paginated plain text extracted via PyMuPDF from an article's attached PDF for full-text screening and data extraction."
@@ -660,9 +693,59 @@ def create_mcp_server(
         return [
             d.model_dump()
             for d in service.submit_screening_decisions(
-                review_id, owner.id, stage=stage, decisions=decisions
+                review_id, owner.id, stage=stage, decisions=decisions, source="mcp"
             )
         ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_save_annotation(
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return service.save_article_annotation(
+            review_id,
+            owner.id,
+            article_id,
+            stage=stage,
+            annotation=payload or {},
+            source="mcp",
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_history(
+        review_id: str,
+        article_id: str | None = None,
+        stage: ScreeningStage | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        return [
+            h.model_dump()
+            for h in service.get_screening_history(
+                review_id,
+                owner.id,
+                article_id=article_id,
+                stage=stage,
+                limit=limit,
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_undo_action(
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
+        return service.undo_last_action(
+            review_id,
+            owner.id,
+            article_id,
+            stage=stage,
+            expected_version=expected_version,
+            source="mcp",
+        ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_compute_ratings(review_id: str) -> dict[str, Any]:

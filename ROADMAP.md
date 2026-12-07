@@ -49,7 +49,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 18 (Issue #20) - Workbench paginado, filtros estáveis e otimização de consultas** (P0)
   - Paginação/cursor no Workbench, total de resultados, otimização de consultas N+1, filtros estáveis.
 
-- [ ] **Subtask 19 (Issue #21) — Anotações independentes de voto, histórico de decisões e Undo auditável** (P1)
+- [x] **Subtask 19 (Issue #21) — Anotações independentes de voto, histórico de decisões e Undo auditável** (P1)
   - Anotações separadas de votos, histórico de decisões, Undo com audit log append-only.
 
 - [ ] **Subtask 20 (Issue #22) — Gestão do ciclo de vida: arquivar revisões, lotes, referências e copiar entre revisões** (P1)

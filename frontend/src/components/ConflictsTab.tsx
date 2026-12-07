@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   EyeOff,
+  History,
   MessageSquare,
   Scale,
   X,
@@ -13,6 +14,7 @@ import type {
   ConflictItem,
   InterRaterStatsResponse,
   ReviewDetail,
+  ScreeningHistoryEntry,
   ScreeningStage,
 } from '../types/crivo';
 
@@ -41,6 +43,10 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmUnblind, setConfirmUnblind] = useState(false);
+  const [historyByArticle, setHistoryByArticle] = useState<
+    Record<string, ScreeningHistoryEntry[]>
+  >({});
+  const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (review.blind_mode) return;
@@ -123,6 +129,26 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
       `Abstract: ${item.article.abstract}\n\n` +
       `Reviewer Votes:\n${votesSummary}`;
     await transport.updateChatContext(contextText);
+  };
+
+  const toggleHistory = async (articleId: string) => {
+    if (openHistoryId === articleId) {
+      setOpenHistoryId(null);
+      return;
+    }
+    setOpenHistoryId(articleId);
+    if (!historyByArticle[articleId]) {
+      try {
+        const list = await transport.getScreeningHistory(review.id, {
+          articleId,
+          stage,
+          limit: 30,
+        });
+        setHistoryByArticle((prev) => ({ ...prev, [articleId]: list }));
+      } catch {
+        setHistoryByArticle((prev) => ({ ...prev, [articleId]: [] }));
+      }
+    }
   };
 
   if (review.blind_mode) {
@@ -415,10 +441,45 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleTieBreak(item.article.id)}
-                      className="ml-auto inline-flex items-center gap-1 rounded-lg border border-emerald-500 text-emerald-500 px-3 py-1.5 font-semibold hover:bg-emerald-500/10 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-500 text-emerald-500 px-3 py-1.5 font-semibold hover:bg-emerald-500/10 cursor-pointer"
                     >
                       {t.confTieBreak}
                     </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void toggleHistory(item.article.id)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 font-medium hover:border-teal-600 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    {t.wbHistoryTitle}
+                  </button>
+                </div>
+              )}
+
+              {openHistoryId === item.article.id && (
+                <div className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-2.5 space-y-1 text-[11px]">
+                  {(historyByArticle[item.article.id] ?? []).length === 0 ? (
+                    <span className="text-[var(--crivo-text-tertiary)]">
+                      {t.wbHistoryEmpty}
+                    </span>
+                  ) : (
+                    (historyByArticle[item.article.id] ?? []).map((h) => (
+                      <div
+                        key={h.id}
+                        className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--crivo-border)]/50 pb-1 last:border-0"
+                      >
+                        <span>
+                          <strong className="font-mono uppercase">{h.action_type}</strong> ·{' '}
+                          @{h.username}: {h.prev_decision || '∅'} →{' '}
+                          {h.new_decision || '∅'}
+                          {h.new_reason ? ` (${h.new_reason})` : ''}
+                        </span>
+                        <span className="font-mono text-[10px] text-[var(--crivo-text-tertiary)]">
+                          v{h.target_version} · {h.created_at.slice(0, 19).replace('T', ' ')}
+                        </span>
+                      </div>
+                    ))
                   )}
                 </div>
               )}

@@ -239,6 +239,16 @@ export interface Dictionary {
   confConfirmUnblind: string;
   confReasonLabel: string;
   confAgreementLabel: string;
+  // Subtask 19: Annotations, Save status, History & Undo
+  wbSaveSaving: string;
+  wbSaveSaved: string;
+  wbSaveError: string;
+  wbRetry: string;
+  wbUndo: string;
+  wbUndoSuccess: string;
+  wbHistoryTitle: string;
+  wbHistoryEmpty: string;
+  wbExportHistoryCsv: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -468,6 +478,15 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     confConfirmUnblind: 'Confirmar desativação do Modo Cego?',
     confReasonLabel: 'Motivo',
     confAgreementLabel: 'Concordância',
+    wbSaveSaving: 'Salvando...',
+    wbSaveSaved: 'Salvo',
+    wbSaveError: 'Erro ao salvar',
+    wbRetry: 'Tentar novamente',
+    wbUndo: 'Desfazer último',
+    wbUndoSuccess: 'Última ação desfeita e registrada no histórico.',
+    wbHistoryTitle: 'Histórico de Decisões & Anotações',
+    wbHistoryEmpty: 'Nenhum evento registrado para este artigo.',
+    wbExportHistoryCsv: 'Exportar Histórico (.CSV)',
   },
   en: {
     appName: 'Crivo',
@@ -695,5 +714,14 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     confConfirmUnblind: 'Confirm turning Blind Mode OFF?',
     confReasonLabel: 'Reason',
     confAgreementLabel: 'Agreement',
+    wbSaveSaving: 'Saving...',
+    wbSaveSaved: 'Saved',
+    wbSaveError: 'Save failed',
+    wbRetry: 'Retry',
+    wbUndo: 'Undo last',
+    wbUndoSuccess: 'Last action undone and recorded in history.',
+    wbHistoryTitle: 'Decision & Annotation History',
+    wbHistoryEmpty: 'No history events recorded for this article yet.',
+    wbExportHistoryCsv: 'Export History (.CSV)',
   },
 };

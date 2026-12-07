@@ -12,6 +12,7 @@ from typing import Literal
 from crivo.db import Database, json_loads
 from crivo.dedup import row_to_article_record
 from crivo.models import (
+    ArticleAnnotationRecord,
     BatchFacetCount,
     BatchSourceType,
     ConflictItem,
@@ -26,6 +27,7 @@ from crivo.models import (
     ReviewerProgressFacet,
     ReviewProtocol,
     ScreeningDecisionRecord,
+    ScreeningHistoryEntry,
     ScreeningStage,
     WorkbenchFacets,
 )
@@ -113,7 +115,61 @@ def row_to_decision_record(row: sqlite3.Row) -> ScreeningDecisionRecord:
         notes=row["notes"] or "",
         evidence_quote=row["evidence_quote"] or "",
         evidence_page=row["evidence_page"],
+        version=int(row["version"]) if "version" in row.keys() and row["version"] is not None else 1,
         updated_at=row["updated_at"],
+    )
+
+
+def row_to_annotation_record(row: sqlite3.Row) -> ArticleAnnotationRecord:
+    """Convert a joined `article_user_annotations` + `users` row into `ArticleAnnotationRecord`."""
+    return ArticleAnnotationRecord(
+        id=str(row["id"]),
+        review_id=str(row["review_id"]),
+        article_id=str(row["article_id"]),
+        user_id=str(row["user_id"]),
+        username=str(row["username"]),
+        display_name=str(row["display_name"]),
+        stage=ScreeningStage(row["stage"]),
+        notes=row["notes"] or "",
+        labels=json_loads(row["labels"], default=[]),
+        criteria_checks=json_loads(row["criteria_checks"], default={}),
+        evidence_quote=row["evidence_quote"] or "",
+        evidence_page=row["evidence_page"],
+        version=int(row["version"]) if row["version"] is not None else 1,
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def row_to_history_entry(row: sqlite3.Row) -> ScreeningHistoryEntry:
+    """Convert a joined `screening_decision_history` + `users` row into `ScreeningHistoryEntry`."""
+    return ScreeningHistoryEntry(
+        id=str(row["id"]),
+        review_id=str(row["review_id"]),
+        article_id=str(row["article_id"]),
+        user_id=str(row["user_id"]),
+        username=str(row["username"]),
+        display_name=str(row["display_name"]),
+        stage=ScreeningStage(row["stage"]),
+        action_type=row["action_type"],
+        prev_decision=DecisionValue(row["prev_decision"]) if row["prev_decision"] else None,
+        new_decision=DecisionValue(row["new_decision"]) if row["new_decision"] else None,
+        prev_reason=row["prev_reason"],
+        new_reason=row["new_reason"],
+        prev_labels=json_loads(row["prev_labels"], default=[]),
+        new_labels=json_loads(row["new_labels"], default=[]),
+        prev_notes=row["prev_notes"] or "",
+        new_notes=row["new_notes"] or "",
+        prev_evidence_quote=row["prev_evidence_quote"] or "",
+        new_evidence_quote=row["new_evidence_quote"] or "",
+        prev_evidence_page=row["prev_evidence_page"],
+        new_evidence_page=row["new_evidence_page"],
+        actor_id=str(row["actor_id"]),
+        source=row["source"] or "web",
+        correlation_id=row["correlation_id"] or "",
+        target_version=int(row["target_version"]) if row["target_version"] is not None else 1,
+        undoes_history_id=row["undoes_history_id"],
+        created_at=str(row["created_at"]),
     )
 
 
@@ -348,11 +404,27 @@ def compute_workbench_facets(
                 """,
                 (review_id, screening_stage.value, caller_user_id),
             ).fetchall()
+            ann_rows = conn.execute(
+                """
+                SELECT article_id, user_id, labels
+                FROM article_user_annotations
+                WHERE review_id = ? AND stage = ? AND user_id = ?
+                """,
+                (review_id, screening_stage.value, caller_user_id),
+            ).fetchall()
         else:
             dec_rows = conn.execute(
                 """
                 SELECT article_id, user_id, decision, exclusion_reason, labels
                 FROM screening_decisions
+                WHERE review_id = ? AND stage = ?
+                """,
+                (review_id, screening_stage.value),
+            ).fetchall()
+            ann_rows = conn.execute(
+                """
+                SELECT article_id, user_id, labels
+                FROM article_user_annotations
                 WHERE review_id = ? AND stage = ?
                 """,
                 (review_id, screening_stage.value),
@@ -372,10 +444,19 @@ def compute_workbench_facets(
     active_ids = {str(r["id"]) for r in active_rows}
     total_active = len(active_rows)
 
-    # Index decisions on active articles
+    # Index decisions & independent annotations on active articles
     my_votes: dict[str, sqlite3.Row] = {}
     votes_by_user: dict[str, dict[str, str]] = {}
     votes_by_article: dict[str, list[sqlite3.Row]] = {}
+    ann_labels_by_article: dict[str, set[str]] = {}
+
+    for ar in ann_rows:
+        aid = str(ar["article_id"])
+        if aid not in active_ids:
+            continue
+        bucket = ann_labels_by_article.setdefault(aid, set())
+        for lb in json_loads(ar["labels"], default=[]):
+            bucket.add(str(lb))
 
     for dr in dec_rows:
         aid = str(dr["article_id"])
@@ -529,8 +610,9 @@ def compute_workbench_facets(
             if term_fold in haystack:
                 dim_term_counts[comp_key] += 1
 
-        # Labels & Exclusion reasons (strictly scoped to caller's votes when Blind ON)
+        # Labels & Exclusion reasons (strictly scoped to caller's votes/annotations when Blind ON)
         art_labels = set(json_loads(row["labels"], default=[]))
+        art_labels.update(ann_labels_by_article.get(aid, set()))
         for vr in votes_by_article.get(aid, []):
             for lb in json_loads(vr["labels"], default=[]):
                 art_labels.add(str(lb))

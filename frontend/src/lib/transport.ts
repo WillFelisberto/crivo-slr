@@ -4,6 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import type {
+  ArticleAnnotationRecord,
   ArticleExtractionsView,
   ArticleFullTextResponse,
   ArticleRecord,
@@ -36,10 +37,12 @@ import type {
   ReviewRole,
   ReviewSummary,
   ScreeningDecisionRecord,
+  ScreeningHistoryEntry,
   ScreeningStage,
   SearchBatchInfo,
   SnowballDirection,
   SnowballReport,
+  UndoActionResult,
   UserPublic,
   WorkbenchFacets,
   WorkbenchFilterParams,
@@ -705,11 +708,95 @@ class TransportClient {
     });
   }
 
-  public async getArticleView(articleId: string): Promise<ArticleScreeningView> {
+  public async getArticleView(
+    articleId: string,
+    stage?: ScreeningStage
+  ): Promise<ArticleScreeningView> {
     if (this.mode === 'mcp') {
       return this.mcpCall('app_get_article_view', { article_id: articleId });
     }
-    return this.http(`/api/articles/${articleId}`);
+    const qs = stage ? `?stage=${encodeURIComponent(stage)}` : '';
+    return this.http(`/api/articles/${articleId}${qs}`);
+  }
+
+  public async saveAnnotation(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage,
+    payload: {
+      notes?: string;
+      labels?: string[];
+      criteria_checks?: Record<string, string>;
+      evidence_quote?: string;
+      evidence_page?: number | null;
+      expected_version?: number;
+    }
+  ): Promise<ArticleAnnotationRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_save_annotation', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+        payload,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/annotation?stage=${encodeURIComponent(stage)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+
+  public async getScreeningHistory(
+    reviewId: string,
+    opts?: {
+      articleId?: string;
+      userId?: string;
+      stage?: ScreeningStage;
+      limit?: number;
+    }
+  ): Promise<ScreeningHistoryEntry[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_history', {
+        review_id: reviewId,
+        article_id: opts?.articleId ?? null,
+        stage: opts?.stage ?? null,
+        limit: opts?.limit ?? 100,
+      });
+    }
+    const qs = new URLSearchParams();
+    if (opts?.articleId) qs.set('article_id', opts.articleId);
+    if (opts?.userId) qs.set('user_id', opts.userId);
+    if (opts?.stage) qs.set('stage', opts.stage);
+    if (opts?.limit) qs.set('limit', String(opts.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return this.http(`/api/reviews/${reviewId}/history${suffix}`);
+  }
+
+  public async undoLastAction(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage,
+    expectedVersion?: number
+  ): Promise<UndoActionResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_undo_action', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+        expected_version: expectedVersion ?? null,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/undo`, {
+      method: 'POST',
+      body: JSON.stringify({
+        article_id: articleId,
+        stage,
+        expected_version: expectedVersion ?? null,
+      }),
+    });
   }
 
   public async submitDecisions(

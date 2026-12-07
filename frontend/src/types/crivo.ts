@@ -248,7 +248,65 @@ export interface ScreeningDecisionRecord {
   notes: string;
   evidence_quote: string;
   evidence_page: number | null;
+  version?: number;
   updated_at: string;
+}
+
+export interface ArticleAnnotationRecord {
+  id: string;
+  review_id: string;
+  article_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  stage: ScreeningStage;
+  notes: string;
+  labels: string[];
+  criteria_checks: Record<string, string>;
+  evidence_quote: string;
+  evidence_page: number | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScreeningHistoryEntry {
+  id: string;
+  review_id: string;
+  article_id: string;
+  user_id: string;
+  username: string;
+  display_name: string;
+  stage: ScreeningStage;
+  action_type: 'decision' | 'annotation' | 'undo';
+  prev_decision: DecisionValue | null;
+  new_decision: DecisionValue | null;
+  prev_reason: string | null;
+  new_reason: string | null;
+  prev_labels: string[];
+  new_labels: string[];
+  prev_notes: string;
+  new_notes: string;
+  prev_evidence_quote: string;
+  new_evidence_quote: string;
+  prev_evidence_page: number | null;
+  new_evidence_page: number | null;
+  actor_id: string;
+  source: 'web' | 'mcp' | 'ai';
+  correlation_id: string;
+  target_version: number;
+  undoes_history_id: string | null;
+  created_at: string;
+}
+
+export interface UndoActionResult {
+  undone_history_id: string;
+  new_history_id: string;
+  article_id: string;
+  stage: ScreeningStage;
+  restored_decision: DecisionValue | null;
+  restored_annotation: ArticleAnnotationRecord | null;
+  current_version: number;
 }
 
 export interface ArticleScreeningView {
@@ -256,8 +314,10 @@ export interface ArticleScreeningView {
   blind_mode: boolean;
   my_tiab_decision: ScreeningDecisionRecord | null;
   my_fulltext_decision: ScreeningDecisionRecord | null;
+  my_annotation?: ArticleAnnotationRecord | null;
   visible_labels: string[];
   peer_decisions: ScreeningDecisionRecord[];
+  peer_annotations?: ArticleAnnotationRecord[];
   has_conflict: boolean | null;
 }
 

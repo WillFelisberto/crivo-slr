@@ -125,8 +125,53 @@ CREATE TABLE IF NOT EXISTS screening_decisions (
     notes TEXT NOT NULL DEFAULT '',
     evidence_quote TEXT NOT NULL DEFAULT '',
     evidence_page INTEGER,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
     updated_at TEXT NOT NULL,
     UNIQUE (article_id, user_id, stage)
+);
+
+CREATE TABLE IF NOT EXISTS article_user_annotations (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+    notes TEXT NOT NULL DEFAULT '',
+    labels TEXT NOT NULL DEFAULT '[]',
+    criteria_checks TEXT NOT NULL DEFAULT '{}',
+    evidence_quote TEXT NOT NULL DEFAULT '',
+    evidence_page INTEGER,
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (article_id, user_id, stage)
+);
+
+CREATE TABLE IF NOT EXISTS screening_decision_history (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL CHECK (stage IN ('tiab', 'fulltext')),
+    action_type TEXT NOT NULL CHECK (action_type IN ('decision', 'annotation', 'undo')),
+    prev_decision TEXT,
+    new_decision TEXT,
+    prev_reason TEXT,
+    new_reason TEXT,
+    prev_labels TEXT NOT NULL DEFAULT '[]',
+    new_labels TEXT NOT NULL DEFAULT '[]',
+    prev_notes TEXT NOT NULL DEFAULT '',
+    new_notes TEXT NOT NULL DEFAULT '',
+    prev_evidence_quote TEXT NOT NULL DEFAULT '',
+    new_evidence_quote TEXT NOT NULL DEFAULT '',
+    prev_evidence_page INTEGER,
+    new_evidence_page INTEGER,
+    actor_id TEXT NOT NULL REFERENCES users(id),
+    source TEXT NOT NULL DEFAULT 'web' CHECK (source IN ('web', 'mcp', 'ai')),
+    correlation_id TEXT NOT NULL DEFAULT '',
+    target_version INTEGER NOT NULL DEFAULT 1,
+    undoes_history_id TEXT REFERENCES screening_decision_history(id),
+    created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS article_pdfs (
@@ -261,6 +306,9 @@ CREATE TABLE IF NOT EXISTS duplicate_resolution_history (
 
 CREATE INDEX IF NOT EXISTS idx_dup_history_review ON duplicate_resolution_history(review_id);
 CREATE INDEX IF NOT EXISTS idx_dup_history_discarded ON duplicate_resolution_history(discarded_id);
+CREATE INDEX IF NOT EXISTS idx_annotations_review_article_user ON article_user_annotations(review_id, article_id, user_id, stage);
+CREATE INDEX IF NOT EXISTS idx_decision_history_review_article ON screening_decision_history(review_id, article_id, stage, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_decision_history_user ON screening_decision_history(review_id, user_id, created_at DESC);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -271,6 +319,8 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "search_batches",
         "articles",
         "screening_decisions",
+        "article_user_annotations",
+        "screening_decision_history",
         "article_pdfs",
         "extraction_schemas",
         "extractions",
@@ -353,6 +403,7 @@ class Database:
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
                 ("articles", "fulltext_status", "TEXT NOT NULL DEFAULT 'not_sought' CHECK (fulltext_status IN ('not_sought', 'sought', 'retrieved', 'not_retrieved', 'assessed', 'excluded', 'included'))"),
                 ("articles", "duplicate_group_id", "TEXT"),
+                ("screening_decisions", "version", "INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)"),
             ]
             for table_name, col_name, col_def in migrations:
                 cols = {
@@ -361,6 +412,55 @@ class Database:
                 }
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
+            # Idempotent backfill from screening_decisions -> article_user_annotations
+            dec_rows = conn.execute(
+                """
+                SELECT sd.review_id, sd.article_id, sd.user_id, sd.stage,
+                       sd.notes, sd.labels, sd.criteria_checks,
+                       sd.evidence_quote, sd.evidence_page,
+                       COALESCE(sd.version, 1) AS version, sd.updated_at
+                FROM screening_decisions sd
+                WHERE (
+                    trim(sd.notes) != ''
+                    OR sd.labels != '[]'
+                    OR trim(sd.evidence_quote) != ''
+                    OR sd.evidence_page IS NOT NULL
+                    OR sd.criteria_checks != '{}'
+                )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM article_user_annotations aua
+                    WHERE aua.article_id = sd.article_id
+                      AND aua.user_id = sd.user_id
+                      AND aua.stage = sd.stage
+                )
+                """
+            ).fetchall()
+            for r in dec_rows:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO article_user_annotations (
+                        id, review_id, article_id, user_id, stage,
+                        notes, labels, criteria_checks, evidence_quote, evidence_page,
+                        version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id(),
+                        r["review_id"],
+                        r["article_id"],
+                        r["user_id"],
+                        r["stage"],
+                        r["notes"],
+                        r["labels"],
+                        r["criteria_checks"],
+                        r["evidence_quote"],
+                        r["evidence_page"],
+                        r["version"],
+                        r["updated_at"],
+                        r["updated_at"],
+                    ),
+                )
 
     def get_pragmas(self) -> dict[str, Any]:
         """Inspect active SQLite connection pragmas (used in health checks and tests)."""

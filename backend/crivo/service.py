@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from pathlib import Path
 import random
 import sqlite3
@@ -15,9 +17,17 @@ from crivo.analytics import (
     build_prisma_s_appendix,
     compute_workbench_facets,
     find_stage_conflicts,
+    row_to_annotation_record,
     row_to_decision_record,
+    row_to_history_entry,
 )
-from crivo.auth import AuthService, NotFoundError, PermissionDeniedError, ValidationError
+from crivo.auth import (
+    AuthService,
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    ValidationError,
+)
 from crivo.backup import (
     export_review_backup_json,
     export_review_backup_zip,
@@ -39,6 +49,8 @@ from crivo.dedup import (
 )
 from crivo.models import (
     DEFAULT_EXCLUSION_REASONS,
+    ArticleAnnotationInput,
+    ArticleAnnotationRecord,
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
@@ -87,11 +99,13 @@ from crivo.models import (
     ReviewSummary,
     ScreeningDecisionInput,
     ScreeningDecisionRecord,
+    ScreeningHistoryEntry,
     ScreeningQueueResponse,
     ScreeningStage,
     SearchBatchInfo,
     SnowballDirection,
     SnowballReport,
+    UndoActionResult,
     WorkbenchFacets,
     WorkbenchFilterParams,
     ConflictResolutionMethod,
@@ -1724,6 +1738,8 @@ class CrivoService:
         *,
         stage: ScreeningStage = ScreeningStage.TIAB,
         decisions: list[ScreeningDecisionInput | dict[str, Any]],
+        source: Literal["web", "mcp", "ai"] = "web",
+        correlation_id: str = "",
     ) -> list[ScreeningDecisionRecord]:
         """
         Record or update one or more screening decisions (`tiab` or `fulltext`) for `caller_user_id`.
@@ -1803,7 +1819,18 @@ class CrivoService:
 
                 existing = conn.execute(
                     """
-                    SELECT id FROM screening_decisions
+                    SELECT id, decision, exclusion_reason, criteria_checks, labels, notes,
+                           evidence_quote, evidence_page, COALESCE(version, 1) AS version
+                    FROM screening_decisions
+                    WHERE article_id = ? AND user_id = ? AND stage = ?
+                    """,
+                    (item.article_id, caller_user_id, stage.value),
+                ).fetchone()
+                existing_ann = conn.execute(
+                    """
+                    SELECT id, notes, labels, criteria_checks, evidence_quote,
+                           evidence_page, COALESCE(version, 1) AS version
+                    FROM article_user_annotations
                     WHERE article_id = ? AND user_id = ? AND stage = ?
                     """,
                     (item.article_id, caller_user_id, stage.value),
@@ -1812,13 +1839,79 @@ class CrivoService:
                 dec_id = str(existing["id"]) if existing else new_id()
                 saved_ids.append(dec_id)
 
+                prev_decision = str(existing["decision"]) if existing else None
+                prev_reason = existing["exclusion_reason"] if existing else None
+                prev_labels = json_loads(
+                    existing_ann["labels"] if existing_ann else (existing["labels"] if existing else "[]"),
+                    default=[],
+                )
+                prev_notes = (
+                    str(existing_ann["notes"])
+                    if existing_ann
+                    else (str(existing["notes"]) if existing else "")
+                )
+                prev_quote = (
+                    str(existing_ann["evidence_quote"])
+                    if existing_ann
+                    else (str(existing["evidence_quote"]) if existing else "")
+                )
+                prev_page = (
+                    existing_ann["evidence_page"]
+                    if existing_ann
+                    else (existing["evidence_page"] if existing else None)
+                )
+                prev_checks = json_loads(
+                    existing_ann["criteria_checks"]
+                    if existing_ann
+                    else (existing["criteria_checks"] if existing else "{}"),
+                    default={},
+                )
+
+                # Preserve existing annotations/evidence when changing decision without explicitly overriding
+                eff_checks = (
+                    item.criteria_checks
+                    if ("criteria_checks" in item.model_fields_set and item.criteria_checks) or not prev_checks
+                    else prev_checks
+                )
+                eff_labels = (
+                    item.labels
+                    if "labels" in item.model_fields_set
+                    else prev_labels
+                )
+                eff_notes = (
+                    item.notes
+                    if ("notes" in item.model_fields_set and item.notes != "") or not prev_notes
+                    else prev_notes
+                )
+                eff_quote = (
+                    item.evidence_quote
+                    if ("evidence_quote" in item.model_fields_set and item.evidence_quote != "") or not prev_quote
+                    else prev_quote
+                )
+                eff_page = (
+                    item.evidence_page
+                    if "evidence_page" in item.model_fields_set and item.evidence_page is not None
+                    else prev_page
+                )
+                eff_reason = (
+                    item.exclusion_reason
+                    if item.decision == DecisionValue.EXCLUDE
+                    else None
+                )
+
+                prev_ver = max(
+                    int(existing["version"]) if existing else 0,
+                    int(existing_ann["version"]) if existing_ann else 0,
+                )
+                next_ver = prev_ver + 1
+
                 conn.execute(
                     """
                     INSERT INTO screening_decisions (
                         id, article_id, review_id, user_id, stage, decision,
                         exclusion_reason, criteria_checks, labels, notes,
-                        evidence_quote, evidence_page, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        evidence_quote, evidence_page, version, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
                         decision = excluded.decision,
                         exclusion_reason = excluded.exclusion_reason,
@@ -1827,6 +1920,7 @@ class CrivoService:
                         notes = excluded.notes,
                         evidence_quote = excluded.evidence_quote,
                         evidence_page = excluded.evidence_page,
+                        version = excluded.version,
                         updated_at = excluded.updated_at
                     """,
                     (
@@ -1836,18 +1930,99 @@ class CrivoService:
                         caller_user_id,
                         stage.value,
                         item.decision.value,
-                        item.exclusion_reason if item.decision == DecisionValue.EXCLUDE else None,
-                        json_dumps(item.criteria_checks),
-                        json_dumps(item.labels),
-                        item.notes,
-                        item.evidence_quote,
-                        item.evidence_page,
+                        eff_reason,
+                        json_dumps(eff_checks),
+                        json_dumps(eff_labels),
+                        eff_notes,
+                        eff_quote,
+                        eff_page,
+                        next_ver,
                         now,
                     ),
                 )
-                if item.labels:
+
+                has_ann_payload = bool(
+                    eff_notes
+                    or eff_labels
+                    or eff_quote
+                    or eff_page is not None
+                    or eff_checks
+                )
+                if existing_ann is not None or has_ann_payload:
+                    ann_id = str(existing_ann["id"]) if existing_ann else new_id()
+                    conn.execute(
+                        """
+                        INSERT INTO article_user_annotations (
+                            id, review_id, article_id, user_id, stage,
+                            notes, labels, criteria_checks, evidence_quote,
+                            evidence_page, version, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
+                            notes = excluded.notes,
+                            labels = excluded.labels,
+                            criteria_checks = excluded.criteria_checks,
+                            evidence_quote = excluded.evidence_quote,
+                            evidence_page = excluded.evidence_page,
+                            version = excluded.version,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            ann_id,
+                            review_id,
+                            item.article_id,
+                            caller_user_id,
+                            stage.value,
+                            eff_notes,
+                            json_dumps(eff_labels),
+                            json_dumps(eff_checks),
+                            eff_quote,
+                            eff_page,
+                            next_ver,
+                            now,
+                            now,
+                        ),
+                    )
+
+                conn.execute(
+                    """
+                    INSERT INTO screening_decision_history (
+                        id, review_id, article_id, user_id, stage, action_type,
+                        prev_decision, new_decision, prev_reason, new_reason,
+                        prev_labels, new_labels, prev_notes, new_notes,
+                        prev_evidence_quote, new_evidence_quote,
+                        prev_evidence_page, new_evidence_page,
+                        actor_id, source, correlation_id, target_version, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'decision', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id(),
+                        review_id,
+                        item.article_id,
+                        caller_user_id,
+                        stage.value,
+                        prev_decision,
+                        item.decision.value,
+                        prev_reason,
+                        eff_reason,
+                        json_dumps(prev_labels),
+                        json_dumps(eff_labels),
+                        prev_notes,
+                        eff_notes,
+                        prev_quote,
+                        eff_quote,
+                        prev_page,
+                        eff_page,
+                        caller_user_id,
+                        source,
+                        correlation_id,
+                        next_ver,
+                        now,
+                    ),
+                )
+
+                if eff_labels:
                     new_catalog_labels = deduplicate_clean_strings(
-                        [*new_catalog_labels, *item.labels]
+                        [*new_catalog_labels, *eff_labels]
                     )
 
             if new_catalog_labels != catalog_labels:
@@ -1906,6 +2081,655 @@ class CrivoService:
 
         by_id = {str(r["id"]): row_to_decision_record(r) for r in out_rows}
         return [by_id[sid] for sid in saved_ids]
+
+    def save_article_annotation(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        annotation: ArticleAnnotationInput | dict[str, Any],
+        source: Literal["web", "mcp", "ai"] = "web",
+        correlation_id: str = "",
+    ) -> ArticleAnnotationRecord:
+        """Persist independent per-user notes, labels, criteria checks, or evidence quotes without requiring a vote."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        req = (
+            annotation
+            if isinstance(annotation, ArticleAnnotationInput)
+            else ArticleAnnotationInput.model_validate(annotation)
+        )
+        if req.evidence_quote and req.evidence_page is None:
+            loc = locate_quote_for_article(self.db, article_id, req.evidence_quote)
+            if loc.found and loc.page is not None:
+                req = req.model_copy(update={"evidence_page": loc.page})
+
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            art_row = conn.execute(
+                "SELECT id, dedup_status FROM articles WHERE id = ? AND review_id = ?",
+                (article_id, review_id),
+            ).fetchone()
+            if art_row is None:
+                raise NotFoundError(
+                    f"Article '{article_id}' not found in review '{review_id}'."
+                )
+
+            rev_row = conn.execute(
+                "SELECT labels_catalog FROM reviews WHERE id = ?",
+                (review_id,),
+            ).fetchone()
+            assert rev_row is not None
+            catalog_labels: list[str] = json_loads(rev_row["labels_catalog"], default=[])
+
+            existing_ann = conn.execute(
+                """
+                SELECT * FROM article_user_annotations
+                WHERE article_id = ? AND user_id = ? AND stage = ?
+                """,
+                (article_id, caller_user_id, stage.value),
+            ).fetchone()
+            existing_dec = conn.execute(
+                """
+                SELECT id, decision, exclusion_reason, notes, labels, criteria_checks,
+                       evidence_quote, evidence_page, COALESCE(version, 1) AS version
+                FROM screening_decisions
+                WHERE article_id = ? AND user_id = ? AND stage = ?
+                """,
+                (article_id, caller_user_id, stage.value),
+            ).fetchone()
+
+            current_version = max(
+                int(existing_ann["version"]) if existing_ann else 0,
+                int(existing_dec["version"]) if existing_dec else 0,
+            )
+            if req.expected_version is not None and current_version != req.expected_version:
+                raise ConflictError(
+                    f"Concurrent modification detected on annotation (expected version {req.expected_version}, found {current_version})."
+                )
+
+            prev_notes = (
+                str(existing_ann["notes"])
+                if existing_ann
+                else (str(existing_dec["notes"]) if existing_dec else "")
+            )
+            prev_labels: list[str] = json_loads(
+                existing_ann["labels"]
+                if existing_ann
+                else (existing_dec["labels"] if existing_dec else "[]"),
+                default=[],
+            )
+            prev_checks: dict[str, Any] = json_loads(
+                existing_ann["criteria_checks"]
+                if existing_ann
+                else (existing_dec["criteria_checks"] if existing_dec else "{}"),
+                default={},
+            )
+            prev_quote = (
+                str(existing_ann["evidence_quote"])
+                if existing_ann
+                else (str(existing_dec["evidence_quote"]) if existing_dec else "")
+            )
+            prev_page = (
+                existing_ann["evidence_page"]
+                if existing_ann
+                else (existing_dec["evidence_page"] if existing_dec else None)
+            )
+
+            new_notes = req.notes if req.notes is not None else prev_notes
+            new_labels = req.labels if req.labels is not None else prev_labels
+            new_checks = req.criteria_checks if req.criteria_checks is not None else prev_checks
+            new_quote = req.evidence_quote if req.evidence_quote is not None else prev_quote
+            new_page = req.evidence_page if "evidence_page" in req.model_fields_set else prev_page
+
+            next_ver = current_version + 1
+            ann_id = str(existing_ann["id"]) if existing_ann else new_id()
+            created_at = str(existing_ann["created_at"]) if existing_ann else now
+
+            conn.execute(
+                """
+                INSERT INTO article_user_annotations (
+                    id, review_id, article_id, user_id, stage,
+                    notes, labels, criteria_checks, evidence_quote,
+                    evidence_page, version, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
+                    notes = excluded.notes,
+                    labels = excluded.labels,
+                    criteria_checks = excluded.criteria_checks,
+                    evidence_quote = excluded.evidence_quote,
+                    evidence_page = excluded.evidence_page,
+                    version = excluded.version,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    ann_id,
+                    review_id,
+                    article_id,
+                    caller_user_id,
+                    stage.value,
+                    new_notes,
+                    json_dumps(new_labels),
+                    json_dumps(new_checks),
+                    new_quote,
+                    new_page,
+                    next_ver,
+                    created_at,
+                    now,
+                ),
+            )
+
+            if existing_dec is not None:
+                conn.execute(
+                    """
+                    UPDATE screening_decisions
+                    SET notes = ?, labels = ?, criteria_checks = ?,
+                        evidence_quote = ?, evidence_page = ?, version = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        new_notes,
+                        json_dumps(new_labels),
+                        json_dumps({k: str(v) for k, v in new_checks.items()}),
+                        new_quote,
+                        new_page,
+                        next_ver,
+                        now,
+                        existing_dec["id"],
+                    ),
+                )
+
+            if new_labels:
+                merged_catalog = deduplicate_clean_strings([*catalog_labels, *new_labels])
+                if merged_catalog != catalog_labels:
+                    conn.execute(
+                        "UPDATE reviews SET labels_catalog = ?, updated_at = ? WHERE id = ?",
+                        (json_dumps(merged_catalog), now, review_id),
+                    )
+
+            dec_val = str(existing_dec["decision"]) if existing_dec else None
+            reason_val = existing_dec["exclusion_reason"] if existing_dec else None
+            conn.execute(
+                """
+                INSERT INTO screening_decision_history (
+                    id, review_id, article_id, user_id, stage, action_type,
+                    prev_decision, new_decision, prev_reason, new_reason,
+                    prev_labels, new_labels, prev_notes, new_notes,
+                    prev_evidence_quote, new_evidence_quote,
+                    prev_evidence_page, new_evidence_page,
+                    actor_id, source, correlation_id, target_version, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'annotation', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_id(),
+                    review_id,
+                    article_id,
+                    caller_user_id,
+                    stage.value,
+                    dec_val,
+                    dec_val,
+                    reason_val,
+                    reason_val,
+                    json_dumps(prev_labels),
+                    json_dumps(new_labels),
+                    prev_notes,
+                    new_notes,
+                    prev_quote,
+                    new_quote,
+                    prev_page,
+                    new_page,
+                    caller_user_id,
+                    source,
+                    correlation_id,
+                    next_ver,
+                    now,
+                ),
+            )
+
+            self.db.record_audit(
+                conn,
+                action="annotation.saved",
+                target_type="article",
+                target_id=article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "labels_count": len(new_labels),
+                    "has_notes": bool(new_notes),
+                    "version": next_ver,
+                },
+            )
+
+            out_row = conn.execute(
+                """
+                SELECT aua.*, u.username, u.display_name
+                FROM article_user_annotations aua
+                JOIN users u ON u.id = aua.user_id
+                WHERE aua.id = ?
+                """,
+                (ann_id,),
+            ).fetchone()
+            assert out_row is not None
+            return row_to_annotation_record(out_row)
+
+    def get_screening_history(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str | None = None,
+        target_user_id: str | None = None,
+        stage: ScreeningStage | None = None,
+        limit: int = 100,
+    ) -> list[ScreeningHistoryEntry]:
+        """Return append-only decision & annotation history respecting True Blind Mode."""
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode and target_user_id and target_user_id != caller_user_id:
+            raise PermissionDeniedError(
+                "Cannot inspect another reviewer's history while Blind Mode is ON.",
+                code="blind_mode_active",
+            )
+
+        clauses = ["h.review_id = ?"]
+        params: list[Any] = [review_id]
+        if article_id:
+            clauses.append("h.article_id = ?")
+            params.append(article_id)
+        if review.blind_mode:
+            clauses.append("h.user_id = ?")
+            params.append(caller_user_id)
+        elif target_user_id:
+            clauses.append("h.user_id = ?")
+            params.append(target_user_id)
+        if stage is not None:
+            clauses.append("h.stage = ?")
+            params.append(stage.value)
+
+        safe_limit = max(1, min(limit, 500))
+        params.append(safe_limit)
+        where_sql = " AND ".join(clauses)
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT h.*, u.username, u.display_name
+                FROM screening_decision_history h
+                JOIN users u ON u.id = h.user_id
+                WHERE {where_sql}
+                ORDER BY h.created_at DESC, h.rowid DESC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        return [row_to_history_entry(r) for r in rows]
+
+    def export_screening_history_csv(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str | None = None,
+        target_user_id: str | None = None,
+        stage: ScreeningStage | None = None,
+        limit: int = 500,
+    ) -> str:
+        """Export screening decision/annotation history to CSV while respecting True Blind Mode."""
+        entries = self.get_screening_history(
+            review_id,
+            caller_user_id,
+            article_id=article_id,
+            target_user_id=target_user_id,
+            stage=stage,
+            limit=limit,
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "created_at",
+                "article_id",
+                "username",
+                "stage",
+                "action_type",
+                "prev_decision",
+                "new_decision",
+                "prev_reason",
+                "new_reason",
+                "prev_labels",
+                "new_labels",
+                "prev_notes",
+                "new_notes",
+                "source",
+                "target_version",
+                "undoes_history_id",
+            ]
+        )
+        for e in entries:
+            writer.writerow(
+                [
+                    e.id,
+                    e.created_at,
+                    e.article_id,
+                    e.username,
+                    e.stage.value,
+                    e.action_type,
+                    e.prev_decision.value if e.prev_decision else "",
+                    e.new_decision.value if e.new_decision else "",
+                    e.prev_reason or "",
+                    e.new_reason or "",
+                    "|".join(e.prev_labels),
+                    "|".join(e.new_labels),
+                    e.prev_notes,
+                    e.new_notes,
+                    e.source,
+                    e.target_version,
+                    e.undoes_history_id or "",
+                ]
+            )
+        return buf.getvalue()
+
+    def undo_last_action(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+        *,
+        stage: ScreeningStage = ScreeningStage.TIAB,
+        expected_version: int | None = None,
+        source: Literal["web", "mcp", "ai"] = "web",
+        correlation_id: str = "",
+    ) -> UndoActionResult:
+        """Auditably revert the caller's latest un-undone decision or annotation on an article/stage."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            art_row = conn.execute(
+                "SELECT id, stage FROM articles WHERE id = ? AND review_id = ?",
+                (article_id, review_id),
+            ).fetchone()
+            if art_row is None:
+                raise NotFoundError(
+                    f"Article '{article_id}' not found in review '{review_id}'."
+                )
+
+            rev_row = conn.execute(
+                "SELECT blind_mode FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert rev_row is not None
+            is_blind = bool(rev_row["blind_mode"])
+
+            target_row = conn.execute(
+                """
+                SELECT h.*, h.rowid AS hist_rowid, u.username, u.display_name
+                FROM screening_decision_history h
+                JOIN users u ON u.id = h.user_id
+                WHERE h.review_id = ?
+                  AND h.article_id = ?
+                  AND h.user_id = ?
+                  AND h.stage = ?
+                  AND h.action_type IN ('decision', 'annotation')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM screening_decision_history u_ev
+                      WHERE u_ev.undoes_history_id = h.id
+                  )
+                ORDER BY h.rowid DESC
+                LIMIT 1
+                """,
+                (review_id, article_id, caller_user_id, stage.value),
+            ).fetchone()
+            if target_row is None:
+                raise NotFoundError(
+                    f"No revertible action found for article '{article_id}' in stage '{stage.value}'."
+                )
+
+            dec_row = conn.execute(
+                """
+                SELECT id, COALESCE(version, 1) AS version
+                FROM screening_decisions
+                WHERE article_id = ? AND user_id = ? AND stage = ?
+                """,
+                (article_id, caller_user_id, stage.value),
+            ).fetchone()
+            ann_row = conn.execute(
+                """
+                SELECT id, criteria_checks, created_at, COALESCE(version, 1) AS version
+                FROM article_user_annotations
+                WHERE article_id = ? AND user_id = ? AND stage = ?
+                """,
+                (article_id, caller_user_id, stage.value),
+            ).fetchone()
+
+            current_version = max(
+                int(dec_row["version"]) if dec_row else 0,
+                int(ann_row["version"]) if ann_row else 0,
+                int(target_row["target_version"]),
+            )
+            if expected_version is not None and expected_version != current_version:
+                raise ConflictError(
+                    f"Concurrent modification detected before undo (expected version {expected_version}, found {current_version})."
+                )
+
+            next_ver = current_version + 1
+            prev_decision = target_row["prev_decision"]
+            prev_reason = target_row["prev_reason"]
+            prev_labels = json_loads(target_row["prev_labels"], default=[])
+            prev_notes = target_row["prev_notes"] or ""
+            prev_quote = target_row["prev_evidence_quote"] or ""
+            prev_page = target_row["prev_evidence_page"]
+
+            if target_row["action_type"] == "decision":
+                if prev_decision is None:
+                    conn.execute(
+                        "DELETE FROM screening_decisions WHERE article_id = ? AND user_id = ? AND stage = ?",
+                        (article_id, caller_user_id, stage.value),
+                    )
+                else:
+                    dec_id = str(dec_row["id"]) if dec_row else new_id()
+                    checks_json = (
+                        ann_row["criteria_checks"] if ann_row else "{}"
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO screening_decisions (
+                            id, article_id, review_id, user_id, stage, decision,
+                            exclusion_reason, criteria_checks, labels, notes,
+                            evidence_quote, evidence_page, version, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
+                            decision = excluded.decision,
+                            exclusion_reason = excluded.exclusion_reason,
+                            labels = excluded.labels,
+                            notes = excluded.notes,
+                            evidence_quote = excluded.evidence_quote,
+                            evidence_page = excluded.evidence_page,
+                            version = excluded.version,
+                            updated_at = excluded.updated_at
+                        """,
+                        (
+                            dec_id,
+                            article_id,
+                            review_id,
+                            caller_user_id,
+                            stage.value,
+                            prev_decision,
+                            prev_reason,
+                            checks_json,
+                            json_dumps(prev_labels),
+                            prev_notes,
+                            prev_quote,
+                            prev_page,
+                            next_ver,
+                            now,
+                        ),
+                    )
+
+                if stage == ScreeningStage.TIAB:
+                    conn.execute(
+                        """
+                        UPDATE articles
+                        SET consensus_tiab = 'undecided',
+                            consensus_exclusion_reason = NULL,
+                            stage = CASE WHEN stage = 'excluded' THEN 'screening' ELSE stage END
+                        WHERE id = ?
+                        """,
+                        (article_id,),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        UPDATE articles
+                        SET consensus_fulltext = 'undecided',
+                            consensus_exclusion_reason = NULL,
+                            stage = CASE WHEN stage IN ('included', 'excluded') THEN 'fulltext' ELSE stage END
+                        WHERE id = ?
+                        """,
+                        (article_id,),
+                    )
+                if not is_blind:
+                    self._recalculate_consensus_in_tx(conn, review_id)
+
+            # Restore annotation state symmetrically
+            has_prev_ann = bool(
+                prev_notes or prev_labels or prev_quote or prev_page is not None
+            )
+            restored_ann_id: str | None = None
+            if ann_row is not None or has_prev_ann:
+                restored_ann_id = str(ann_row["id"]) if ann_row else new_id()
+                ann_created_at = str(ann_row["created_at"]) if ann_row else now
+                conn.execute(
+                    """
+                    INSERT INTO article_user_annotations (
+                        id, review_id, article_id, user_id, stage,
+                        notes, labels, criteria_checks, evidence_quote,
+                        evidence_page, version, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(article_id, user_id, stage) DO UPDATE SET
+                        notes = excluded.notes,
+                        labels = excluded.labels,
+                        evidence_quote = excluded.evidence_quote,
+                        evidence_page = excluded.evidence_page,
+                        version = excluded.version,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        restored_ann_id,
+                        review_id,
+                        article_id,
+                        caller_user_id,
+                        stage.value,
+                        prev_notes,
+                        json_dumps(prev_labels),
+                        ann_row["criteria_checks"] if ann_row else "{}",
+                        prev_quote,
+                        prev_page,
+                        next_ver,
+                        ann_created_at,
+                        now,
+                    ),
+                )
+                if target_row["action_type"] == "annotation" and dec_row is not None:
+                    conn.execute(
+                        """
+                        UPDATE screening_decisions
+                        SET notes = ?, labels = ?, evidence_quote = ?,
+                            evidence_page = ?, version = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            prev_notes,
+                            json_dumps(prev_labels),
+                            prev_quote,
+                            prev_page,
+                            next_ver,
+                            now,
+                            dec_row["id"],
+                        ),
+                    )
+
+            undo_hist_id = new_id()
+            conn.execute(
+                """
+                INSERT INTO screening_decision_history (
+                    id, review_id, article_id, user_id, stage, action_type,
+                    prev_decision, new_decision, prev_reason, new_reason,
+                    prev_labels, new_labels, prev_notes, new_notes,
+                    prev_evidence_quote, new_evidence_quote,
+                    prev_evidence_page, new_evidence_page,
+                    actor_id, source, correlation_id, target_version, undoes_history_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'undo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    undo_hist_id,
+                    review_id,
+                    article_id,
+                    caller_user_id,
+                    stage.value,
+                    target_row["new_decision"],
+                    prev_decision,
+                    target_row["new_reason"],
+                    prev_reason,
+                    target_row["new_labels"],
+                    json_dumps(prev_labels),
+                    target_row["new_notes"],
+                    prev_notes,
+                    target_row["new_evidence_quote"],
+                    prev_quote,
+                    target_row["new_evidence_page"],
+                    prev_page,
+                    caller_user_id,
+                    source,
+                    correlation_id,
+                    next_ver,
+                    target_row["id"],
+                    now,
+                ),
+            )
+
+            self.db.record_audit(
+                conn,
+                action="decision.undone",
+                target_type="article",
+                target_id=article_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "stage": stage.value,
+                    "undone_history_id": str(target_row["id"]),
+                    "undone_action_type": str(target_row["action_type"]),
+                    "new_history_id": undo_hist_id,
+                    "version": next_ver,
+                },
+            )
+
+            restored_ann: ArticleAnnotationRecord | None = None
+            if restored_ann_id is not None:
+                ann_out = conn.execute(
+                    """
+                    SELECT aua.*, u.username, u.display_name
+                    FROM article_user_annotations aua
+                    JOIN users u ON u.id = aua.user_id
+                    WHERE aua.id = ?
+                    """,
+                    (restored_ann_id,),
+                ).fetchone()
+                if ann_out is not None:
+                    restored_ann = row_to_annotation_record(ann_out)
+
+            return UndoActionResult(
+                undone_history_id=str(target_row["id"]),
+                new_history_id=undo_hist_id,
+                article_id=article_id,
+                stage=stage,
+                restored_decision=DecisionValue(prev_decision) if prev_decision else None,
+                restored_annotation=restored_ann,
+                current_version=next_ver,
+            )
 
     def enroll_articles_in_stage(
         self,
@@ -2282,7 +3106,11 @@ class CrivoService:
         )
 
     def get_article_screening_view(
-        self, article_id: str, caller_user_id: str
+        self,
+        article_id: str,
+        caller_user_id: str,
+        *,
+        stage: ScreeningStage | None = None,
     ) -> ArticleScreeningView:
         """
         Return full Workbench reader view for a single article.
@@ -2317,6 +3145,16 @@ class CrivoService:
                     """,
                     (article_id, caller_user_id),
                 ).fetchall()
+                ann_rows = conn.execute(
+                    """
+                    SELECT aua.*, u.username, u.display_name
+                    FROM article_user_annotations aua
+                    JOIN users u ON u.id = aua.user_id
+                    WHERE aua.article_id = ? AND aua.user_id = ?
+                    ORDER BY aua.updated_at ASC
+                    """,
+                    (article_id, caller_user_id),
+                ).fetchall()
             else:
                 dec_rows = conn.execute(
                     """
@@ -2328,8 +3166,46 @@ class CrivoService:
                     """,
                     (article_id,),
                 ).fetchall()
+                ann_rows = conn.execute(
+                    """
+                    SELECT aua.*, u.username, u.display_name
+                    FROM article_user_annotations aua
+                    JOIN users u ON u.id = aua.user_id
+                    WHERE aua.article_id = ?
+                    ORDER BY aua.updated_at ASC
+                    """,
+                    (article_id,),
+                ).fetchall()
 
         all_decisions = [row_to_decision_record(r) for r in dec_rows]
+        all_annotations = [row_to_annotation_record(r) for r in ann_rows]
+        target_stage = stage or (
+            ScreeningStage.FULLTEXT
+            if str(art_row["stage"]) == ArticleStage.FULLTEXT.value
+            else ScreeningStage.TIAB
+        )
+        my_annotation = next(
+            (
+                a
+                for a in all_annotations
+                if a.user_id == caller_user_id and a.stage == target_stage
+            ),
+            None,
+        )
+        if my_annotation is None and stage is None:
+            my_annotation = next(
+                (a for a in all_annotations if a.user_id == caller_user_id),
+                None,
+            )
+        peer_annotations = (
+            []
+            if is_blind
+            else [
+                a
+                for a in all_annotations
+                if a.user_id != caller_user_id and a.stage == target_stage
+            ]
+        )
         my_tiab = next(
             (
                 d
@@ -2358,6 +3234,9 @@ class CrivoService:
         visible_labels = list(safe_article.labels)
         for d in all_decisions:
             visible_labels.extend(d.labels)
+        for a in all_annotations:
+            if a.stage == target_stage:
+                visible_labels.extend(a.labels)
         visible_labels = deduplicate_clean_strings(visible_labels)
 
         has_conflict: bool | None = None
@@ -2383,8 +3262,10 @@ class CrivoService:
             blind_mode=is_blind,
             my_tiab_decision=my_tiab,
             my_fulltext_decision=my_ft,
+            my_annotation=my_annotation,
             visible_labels=visible_labels,
             peer_decisions=peers,
+            peer_annotations=peer_annotations,
             has_conflict=has_conflict,
         )
 
@@ -2620,10 +3501,16 @@ class CrivoService:
                                   AND lsd.user_id = ?
                                   AND lsd.labels LIKE ?
                             )
+                            OR EXISTS (
+                                SELECT 1 FROM article_user_annotations aua
+                                WHERE aua.article_id = a.id
+                                  AND aua.user_id = ?
+                                  AND aua.labels LIKE ?
+                            )
                         )
                         """
                     )
-                    params.extend([label_q, caller_user_id, label_q])
+                    params.extend([label_q, caller_user_id, label_q, caller_user_id, label_q])
                 else:
                     clauses.append(
                         """
@@ -2633,10 +3520,14 @@ class CrivoService:
                                 SELECT 1 FROM screening_decisions lsd
                                 WHERE lsd.article_id = a.id AND lsd.labels LIKE ?
                             )
+                            OR EXISTS (
+                                SELECT 1 FROM article_user_annotations aua
+                                WHERE aua.article_id = a.id AND aua.labels LIKE ?
+                            )
                         )
                         """
                     )
-                    params.extend([label_q, label_q])
+                    params.extend([label_q, label_q, label_q])
 
             order_map = {
                 "rating_desc": "a.ai_rating DESC NULLS LAST, a.created_at ASC",
@@ -2662,7 +3553,9 @@ class CrivoService:
             ).fetchall()
 
         return [
-            self.get_article_screening_view(str(r["id"]), caller_user_id)
+            self.get_article_screening_view(
+                str(r["id"]), caller_user_id, stage=f.screening_stage
+            )
             for r in art_rows
         ]
 
@@ -2732,7 +3625,9 @@ class CrivoService:
 
             # Build views. Use get_article_screening_view which is Blind-safe.
         items = [
-            self.get_article_screening_view(aid, caller_user_id)
+            self.get_article_screening_view(
+                aid, caller_user_id, stage=f.screening_stage
+            )
             for aid in page_ids
         ]
         has_more = (offset + limit) < total_count
@@ -2852,11 +3747,11 @@ class CrivoService:
         if f.label:
             label_q = f'%"{f.label}"%'
             if is_blind:
-                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.user_id = ? AND lsd.labels LIKE ?))")
-                params.extend([label_q, caller_user_id, label_q])
+                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.user_id = ? AND lsd.labels LIKE ?) OR EXISTS (SELECT 1 FROM article_user_annotations aua WHERE aua.article_id = a.id AND aua.user_id = ? AND aua.labels LIKE ?))")
+                params.extend([label_q, caller_user_id, label_q, caller_user_id, label_q])
             else:
-                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.labels LIKE ?))")
-                params.extend([label_q, label_q])
+                clauses.append("(a.labels LIKE ? OR EXISTS (SELECT 1 FROM screening_decisions lsd WHERE lsd.article_id = a.id AND lsd.labels LIKE ?) OR EXISTS (SELECT 1 FROM article_user_annotations aua WHERE aua.article_id = a.id AND aua.labels LIKE ?))")
+                params.extend([label_q, label_q, label_q])
         return clauses, params
 
     def compute_ai_ratings(

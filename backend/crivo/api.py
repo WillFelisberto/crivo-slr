@@ -24,6 +24,8 @@ from crivo.config import CrivoSettings
 from crivo.db import Database
 from crivo.models import (
     AddMemberRequest,
+    ArticleAnnotationInput,
+    ArticleAnnotationRecord,
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
@@ -63,11 +65,14 @@ from crivo.models import (
     ReviewSummary,
     ScreeningDecisionInput,
     ScreeningDecisionRecord,
+    ScreeningHistoryEntry,
     ScreeningQueueResponse,
     ScreeningStage,
     SearchBatchInfo,
     SnowballDirection,
     SnowballReport,
+    UndoActionRequest,
+    UndoActionResult,
     UpdateMemberRoleRequest,
     UserLoginRequest,
     UserProfileUpdateRequest,
@@ -705,9 +710,83 @@ def create_app(
     @app.get("/api/articles/{article_id}", response_model=ArticleScreeningView)
     def get_article_view(
         article_id: str,
+        stage: ScreeningStage | None = Query(None),
         user: UserPublic = Depends(get_current_user),
     ) -> ArticleScreeningView:
-        return service.get_article_screening_view(article_id, user.id)
+        return service.get_article_screening_view(article_id, user.id, stage=stage)
+
+    @app.put(
+        "/api/reviews/{review_id}/articles/{article_id}/annotation",
+        response_model=ArticleAnnotationRecord,
+    )
+    def save_article_annotation(
+        review_id: str,
+        article_id: str,
+        payload: ArticleAnnotationInput,
+        stage: ScreeningStage = Query(ScreeningStage.TIAB),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleAnnotationRecord:
+        return service.save_article_annotation(
+            review_id,
+            user.id,
+            article_id,
+            stage=stage,
+            annotation=payload,
+            source="web",
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/history",
+        response_model=None,
+    )
+    def get_screening_history(
+        review_id: str,
+        article_id: str | None = Query(None),
+        user_id: str | None = Query(None),
+        stage: ScreeningStage | None = Query(None),
+        limit: int = Query(100, ge=1, le=500),
+        export_format: Literal["json", "csv"] = Query("json"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> Any:
+        if export_format == "csv":
+            csv_text = service.export_screening_history_csv(
+                review_id,
+                user.id,
+                article_id=article_id,
+                target_user_id=user_id,
+                stage=stage,
+                limit=limit,
+            )
+            return PlainTextResponse(
+                content=csv_text,
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="crivo-{review_id}-history.csv"'
+                },
+            )
+        return service.get_screening_history(
+            review_id,
+            user.id,
+            article_id=article_id,
+            target_user_id=user_id,
+            stage=stage,
+            limit=limit,
+        )
+
+    @app.post("/api/reviews/{review_id}/undo", response_model=UndoActionResult)
+    def undo_last_action(
+        review_id: str,
+        payload: UndoActionRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> UndoActionResult:
+        return service.undo_last_action(
+            review_id,
+            user.id,
+            payload.article_id,
+            stage=payload.stage,
+            expected_version=payload.expected_version,
+            source="web",
+        )
 
     @app.post(
         "/api/reviews/{review_id}/ratings/compute",
