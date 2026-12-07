@@ -2487,6 +2487,25 @@ class TransportClient {
       body: JSON.stringify({ question }),
     });
   }
+
+  public async getUserPreferences(): Promise<Record<string, unknown>> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_user_preferences', {});
+    }
+    return this.http('/api/auth/me/preferences');
+  }
+
+  public async updateUserPreferences(
+    preferences: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_user_preferences', { preferences });
+    }
+    return this.http('/api/auth/me/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(preferences),
+    });
+  }
 }
 
 export const transport = new TransportClient();

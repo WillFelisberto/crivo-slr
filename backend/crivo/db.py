@@ -794,6 +794,7 @@ class Database:
             # Idempotent lightweight column migrations for existing databases
             migrations = [
                 ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1))"),
+                ("users", "preferences_json", "TEXT NOT NULL DEFAULT '{}'"),
                 ("reviews", "required_reviewers", "INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1)"),
                 ("reviews", "conflict_resolution_method", "TEXT NOT NULL DEFAULT 'consensus' CHECK (conflict_resolution_method IN ('consensus', 'majority'))"),
                 ("reviews", "archived_at", "TEXT"),

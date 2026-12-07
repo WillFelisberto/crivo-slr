@@ -1674,6 +1674,14 @@ def create_mcp_server(
             review_id, owner.id, question=question
         ).model_dump()
 
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_user_preferences() -> dict[str, Any]:
+        return auth.get_user_preferences(owner.id)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_update_user_preferences(preferences: dict[str, Any]) -> dict[str, Any]:
+        return auth.update_user_preferences(owner.id, preferences)
+
     return mcp
 
 

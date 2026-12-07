@@ -22,7 +22,7 @@ from crivo.config import (
     LOCAL_OWNER_DEFAULT_ID,
     CrivoSettings,
 )
-from crivo.db import Database, new_id, utc_now_iso
+from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
 from crivo.mailer import (
     EmailService,
     render_password_reset_email,
@@ -1390,3 +1390,30 @@ class AuthService:
                 role=role,
                 added_at=added_at,
             )
+
+    def get_user_preferences(self, user_id: str) -> dict[str, Any]:
+        """Return stored UI/shortcut preferences for a user."""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT preferences_json FROM users WHERE id = ? LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError(f"User '{user_id}' not found.")
+            raw = json_loads(row["preferences_json"], {})
+            return raw if isinstance(raw, dict) else {}
+
+    def update_user_preferences(
+        self, user_id: str, preferences: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Persist UI/shortcut preferences for a user."""
+        if not isinstance(preferences, dict):
+            raise ValidationError("Preferences payload must be a JSON object.")
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET preferences_json = ? WHERE id = ?",
+                (json_dumps(preferences), user_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError(f"User '{user_id}' not found.")
+        return preferences

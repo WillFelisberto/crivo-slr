@@ -174,6 +174,11 @@ export interface Dictionary {
   wbBulkSelected: string;
   wbBulkClear: string;
   wbShortcutsTitle: string;
+  wbShortcutsSave: string;
+  wbShortcutsReset: string;
+  wbShortcutsLabelsTitle: string;
+  wbShortcutsReasonsTitle: string;
+  wbShortcutsSaved: string;
   wbAskAgentScreen: string;
   wbFacetsTitle: string;
   wbClearFilters: string;
@@ -599,6 +604,11 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbBulkSelected: 'selecionados',
     wbBulkClear: 'Limpar seleção',
     wbShortcutsTitle: 'Atalhos de Teclado da Workbench',
+    wbShortcutsSave: 'Salvar Atalhos',
+    wbShortcutsReset: 'Restaurar Padrões',
+    wbShortcutsLabelsTitle: 'Hotkeys para Labels',
+    wbShortcutsReasonsTitle: 'Hotkeys para Motivos de Exclusão',
+    wbShortcutsSaved: 'Preferências de atalhos salvas.',
     wbAskAgentScreen: 'Pedir Triagem Cega ao Antigravity',
     wbFacetsTitle: 'Facetas (15+)',
     wbClearFilters: 'Limpar Filtros',
@@ -1012,6 +1022,11 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbBulkSelected: 'selected',
     wbBulkClear: 'Clear selection',
     wbShortcutsTitle: 'Workbench Keyboard Shortcuts',
+    wbShortcutsSave: 'Save Shortcuts',
+    wbShortcutsReset: 'Reset Defaults',
+    wbShortcutsLabelsTitle: 'Label Hotkeys',
+    wbShortcutsReasonsTitle: 'Exclusion Reason Hotkeys',
+    wbShortcutsSaved: 'Shortcut preferences saved.',
     wbAskAgentScreen: 'Ask Antigravity for Blind Screening',
     wbFacetsTitle: 'Facets (15+)',
     wbClearFilters: 'Clear Filters',

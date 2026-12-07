@@ -26,6 +26,17 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import {
+  createDefaultShortcutPreferences,
+  formatKeyboardEventCombo,
+  isEditableTarget,
+  loadLocalShortcutPreferences,
+  normalizeKeyCombo,
+  saveLocalShortcutPreferences,
+  validateShortcutConfig,
+  type ShortcutActionId,
+  type ShortcutPreferences,
+} from '../lib/shortcuts';
 import { LibraryAttachModal } from './LibraryAttachModal';
 import { AttachmentsBar } from './AttachmentsBar';
 import { hasReviewPermission } from '../types/crivo';
@@ -155,6 +166,42 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [highlightsOn, setHighlightsOn] = useState(true);
   const [autoAdvance, setAutoAdvance] = useState(true);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [shortcutPrefs, setShortcutPrefs] = useState<ShortcutPreferences>(() =>
+    loadLocalShortcutPreferences()
+  );
+  const [draftShortcuts, setDraftShortcuts] = useState<ShortcutPreferences>(() =>
+    loadLocalShortcutPreferences()
+  );
+  const [shortcutErrors, setShortcutErrors] = useState<string[]>([]);
+  const [shortcutSavedMsg, setShortcutSavedMsg] = useState<string | null>(null);
+  const [newLabelHotkey, setNewLabelHotkey] = useState({ key: '', label: '' });
+  const [newReasonHotkey, setNewReasonHotkey] = useState({ key: '', reason: '' });
+
+  useEffect(() => {
+    let cancelled = false;
+    transport
+      .getUserPreferences()
+      .then((prefs) => {
+        if (cancelled) return;
+        const sc = prefs?.shortcuts as Partial<ShortcutPreferences> | undefined;
+        if (sc && sc.actions) {
+          const merged: ShortcutPreferences = {
+            actions: { ...createDefaultShortcutPreferences().actions, ...sc.actions },
+            labelHotkeys: sc.labelHotkeys || {},
+            reasonHotkeys: sc.reasonHotkeys || {},
+          };
+          setShortcutPrefs(merged);
+          setDraftShortcuts(merged);
+          saveLocalShortcutPreferences(merged);
+        }
+      })
+      .catch(() => {
+        // Offline / fallback to local preferences
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try {
@@ -483,63 +530,77 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     ]
   );
 
-  // Keyboard shortcuts (I, E, M, J/K, 1-9, L, N, H, Space, ?)
+  // Configurable Keyboard shortcuts (defaults: I, E, M, J/K, 1-9, L, N, H, P, Space, ?)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (isEditableTarget(e.target)) return;
 
-      if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        e.preventDefault();
-        setShowShortcutsModal((v) => !v);
-        return;
-      }
-      if (e.key === 'h' || e.key === 'H') {
-        e.preventDefault();
-        setHighlightsOn((v) => !v);
-        return;
-      }
-      if (e.key === 'j' || e.key === 'J' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.min(articles.length - 1, i + 1));
-        return;
-      }
-      if (e.key === 'k' || e.key === 'K' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIndex((i) => Math.max(0, i - 1));
-        return;
-      }
-      if (e.key === 'l' || e.key === 'L') {
-        e.preventDefault();
-        labelInputRef.current?.focus();
-        return;
-      }
-      if (e.key === 'n' || e.key === 'N') {
-        e.preventDefault();
-        notesInputRef.current?.focus();
-        return;
-      }
       if (e.key === 'Escape' && showShortcutsModal) {
         e.preventDefault();
         setShowShortcutsModal(false);
         return;
       }
-      if (e.key === 'i' || e.key === 'I') {
+
+      const combo = formatKeyboardEventCombo(e);
+      if (!combo) return;
+
+      const acts = shortcutPrefs.actions;
+      if (combo === normalizeKeyCombo(acts.toggleHelp) || e.key === '?') {
+        e.preventDefault();
+        setDraftShortcuts(shortcutPrefs);
+        setShortcutErrors([]);
+        setShortcutSavedMsg(null);
+        setShowShortcutsModal((v) => !v);
+        return;
+      }
+      if (showShortcutsModal || copyModalIds) return;
+
+      if (combo === normalizeKeyCombo(acts.toggleHighlights)) {
+        e.preventDefault();
+        setHighlightsOn((v) => !v);
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.openPdf)) {
+        e.preventDefault();
+        setPdfOpen((v) => !v);
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.nextArticle) || e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.min(articles.length - 1, i + 1));
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.prevArticle) || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIndex((i) => Math.max(0, i - 1));
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.focusLabels)) {
+        e.preventDefault();
+        labelInputRef.current?.focus();
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.focusNotes)) {
+        e.preventDefault();
+        notesInputRef.current?.focus();
+        return;
+      }
+      if (combo === normalizeKeyCombo(acts.include)) {
         e.preventDefault();
         void castVote('include', undefined, autoAdvance);
         return;
       }
-      if (e.key === 'e' || e.key === 'E') {
+      if (combo === normalizeKeyCombo(acts.exclude)) {
         e.preventDefault();
         void castVote('exclude', undefined, autoAdvance);
         return;
       }
-      if (e.key === 'm' || e.key === 'M') {
+      if (combo === normalizeKeyCombo(acts.maybe)) {
         e.preventDefault();
         void castVote('maybe', undefined, autoAdvance);
         return;
       }
-      if (e.key === ' ') {
+      if (combo === normalizeKeyCombo(acts.nextUndecided)) {
         e.preventDefault();
         const nextIdx = articles.findIndex(
           (a, idx) =>
@@ -549,6 +610,45 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         if (nextIdx !== -1) setSelectedIndex(nextIdx);
         return;
       }
+
+      // Custom label hotkey
+      const mappedLabel = Object.entries(shortcutPrefs.labelHotkeys).find(
+        ([k]) => normalizeKeyCombo(k) === combo
+      )?.[1];
+      if (mappedLabel && activeView) {
+        e.preventDefault();
+        const currentLabels = activeView.my_annotation?.labels || [];
+        const exists = currentLabels.includes(mappedLabel);
+        const nextLabels = exists
+          ? currentLabels.filter((l: string) => l !== mappedLabel)
+          : [...currentLabels, mappedLabel];
+        void transport
+          .saveAnnotation(review.id, activeView.article.id, screeningStage, {
+            labels: nextLabels,
+          })
+          .then((saved) => {
+            setArticles((prev) =>
+              prev.map((a) =>
+                a.article.id === activeView.article.id
+                  ? { ...a, my_annotation: saved }
+                  : a
+              )
+            );
+          });
+        return;
+      }
+
+      // Custom exclusion reason hotkey
+      const mappedReason = Object.entries(shortcutPrefs.reasonHotkeys).find(
+        ([k]) => normalizeKeyCombo(k) === combo
+      )?.[1];
+      if (mappedReason) {
+        e.preventDefault();
+        setReasonInput(mappedReason);
+        void castVote('exclude', mappedReason, autoAdvance);
+        return;
+      }
+
       if (/^[1-9]$/.test(e.key)) {
         const idx = Number(e.key) - 1;
         const reason = review.protocol.exclusion_reasons[idx];
@@ -562,7 +662,19 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [articles, selectedIndex, screeningStage, autoAdvance, showShortcutsModal, review.protocol.exclusion_reasons, castVote]);
+  }, [
+    articles,
+    activeView,
+    selectedIndex,
+    screeningStage,
+    autoAdvance,
+    showShortcutsModal,
+    copyModalIds,
+    shortcutPrefs,
+    review.id,
+    review.protocol.exclusion_reasons,
+    castVote,
+  ]);
 
   const persistAnnotation = useCallback(
     async (patch: {
@@ -2388,7 +2500,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
         </div>
       </div>
 
-      {/* Keyboard Shortcuts Modal (?) */}
+      {/* Keyboard Shortcuts Customizer Modal (?) */}
       {showShortcutsModal && (
         <div
           className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
@@ -2396,7 +2508,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           aria-modal="true"
           aria-labelledby="shortcuts-modal-title"
         >
-          <div className="w-full max-w-md rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Keyboard className="w-4 h-4 text-emerald-500" />
@@ -2413,28 +2525,216 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 {t.close}
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              {[
-                ['I', 'Include'],
-                ['E', 'Exclude'],
-                ['M', 'Maybe'],
-                ['J / ↓', 'Next article'],
-                ['K / ↑', 'Previous article'],
-                ['1 – 9', 'Quick exclusion reason'],
-                ['L', 'Focus Label input'],
-                ['N', 'Focus Notes input'],
-                ['H', 'Toggle Highlights'],
-                ['Space', 'Auto-advance Undecided'],
-                ['?', 'Toggle this modal'],
-              ].map(([key, desc]) => (
-                <div
-                  key={key}
-                  className="flex items-center justify-between rounded border border-[var(--crivo-border)] px-2.5 py-1.5"
+
+            {shortcutErrors.length > 0 && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-500 space-y-1">
+                {shortcutErrors.map((err, i) => (
+                  <div key={i}>{err}</div>
+                ))}
+              </div>
+            )}
+            {shortcutSavedMsg && (
+              <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-xs text-emerald-500">
+                {shortcutSavedMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              {(
+                [
+                  ['include', 'Include'],
+                  ['exclude', 'Exclude'],
+                  ['maybe', 'Maybe'],
+                  ['nextArticle', 'Next article (or ↓)'],
+                  ['prevArticle', 'Previous article (or ↑)'],
+                  ['focusLabels', 'Focus Label input'],
+                  ['focusNotes', 'Focus Notes input'],
+                  ['toggleHighlights', 'Toggle Highlights'],
+                  ['openPdf', 'Toggle PDF Drawer'],
+                  ['nextUndecided', 'Next Undecided'],
+                  ['toggleHelp', 'Toggle Shortcuts Modal'],
+                ] as Array<[ShortcutActionId, string]>
+              ).map(([act, desc]) => (
+                <label
+                  key={act}
+                  className="flex items-center justify-between gap-2 rounded border border-[var(--crivo-border)] px-2.5 py-1.5"
                 >
-                  <kbd className="font-mono font-bold text-emerald-500">{key}</kbd>
                   <span className="text-[var(--crivo-text-secondary)]">{desc}</span>
-                </div>
+                  <input
+                    type="text"
+                    aria-label={desc}
+                    value={draftShortcuts.actions[act]}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setDraftShortcuts((prev) => ({
+                        ...prev,
+                        actions: { ...prev.actions, [act]: val },
+                      }));
+                    }}
+                    className="w-24 rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-0.5 font-mono text-center text-emerald-500 font-bold"
+                  />
+                </label>
               ))}
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--crivo-border)] pt-3 text-xs">
+              <div className="font-semibold">{t.wbShortcutsLabelsTitle}</div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  placeholder="Key (e.g. q)"
+                  value={newLabelHotkey.key}
+                  onChange={(e) => setNewLabelHotkey((p) => ({ ...p, key: e.target.value }))}
+                  className="w-28 rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1 font-mono"
+                />
+                <input
+                  type="text"
+                  placeholder="Label name"
+                  value={newLabelHotkey.label}
+                  onChange={(e) => setNewLabelHotkey((p) => ({ ...p, label: e.target.value }))}
+                  className="flex-1 rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const k = normalizeKeyCombo(newLabelHotkey.key);
+                    const lbl = newLabelHotkey.label.trim();
+                    if (!k || !lbl) return;
+                    setDraftShortcuts((prev) => ({
+                      ...prev,
+                      labelHotkeys: { ...prev.labelHotkeys, [k]: lbl },
+                    }));
+                    setNewLabelHotkey({ key: '', label: '' });
+                  }}
+                  className="rounded border border-[var(--crivo-border)] px-2.5 py-1 font-semibold hover:border-emerald-500 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(draftShortcuts.labelHotkeys).map(([k, lbl]) => (
+                  <span
+                    key={k}
+                    className="inline-flex items-center gap-1 rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono text-[11px]"
+                  >
+                    {k} → {lbl}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftShortcuts((prev) => {
+                          const next = { ...prev.labelHotkeys };
+                          delete next[k];
+                          return { ...prev, labelHotkeys: next };
+                        })
+                      }
+                      className="text-rose-500 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-[var(--crivo-border)] pt-3 text-xs">
+              <div className="font-semibold">{t.wbShortcutsReasonsTitle}</div>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  placeholder="Key (e.g. w)"
+                  value={newReasonHotkey.key}
+                  onChange={(e) => setNewReasonHotkey((p) => ({ ...p, key: e.target.value }))}
+                  className="w-28 rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1 font-mono"
+                />
+                <select
+                  value={newReasonHotkey.reason}
+                  onChange={(e) => setNewReasonHotkey((p) => ({ ...p, reason: e.target.value }))}
+                  className="flex-1 rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1"
+                >
+                  <option value="">—</option>
+                  {review.protocol.exclusion_reasons.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const k = normalizeKeyCombo(newReasonHotkey.key);
+                    const rsn = newReasonHotkey.reason.trim();
+                    if (!k || !rsn) return;
+                    setDraftShortcuts((prev) => ({
+                      ...prev,
+                      reasonHotkeys: { ...prev.reasonHotkeys, [k]: rsn },
+                    }));
+                    setNewReasonHotkey({ key: '', reason: '' });
+                  }}
+                  className="rounded border border-[var(--crivo-border)] px-2.5 py-1 font-semibold hover:border-emerald-500 cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(draftShortcuts.reasonHotkeys).map(([k, rsn]) => (
+                  <span
+                    key={k}
+                    className="inline-flex items-center gap-1 rounded bg-[var(--crivo-bg-tertiary)] px-2 py-0.5 font-mono text-[11px]"
+                  >
+                    {k} → {rsn}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraftShortcuts((prev) => {
+                          const next = { ...prev.reasonHotkeys };
+                          delete next[k];
+                          return { ...prev, reasonHotkeys: next };
+                        })
+                      }
+                      className="text-rose-500 cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-between gap-2 border-t border-[var(--crivo-border)] pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  const defaults = createDefaultShortcutPreferences();
+                  setDraftShortcuts(defaults);
+                  setShortcutPrefs(defaults);
+                  setShortcutErrors([]);
+                  saveLocalShortcutPreferences(defaults);
+                  void transport.updateUserPreferences({ shortcuts: defaults }).catch(() => {});
+                  setShortcutSavedMsg(t.wbShortcutsSaved);
+                }}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 text-xs font-semibold hover:border-emerald-500 cursor-pointer"
+              >
+                {t.wbShortcutsReset}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const res = validateShortcutConfig(draftShortcuts);
+                  if (!res.valid) {
+                    setShortcutErrors(res.errors);
+                    setShortcutSavedMsg(null);
+                    return;
+                  }
+                  setShortcutErrors([]);
+                  setShortcutPrefs(draftShortcuts);
+                  saveLocalShortcutPreferences(draftShortcuts);
+                  void transport.updateUserPreferences({ shortcuts: draftShortcuts }).catch(() => {});
+                  setShortcutSavedMsg(t.wbShortcutsSaved);
+                }}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                {t.wbShortcutsSave}
+              </button>
             </div>
           </div>
         </div>

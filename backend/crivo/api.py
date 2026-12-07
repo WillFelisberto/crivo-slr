@@ -2289,6 +2289,19 @@ def create_app(
     ) -> AiHelpResponse:
         return service.run_ai_help_center(review_id, user.id, question=payload.question)
 
+    @app.get("/api/auth/me/preferences")
+    def get_my_preferences_route(
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return auth.get_user_preferences(user.id)
+
+    @app.put("/api/auth/me/preferences")
+    def update_my_preferences_route(
+        payload: dict[str, Any],
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return auth.update_user_preferences(user.id, payload)
+
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (
         Path(__file__).resolve().parents[2] / "frontend" / "dist"
