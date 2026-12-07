@@ -313,6 +313,34 @@ export interface Dictionary {
   libAttachModalTitle: string;
   libSelectReview: string;
   libSelectArticle: string;
+  // Subtask 22: Advanced PDFs, Multi-attachments & OCR
+  pdfRefTitle: string;
+  pdfRefDesc: string;
+  pdfRefSelectFile: string;
+  pdfRefInspectBtn: string;
+  pdfRefConfirmBtn: string;
+  pdfRefCancelBtn: string;
+  pdfRefStatusReady: string;
+  pdfRefStatusMissingDoi: string;
+  pdfRefStatusAmbiguousDoi: string;
+  pdfRefStatusNotFound: string;
+  pdfAttachmentsTitle: string;
+  pdfAddAttachment: string;
+  pdfSetPrimary: string;
+  pdfPrimaryBadge: string;
+  pdfReplaceBtn: string;
+  pdfRemoveBtn: string;
+  pdfRunOcrBtn: string;
+  pdfOcrPendingBadge: string;
+  pdfOcrLayerBadge: string;
+  pdfRemoveConfirm: string;
+  pdfBulkPreviewTitle: string;
+  pdfBulkConfirmBtn: string;
+  pdfBulkMatched: string;
+  pdfBulkAmbiguous: string;
+  pdfBulkUnmatched: string;
+  pdfBulkFailed: string;
+  pdfBulkSkipOption: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -613,6 +641,33 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     libAttachModalTitle: 'Anexar PDF da Minha Biblioteca',
     libSelectReview: 'Selecionar revisão',
     libSelectArticle: 'Selecionar artigo',
+    pdfRefTitle: 'Importar PDF como Nova Referência',
+    pdfRefDesc: 'Envie um PDF para extrair DOI/metadados via CrossRef/OpenAlex e revisar antes de inserir.',
+    pdfRefSelectFile: 'Selecionar arquivo PDF',
+    pdfRefInspectBtn: 'Analisar PDF',
+    pdfRefConfirmBtn: 'Confirmar & Inserir Referência',
+    pdfRefCancelBtn: 'Cancelar',
+    pdfRefStatusReady: 'Metadados obtidos — confirme antes de inserir',
+    pdfRefStatusMissingDoi: 'DOI ausente — revise os campos manualmente',
+    pdfRefStatusAmbiguousDoi: 'Múltiplos DOIs detectados — selecione ou corrija antes de inserir',
+    pdfRefStatusNotFound: 'Metadados não encontrados online — revise os campos heurísticos',
+    pdfAttachmentsTitle: 'Anexos PDF',
+    pdfAddAttachment: '+ Anexo',
+    pdfSetPrimary: 'Definir principal',
+    pdfPrimaryBadge: 'Principal',
+    pdfReplaceBtn: 'Substituir',
+    pdfRemoveBtn: 'Remover',
+    pdfRunOcrBtn: 'Executar OCR',
+    pdfOcrPendingBadge: 'OCR pendente',
+    pdfOcrLayerBadge: 'Camada OCR',
+    pdfRemoveConfirm: 'Remover este anexo PDF? Suas decisões de triagem e extrações serão preservadas.',
+    pdfBulkPreviewTitle: 'Pré-visualização do Pareamento de PDFs em Lote',
+    pdfBulkConfirmBtn: 'Confirmar & Anexar Selecionados',
+    pdfBulkMatched: 'Pareado',
+    pdfBulkAmbiguous: 'Ambíguo',
+    pdfBulkUnmatched: 'Não pareado',
+    pdfBulkFailed: 'Falhou',
+    pdfBulkSkipOption: '-- Ignorar arquivo --',
   },
   en: {
     appName: 'Crivo',
@@ -911,5 +966,32 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     libAttachModalTitle: 'Attach PDF from My Library',
     libSelectReview: 'Select review',
     libSelectArticle: 'Select article',
+    pdfRefTitle: 'Import PDF as New Reference',
+    pdfRefDesc: 'Upload a PDF to extract DOI/metadata via CrossRef/OpenAlex and review before inserting.',
+    pdfRefSelectFile: 'Select PDF file',
+    pdfRefInspectBtn: 'Inspect PDF',
+    pdfRefConfirmBtn: 'Confirm & Insert Reference',
+    pdfRefCancelBtn: 'Cancel',
+    pdfRefStatusReady: 'Metadata resolved — confirm before inserting',
+    pdfRefStatusMissingDoi: 'Missing DOI — review bibliographic fields manually',
+    pdfRefStatusAmbiguousDoi: 'Multiple DOIs detected — select or edit the exact DOI before inserting',
+    pdfRefStatusNotFound: 'Online metadata not found — review heuristic fields',
+    pdfAttachmentsTitle: 'PDF Attachments',
+    pdfAddAttachment: '+ Attachment',
+    pdfSetPrimary: 'Set primary',
+    pdfPrimaryBadge: 'Primary',
+    pdfReplaceBtn: 'Replace',
+    pdfRemoveBtn: 'Remove',
+    pdfRunOcrBtn: 'Run OCR',
+    pdfOcrPendingBadge: 'OCR pending',
+    pdfOcrLayerBadge: 'OCR layer',
+    pdfRemoveConfirm: 'Remove this PDF attachment? Screening decisions and extractions will be preserved.',
+    pdfBulkPreviewTitle: 'Bulk PDF Auto-Match Preview',
+    pdfBulkConfirmBtn: 'Confirm & Attach Selected',
+    pdfBulkMatched: 'Matched',
+    pdfBulkAmbiguous: 'Ambiguous',
+    pdfBulkUnmatched: 'Unmatched',
+    pdfBulkFailed: 'Failed',
+    pdfBulkSkipOption: '-- Skip file --',
   },
 };

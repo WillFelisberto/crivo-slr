@@ -64,6 +64,11 @@ class CrivoSettings:
     library_max_file_bytes: int = 50 * 1024 * 1024
     library_user_quota_bytes: int = 500 * 1024 * 1024
     library_dedup_by_hash: bool = True
+    pdf_max_file_bytes: int = 50 * 1024 * 1024
+    pdf_max_pages: int = 500
+    pdf_max_extracted_chars: int = 5_000_000
+    pdf_extract_timeout_seconds: float = 30.0
+    pdf_ocr_min_chars_per_page: int = 25
 
     @classmethod
     def from_env(
@@ -76,6 +81,11 @@ class CrivoSettings:
         library_max_file_bytes: int | None = None,
         library_user_quota_bytes: int | None = None,
         library_dedup_by_hash: bool | None = None,
+        pdf_max_file_bytes: int | None = None,
+        pdf_max_pages: int | None = None,
+        pdf_max_extracted_chars: int | None = None,
+        pdf_extract_timeout_seconds: float | None = None,
+        pdf_ocr_min_chars_per_page: int | None = None,
     ) -> CrivoSettings:
         resolved_data_dir = Path(
             data_dir or os.getenv("CRIVO_DATA_DIR") or DEFAULT_DATA_DIR
@@ -139,4 +149,29 @@ class CrivoSettings:
             library_max_file_bytes=max_lib_bytes,
             library_user_quota_bytes=quota_lib_bytes,
             library_dedup_by_hash=dedup_lib_hash,
+            pdf_max_file_bytes=(
+                pdf_max_file_bytes
+                if pdf_max_file_bytes is not None
+                else int(os.getenv("CRIVO_PDF_MAX_FILE_BYTES", str(50 * 1024 * 1024)))
+            ),
+            pdf_max_pages=(
+                pdf_max_pages
+                if pdf_max_pages is not None
+                else int(os.getenv("CRIVO_PDF_MAX_PAGES", "500"))
+            ),
+            pdf_max_extracted_chars=(
+                pdf_max_extracted_chars
+                if pdf_max_extracted_chars is not None
+                else int(os.getenv("CRIVO_PDF_MAX_EXTRACTED_CHARS", "5000000"))
+            ),
+            pdf_extract_timeout_seconds=(
+                pdf_extract_timeout_seconds
+                if pdf_extract_timeout_seconds is not None
+                else float(os.getenv("CRIVO_PDF_EXTRACT_TIMEOUT_SECONDS", "30.0"))
+            ),
+            pdf_ocr_min_chars_per_page=(
+                pdf_ocr_min_chars_per_page
+                if pdf_ocr_min_chars_per_page is not None
+                else int(os.getenv("CRIVO_PDF_OCR_MIN_CHARS_PER_PAGE", "25"))
+            ),
         )

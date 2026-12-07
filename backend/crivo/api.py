@@ -26,6 +26,7 @@ from crivo.models import (
     AddMemberRequest,
     ArticleAnnotationInput,
     ArticleAnnotationRecord,
+    ArticleAttachmentInfo,
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
@@ -34,16 +35,21 @@ from crivo.models import (
     ArticlePdfInfo,
     ArticleRecord,
     ArticleScreeningView,
+    AttachmentType,
     AuditLogEntry,
     AuthTokenResponse,
     BatchDeletionImpact,
     BatchLifecycleResult,
     BulkLibraryAttachReport,
+    BulkPdfConfirmRequest,
+    BulkPdfPreviewReport,
     BulkPdfUploadReport,
     CalibrationSampleReport,
     ChangePasswordRequest,
     ComputeRatingsReport,
     ConflictItem,
+    ConfirmPdfReferenceRequest,
+    ConfirmPdfReferenceResult,
     CopyArticlesRequest,
     CopyArticlesResult,
     DeduplicationReport,
@@ -66,7 +72,9 @@ from crivo.models import (
     LibraryQuotaInfo,
     LibraryRenameRequest,
     LibraryUploadResult,
+    OcrRunResult,
     OpenAccessFetchReport,
+    PdfReferenceSuggestion,
     PdfStatus,
     PrismaFlowReport,
     PrismaSAppendix,
@@ -1080,9 +1088,12 @@ def create_app(
     @app.get("/api/articles/{article_id}/pdf")
     def download_article_pdf(
         article_id: str,
+        attachment_id: str | None = Query(default=None),
         user: UserPublic = Depends(get_current_user),
     ) -> FileResponse:
-        path, orig_name, _, _ = service.get_article_pdf_file(article_id, user.id)
+        path, orig_name, _, _ = service.get_article_pdf_file(
+            article_id, user.id, attachment_id=attachment_id
+        )
         return FileResponse(
             path=str(path),
             media_type="application/pdf",
@@ -1097,12 +1108,188 @@ def create_app(
     def get_fulltext(
         article_id: str,
         pages: str | None = Query(default=None),
+        attachment_id: str | None = Query(default=None),
+        prefer_ocr: bool = Query(default=True),
         user: UserPublic = Depends(get_current_user),
     ) -> ArticleFullTextResponse:
         page_nums: list[int] | None = None
         if pages:
             page_nums = [int(p.strip()) for p in pages.split(",") if p.strip().isdigit()]
-        return service.get_article_fulltext(article_id, user.id, pages=page_nums)
+        return service.get_article_fulltext(
+            article_id,
+            user.id,
+            attachment_id=attachment_id,
+            prefer_ocr=prefer_ocr,
+            pages=page_nums,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/pdfs/inspect-reference",
+        response_model=PdfReferenceSuggestion,
+    )
+    async def inspect_pdf_reference(
+        review_id: str,
+        file: UploadFile = File(...),
+        user: UserPublic = Depends(get_current_user),
+    ) -> PdfReferenceSuggestion:
+        pdf_bytes = await file.read()
+        return service.inspect_pdf_as_reference(
+            review_id,
+            user.id,
+            filename=file.filename or "document.pdf",
+            pdf_bytes=pdf_bytes,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/pdfs/confirm-reference",
+        response_model=ConfirmPdfReferenceResult,
+    )
+    def confirm_pdf_reference(
+        review_id: str,
+        payload: ConfirmPdfReferenceRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ConfirmPdfReferenceResult:
+        return service.confirm_pdf_as_reference(
+            review_id,
+            user.id,
+            staging_id=payload.staging_id,
+            article=payload.article,
+            confirm=payload.confirm,
+            attachment_type=payload.attachment_type,
+            source_name=payload.source_name,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/pdfs/bulk/preview",
+        response_model=BulkPdfPreviewReport,
+    )
+    async def preview_bulk_pdfs(
+        review_id: str,
+        files: list[UploadFile] = File(...),
+        user: UserPublic = Depends(get_current_user),
+    ) -> BulkPdfPreviewReport:
+        payloads: list[tuple[str, bytes]] = []
+        for f in files:
+            payloads.append((f.filename or "document.pdf", await f.read()))
+        return service.preview_bulk_pdf_matches(review_id, user.id, files=payloads)
+
+    @app.post(
+        "/api/reviews/{review_id}/pdfs/bulk/confirm",
+        response_model=list[ArticleAttachmentInfo],
+    )
+    def confirm_bulk_pdfs(
+        review_id: str,
+        payload: BulkPdfConfirmRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ArticleAttachmentInfo]:
+        return service.confirm_bulk_pdf_matches(
+            review_id, user.id, assignments=payload.assignments
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments",
+        response_model=list[ArticleAttachmentInfo],
+    )
+    def list_attachments(
+        review_id: str,
+        article_id: str,
+        include_inactive: bool = Query(default=False),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ArticleAttachmentInfo]:
+        return service.list_article_attachments(
+            review_id, user.id, article_id, include_inactive=include_inactive
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments",
+        response_model=ArticleAttachmentInfo,
+    )
+    async def add_attachment(
+        review_id: str,
+        article_id: str,
+        file: UploadFile = File(...),
+        attachment_type: AttachmentType = Form(default=AttachmentType.PUBLISHED),
+        is_primary: bool | None = Form(default=None),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleAttachmentInfo:
+        pdf_bytes = await file.read()
+        return service.add_article_attachment(
+            review_id,
+            user.id,
+            article_id=article_id,
+            filename=file.filename or f"{article_id}.pdf",
+            pdf_bytes=pdf_bytes,
+            attachment_type=attachment_type,
+            is_primary=is_primary,
+        )
+
+    @app.patch(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments/{attachment_id}/primary",
+        response_model=ArticleAttachmentInfo,
+    )
+    def set_primary_attachment_route(
+        review_id: str,
+        article_id: str,
+        attachment_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleAttachmentInfo:
+        return service.set_primary_attachment(
+            review_id, user.id, article_id=article_id, attachment_id=attachment_id
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments/{attachment_id}/replace",
+        response_model=ArticleAttachmentInfo,
+    )
+    async def replace_attachment_route(
+        review_id: str,
+        article_id: str,
+        attachment_id: str,
+        file: UploadFile = File(...),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleAttachmentInfo:
+        pdf_bytes = await file.read()
+        return service.replace_article_attachment(
+            review_id,
+            user.id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            filename=file.filename or f"{article_id}.pdf",
+            pdf_bytes=pdf_bytes,
+        )
+
+    @app.delete(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments/{attachment_id}",
+        response_model=ArticleAttachmentInfo,
+    )
+    def remove_attachment_route(
+        review_id: str,
+        article_id: str,
+        attachment_id: str,
+        reason: str = Query(default=""),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleAttachmentInfo:
+        return service.remove_article_attachment(
+            review_id,
+            user.id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            reason=reason,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/{article_id}/attachments/{attachment_id}/ocr",
+        response_model=OcrRunResult,
+    )
+    def run_attachment_ocr_route(
+        review_id: str,
+        article_id: str,
+        attachment_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> OcrRunResult:
+        return service.run_ocr_on_attachment(
+            review_id, user.id, article_id=article_id, attachment_id=attachment_id
+        )
 
     @app.post(
         "/api/articles/{article_id}/locate-evidence",

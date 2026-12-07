@@ -18,6 +18,7 @@ from crivo.db import Database
 from crivo.models import (
     ArticleAnnotationInput,
     ArticleStage,
+    AttachmentType,
     ChangePasswordRequest,
     DecisionValue,
     DedupStatus,
@@ -404,14 +405,20 @@ def create_mcp_server(
         ).model_dump()
 
     @mcp.tool(
-        description="Read paginated plain text extracted via PyMuPDF from an article's attached PDF for full-text screening and data extraction."
+        description="Read paginated plain text extracted via PyMuPDF (or OCR layer) from an article's attached PDF for full-text screening and data extraction."
     )
     def get_article_fulltext(
         article_id: str,
         pages: list[int] | None = None,
+        attachment_id: str | None = None,
+        prefer_ocr: bool = True,
     ) -> dict[str, Any]:
         return service.get_article_fulltext(
-            article_id, agent.id, pages=pages
+            article_id,
+            agent.id,
+            attachment_id=attachment_id,
+            prefer_ocr=prefer_ocr,
+            pages=pages,
         ).model_dump()
 
     @mcp.tool(
@@ -909,10 +916,17 @@ def create_mcp_server(
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_article_fulltext(
-        article_id: str, pages: list[int] | None = None
+        article_id: str,
+        pages: list[int] | None = None,
+        attachment_id: str | None = None,
+        prefer_ocr: bool = True,
     ) -> dict[str, Any]:
         return service.get_article_fulltext(
-            article_id, owner.id, pages=pages
+            article_id,
+            owner.id,
+            attachment_id=attachment_id,
+            prefer_ocr=prefer_ocr,
+            pages=pages,
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
@@ -1127,6 +1141,134 @@ def create_mcp_server(
     @mcp.tool(meta=APP_ONLY_META)
     def app_delete_library_item(item_id: str) -> dict[str, Any]:
         return service.delete_library_item(owner.id, item_id)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_article_attachments(
+        review_id: str, article_id: str, include_inactive: bool = False
+    ) -> list[dict[str, Any]]:
+        return [
+            a.model_dump()
+            for a in service.list_article_attachments(
+                review_id, owner.id, article_id, include_inactive=include_inactive
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_add_attachment_base64(
+        review_id: str,
+        article_id: str,
+        filename: str,
+        content_base64: str,
+        attachment_type: str = "published",
+        is_primary: bool | None = None,
+    ) -> dict[str, Any]:
+        pdf_bytes = base64.b64decode(content_base64)
+        return service.add_article_attachment(
+            review_id,
+            owner.id,
+            article_id=article_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            attachment_type=AttachmentType(attachment_type),
+            is_primary=is_primary,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_set_primary_attachment(
+        review_id: str, article_id: str, attachment_id: str
+    ) -> dict[str, Any]:
+        return service.set_primary_attachment(
+            review_id, owner.id, article_id=article_id, attachment_id=attachment_id
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_replace_attachment_base64(
+        review_id: str,
+        article_id: str,
+        attachment_id: str,
+        filename: str,
+        content_base64: str,
+    ) -> dict[str, Any]:
+        pdf_bytes = base64.b64decode(content_base64)
+        return service.replace_article_attachment(
+            review_id,
+            owner.id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_remove_article_attachment(
+        review_id: str, article_id: str, attachment_id: str, reason: str = ""
+    ) -> dict[str, Any]:
+        return service.remove_article_attachment(
+            review_id,
+            owner.id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            reason=reason,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_run_attachment_ocr(
+        review_id: str, article_id: str, attachment_id: str
+    ) -> dict[str, Any]:
+        return service.run_ocr_on_attachment(
+            review_id, owner.id, article_id=article_id, attachment_id=attachment_id
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_inspect_pdf_reference_base64(
+        review_id: str, filename: str, content_base64: str
+    ) -> dict[str, Any]:
+        pdf_bytes = base64.b64decode(content_base64)
+        return service.inspect_pdf_as_reference(
+            review_id, owner.id, filename=filename, pdf_bytes=pdf_bytes
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_confirm_pdf_reference(
+        review_id: str,
+        staging_id: str,
+        article: dict[str, Any],
+        confirm: bool = True,
+        attachment_type: str = "published",
+        source_name: str = "PDF Import",
+    ) -> dict[str, Any]:
+        return service.confirm_pdf_as_reference(
+            review_id,
+            owner.id,
+            staging_id=staging_id,
+            article=article,
+            confirm=confirm,
+            attachment_type=AttachmentType(attachment_type),
+            source_name=source_name,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_preview_bulk_pdfs_base64(
+        review_id: str, files: list[dict[str, str]]
+    ) -> dict[str, Any]:
+        decoded = [
+            (str(f.get("filename") or "document.pdf"), base64.b64decode(str(f.get("content_base64") or "")))
+            for f in files
+        ]
+        return service.preview_bulk_pdf_matches(
+            review_id, owner.id, files=decoded
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_confirm_bulk_pdf_matches(
+        review_id: str, assignments: list[dict[str, Any]]
+    ) -> list[dict[str, Any]]:
+        return [
+            a.model_dump()
+            for a in service.confirm_bulk_pdf_matches(
+                review_id, owner.id, assignments=assignments
+            )
+        ]
 
     return mcp
 

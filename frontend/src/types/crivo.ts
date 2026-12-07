@@ -507,6 +507,155 @@ export interface ArticleFullTextResponse {
   source: string;
   page_count: number;
   pages: PdfPageText[];
+  attachment_id?: string | null;
+  sha256?: string;
+  pipeline_status?: string;
+  ocr_applied?: boolean;
+  ocr_provider?: string;
+  text_source?: 'native' | 'ocr' | 'empty';
+}
+
+export type AttachmentType =
+  | 'published'
+  | 'preprint'
+  | 'supplement'
+  | 'correction'
+  | 'other';
+
+export type PdfPipelineStatus =
+  | 'uploaded'
+  | 'validating'
+  | 'extracting'
+  | 'ocr_pending'
+  | 'ready'
+  | 'failed';
+
+export interface ArticleAttachmentInfo {
+  id: string;
+  review_id: string;
+  article_id: string;
+  attachment_type: AttachmentType;
+  original_filename: string;
+  sha256: string;
+  size_bytes: number;
+  source: string;
+  version: number;
+  is_primary: boolean;
+  pipeline_status: PdfPipelineStatus;
+  pipeline_error: string;
+  page_count: number;
+  ocr_applied: boolean;
+  ocr_provider: string;
+  ocr_error: string;
+  library_file_id: string | null;
+  uploaded_by: string | null;
+  replaced_by_id: string | null;
+  status: 'active' | 'replaced' | 'removed';
+  removed_at: string | null;
+  removed_by: string | null;
+  created_at: string;
+}
+
+export interface BulkPdfCandidateMatch {
+  article_id: string;
+  article_title: string;
+  year: number | null;
+  doi: string | null;
+  match_method: string;
+  confidence: number;
+  reason: string;
+}
+
+export interface BulkPdfPreviewItem {
+  staging_id: string | null;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  page_count: number;
+  pipeline_status: PdfPipelineStatus;
+  pipeline_error: string;
+  match_status: 'matched' | 'ambiguous' | 'unmatched' | 'failed';
+  suggested_article_id: string | null;
+  suggested_article_title: string | null;
+  match_method: string | null;
+  confidence: number;
+  reason: string;
+  candidates: BulkPdfCandidateMatch[];
+}
+
+export interface BulkPdfPreviewReport {
+  review_id: string;
+  total_files: number;
+  matched_count: number;
+  ambiguous_count: number;
+  unmatched_count: number;
+  failed_count: number;
+  items: BulkPdfPreviewItem[];
+}
+
+export interface BulkPdfConfirmAssignment {
+  staging_id: string;
+  article_id: string;
+  attachment_type: AttachmentType;
+  is_primary: boolean;
+}
+
+export interface PdfReferenceArticleDraft {
+  title: string;
+  abstract: string;
+  authors: string[];
+  year: number | null;
+  journal: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  doi: string | null;
+  pmid: string | null;
+  arxiv_id: string | null;
+  url: string;
+  language?: string;
+  publication_type?: string;
+  keywords: string[];
+}
+
+export interface PdfReferenceSuggestion {
+  staging_id: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  page_count: number;
+  pipeline_status: PdfPipelineStatus;
+  status:
+    | 'ready_for_confirmation'
+    | 'missing_doi'
+    | 'ambiguous_doi'
+    | 'metadata_not_found';
+  requires_confirmation: boolean;
+  detected_doi: string | null;
+  candidate_dois: string[];
+  detected_pmid: string | null;
+  detected_arxiv_id: string | null;
+  metadata_source: string;
+  suggested_article: PdfReferenceArticleDraft;
+  duplicate_article_id: string | null;
+  duplicate_article_title: string | null;
+  warnings: string[];
+}
+
+export interface ConfirmPdfReferenceResult {
+  article: ArticleRecord;
+  attachment: ArticleAttachmentInfo;
+  batch_id: string;
+}
+
+export interface OcrRunResult {
+  attachment: ArticleAttachmentInfo;
+  success: boolean;
+  ocr_provider: string;
+  chars_extracted: number;
+  error: string;
+  sha256_preserved: boolean;
+  original_readable: boolean;
 }
 
 export interface EvidenceLocationMatch {

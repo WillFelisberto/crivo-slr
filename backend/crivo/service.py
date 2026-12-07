@@ -53,6 +53,7 @@ from crivo.models import (
     DEFAULT_EXCLUSION_REASONS,
     ArticleAnnotationInput,
     ArticleAnnotationRecord,
+    ArticleAttachmentInfo,
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
@@ -62,14 +63,18 @@ from crivo.models import (
     ArticleRecord,
     ArticleScreeningView,
     ArticleStage,
+    AttachmentType,
     AuditLogEntry,
     BatchDeletionImpact,
     BatchLifecycleResult,
     BatchSourceType,
+    BulkPdfConfirmAssignment,
+    BulkPdfPreviewReport,
     BulkPdfUploadReport,
     CalibrationSampleReport,
     ComputeRatingsReport,
     ConflictItem,
+    ConfirmPdfReferenceResult,
     ConsensusValue,
     CopyArticlesRequest,
     CopyArticlesResult,
@@ -89,6 +94,8 @@ from crivo.models import (
     ImportBatchResult,
     InterRaterStatsResponse,
     OpenAccessFetchReport,
+    OcrRunResult,
+    PdfReferenceSuggestion,
     PdfSource,
     PdfStatus,
     Permission,
@@ -144,12 +151,22 @@ from crivo.extraction import (
 )
 from crivo.parsers import export_bibtex, export_csv, export_ris, parse_references
 from crivo.pdf_manager import (
+    add_article_attachment,
     attach_pdf_to_article,
     bulk_match_and_attach_pdfs,
+    confirm_bulk_pdf_matches,
+    confirm_pdf_as_reference,
     fetch_open_access_pdfs_for_review,
     get_article_pdf_file_info,
+    inspect_pdf_as_reference,
+    list_article_attachments,
     locate_quote_for_article,
+    preview_bulk_pdf_matches,
     read_article_fulltext,
+    remove_article_attachment,
+    replace_article_attachment,
+    run_ocr_on_attachment,
+    set_primary_attachment,
 )
 from crivo.ratings import compute_review_ratings
 from crivo.snowball import collect_snowball_candidates
@@ -2306,12 +2323,20 @@ class CrivoService:
             if target_ids:
                 t_placeholders = ",".join("?" for _ in target_ids)
                 pdf_rows = conn.execute(
-                    f"SELECT file_path FROM article_pdfs WHERE article_id IN ({t_placeholders})",
+                    f"SELECT file_path, library_file_id FROM article_pdfs WHERE article_id IN ({t_placeholders})",
                     target_ids,
                 ).fetchall()
-                for pr in pdf_rows:
-                    if pr["file_path"]:
-                        pdf_paths_to_unlink.append(Path(str(pr["file_path"])))
+                att_rows = conn.execute(
+                    f"SELECT file_path, library_file_id FROM article_attachments WHERE article_id IN ({t_placeholders})",
+                    target_ids,
+                ).fetchall()
+                seen_paths: set[str] = set()
+                for pr in [*pdf_rows, *att_rows]:
+                    if pr["file_path"] and not pr["library_file_id"]:
+                        p_str = str(pr["file_path"])
+                        if p_str not in seen_paths:
+                            seen_paths.add(p_str)
+                            pdf_paths_to_unlink.append(Path(p_str))
                 conn.execute(
                     f"DELETE FROM articles WHERE review_id = ? AND id IN ({t_placeholders})",
                     [review_id, *target_ids],
@@ -4966,6 +4991,8 @@ class CrivoService:
         article_id: str,
         caller_user_id: str,
         *,
+        attachment_id: str | None = None,
+        prefer_ocr: bool = True,
         pages: list[int] | None = None,
     ) -> ArticleFullTextResponse:
         """Return paginated plain text of an attached PDF (requires `VIEW_REVIEW`)."""
@@ -4973,17 +5000,262 @@ class CrivoService:
         self.auth.require_permission(
             art.review_id, caller_user_id, Permission.VIEW_REVIEW
         )
-        return read_article_fulltext(self.db, article_id, pages=pages)
+        return read_article_fulltext(
+            self.db,
+            article_id,
+            attachment_id=attachment_id,
+            prefer_ocr=prefer_ocr,
+            pages=pages,
+        )
 
     def get_article_pdf_file(
-        self, article_id: str, caller_user_id: str
+        self,
+        article_id: str,
+        caller_user_id: str,
+        *,
+        attachment_id: str | None = None,
     ) -> tuple[Path, str, PdfSource, int]:
         """Return `(path, original_filename, source, page_count)` for PDF streaming."""
         art = self.get_article(article_id, caller_user_id)
         self.auth.require_permission(
             art.review_id, caller_user_id, Permission.VIEW_REVIEW
         )
-        return get_article_pdf_file_info(self.db, article_id)
+        return get_article_pdf_file_info(
+            self.db, article_id, attachment_id=attachment_id
+        )
+
+    # -------------------------------------------------------------------------
+    # Advanced PDFs (Subtask 22): PDF-as-Reference, Multi-Attachments, OCR & Preview
+    # -------------------------------------------------------------------------
+
+    def inspect_pdf_as_reference(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        filename: str,
+        pdf_bytes: bytes,
+        http_client: Any = None,
+    ) -> PdfReferenceSuggestion:
+        """Inspect an uploaded PDF and stage a bibliographic reference suggestion for confirmation."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        return inspect_pdf_as_reference(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            user_id=caller_user_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            http_client=http_client,
+        )
+
+    def confirm_pdf_as_reference(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        staging_id: str,
+        article: ArticleInput | dict[str, Any],
+        confirm: bool = True,
+        attachment_type: AttachmentType = AttachmentType.PUBLISHED,
+        source_name: str = "PDF Import",
+    ) -> ConfirmPdfReferenceResult:
+        """Confirm staged PDF suggestion and insert article + attachment into review."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        parsed_article = (
+            article
+            if isinstance(article, ArticleInput)
+            else ArticleInput.model_validate(article)
+        )
+        return confirm_pdf_as_reference(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            user_id=caller_user_id,
+            staging_id=staging_id,
+            article=parsed_article,
+            confirm=confirm,
+            attachment_type=attachment_type,
+            source_name=source_name,
+        )
+
+    def preview_bulk_pdf_matches(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        files: list[tuple[str, bytes]],
+    ) -> BulkPdfPreviewReport:
+        """Validate, stage, and score bulk uploaded PDFs for manual review/confirmation."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return preview_bulk_pdf_matches(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            user_id=caller_user_id,
+            files=files,
+        )
+
+    def confirm_bulk_pdf_matches(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        assignments: list[BulkPdfConfirmAssignment | dict[str, Any]],
+    ) -> list[ArticleAttachmentInfo]:
+        """Confirm reviewed bulk PDF assignments from staging."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        parsed = [
+            a
+            if isinstance(a, BulkPdfConfirmAssignment)
+            else BulkPdfConfirmAssignment.model_validate(a)
+            for a in assignments
+        ]
+        return confirm_bulk_pdf_matches(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            user_id=caller_user_id,
+            assignments=parsed,
+        )
+
+    def list_article_attachments(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+        *,
+        include_inactive: bool = False,
+    ) -> list[ArticleAttachmentInfo]:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        return list_article_attachments(
+            self.db, review_id, article_id, include_inactive=include_inactive
+        )
+
+    def add_article_attachment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        filename: str,
+        pdf_bytes: bytes,
+        attachment_type: AttachmentType = AttachmentType.PUBLISHED,
+        is_primary: bool | None = None,
+        source: PdfSource = PdfSource.UPLOAD,
+    ) -> ArticleAttachmentInfo:
+        self._require_curation_or_agent_member(review_id, caller_user_id)
+        return add_article_attachment(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            article_id=article_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            attachment_type=attachment_type,
+            source=source,
+            is_primary=is_primary,
+            actor_user_id=caller_user_id,
+        )
+
+    def set_primary_attachment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        attachment_id: str,
+    ) -> ArticleAttachmentInfo:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return set_primary_attachment(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            actor_user_id=caller_user_id,
+        )
+
+    def replace_article_attachment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        attachment_id: str,
+        filename: str,
+        pdf_bytes: bytes,
+        source: PdfSource = PdfSource.UPLOAD,
+    ) -> ArticleAttachmentInfo:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return replace_article_attachment(
+            self.db,
+            self.settings,
+            review_id=review_id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            source=source,
+            actor_user_id=caller_user_id,
+        )
+
+    def remove_article_attachment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        attachment_id: str,
+        reason: str = "",
+    ) -> ArticleAttachmentInfo:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return remove_article_attachment(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            reason=reason,
+            actor_user_id=caller_user_id,
+        )
+
+    def run_ocr_on_attachment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        attachment_id: str,
+        ocr_fn: Any = None,
+        provider_name: str | None = None,
+    ) -> OcrRunResult:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return run_ocr_on_attachment(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            attachment_id=attachment_id,
+            actor_user_id=caller_user_id,
+            ocr_fn=ocr_fn,
+            provider_name=provider_name,
+        )
 
     def locate_evidence_quote(
         self, article_id: str, caller_user_id: str, *, quote: str

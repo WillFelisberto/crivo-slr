@@ -147,10 +147,29 @@ class FullTextStatus(StrEnum):
 
 class PdfSource(StrEnum):
     UPLOAD = "upload"
+    LIBRARY = "library"
+    PDF_IMPORT = "pdf_import"
     UNPAYWALL = "unpaywall"
     OPENALEX = "openalex"
     EUROPEPMC = "europepmc"
     ARXIV = "arxiv"
+
+
+class AttachmentType(StrEnum):
+    PUBLISHED = "published"
+    PREPRINT = "preprint"
+    SUPPLEMENT = "supplement"
+    CORRECTION = "correction"
+    OTHER = "other"
+
+
+class PdfPipelineStatus(StrEnum):
+    UPLOADED = "uploaded"
+    VALIDATING = "validating"
+    EXTRACTING = "extracting"
+    OCR_PENDING = "ocr_pending"
+    READY = "ready"
+    FAILED = "failed"
 
 
 class ReferenceFormat(StrEnum):
@@ -1333,6 +1352,40 @@ class ArticlePdfInfo(BaseModel):
     source: PdfSource
     page_count: int
     created_at: str
+    sha256: str = ""
+    attachment_type: str = "published"
+    version: int = 1
+    is_primary: bool = True
+    pipeline_status: str = "ready"
+    ocr_applied: bool = False
+
+
+class ArticleAttachmentInfo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    attachment_type: AttachmentType = AttachmentType.PUBLISHED
+    original_filename: str
+    sha256: str
+    size_bytes: int = 0
+    source: PdfSource = PdfSource.UPLOAD
+    version: int = 1
+    is_primary: bool = False
+    pipeline_status: PdfPipelineStatus = PdfPipelineStatus.READY
+    pipeline_error: str = ""
+    page_count: int = 0
+    ocr_applied: bool = False
+    ocr_provider: str = ""
+    ocr_error: str = ""
+    library_file_id: str | None = None
+    uploaded_by: str | None = None
+    replaced_by_id: str | None = None
+    status: Literal["active", "replaced", "removed"] = "active"
+    removed_at: str | None = None
+    removed_by: str | None = None
+    created_at: str
 
 
 class ArticleFullTextResponse(BaseModel):
@@ -1344,6 +1397,12 @@ class ArticleFullTextResponse(BaseModel):
     source: PdfSource
     page_count: int
     pages: list[PdfPageText]
+    attachment_id: str | None = None
+    sha256: str = ""
+    pipeline_status: str = "ready"
+    ocr_applied: bool = False
+    ocr_provider: str = ""
+    text_source: Literal["native", "ocr", "empty"] = "native"
 
 
 class EvidenceLocationMatch(BaseModel):
@@ -1371,6 +1430,60 @@ class BulkPdfUnmatchedEntry(BaseModel):
     reason: str
 
 
+class BulkPdfCandidateMatch(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    article_title: str
+    year: int | None = None
+    doi: str | None = None
+    match_method: str
+    confidence: float
+    reason: str = ""
+
+
+class BulkPdfPreviewItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    staging_id: str | None = None
+    filename: str
+    sha256: str = ""
+    size_bytes: int = 0
+    page_count: int = 0
+    pipeline_status: PdfPipelineStatus = PdfPipelineStatus.READY
+    pipeline_error: str = ""
+    match_status: Literal["matched", "ambiguous", "unmatched", "failed"] = "unmatched"
+    suggested_article_id: str | None = None
+    suggested_article_title: str | None = None
+    match_method: str | None = None
+    confidence: float = 0.0
+    reason: str = ""
+    candidates: list[BulkPdfCandidateMatch] = Field(default_factory=list)
+
+
+class BulkPdfPreviewReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    total_files: int
+    matched_count: int
+    ambiguous_count: int
+    unmatched_count: int
+    failed_count: int
+    items: list[BulkPdfPreviewItem] = Field(default_factory=list)
+
+
+class BulkPdfConfirmAssignment(BaseModel):
+    staging_id: str = Field(min_length=1)
+    article_id: str = Field(min_length=1)
+    attachment_type: AttachmentType = AttachmentType.PUBLISHED
+    is_primary: bool = True
+
+
+class BulkPdfConfirmRequest(BaseModel):
+    assignments: list[BulkPdfConfirmAssignment] = Field(min_length=1)
+
+
 class BulkPdfUploadReport(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -1379,6 +1492,69 @@ class BulkPdfUploadReport(BaseModel):
     matched_count: int
     matched: list[BulkPdfMatchEntry]
     unmatched: list[BulkPdfUnmatchedEntry]
+    ambiguous_count: int = 0
+    ambiguous: list[BulkPdfPreviewItem] = Field(default_factory=list)
+    failed_count: int = 0
+    items: list[BulkPdfPreviewItem] = Field(default_factory=list)
+
+
+class PdfReferenceSuggestion(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    staging_id: str
+    filename: str
+    sha256: str
+    size_bytes: int
+    page_count: int
+    pipeline_status: PdfPipelineStatus
+    status: Literal[
+        "ready_for_confirmation",
+        "missing_doi",
+        "ambiguous_doi",
+        "metadata_not_found",
+    ]
+    requires_confirmation: bool = True
+    detected_doi: str | None = None
+    candidate_dois: list[str] = Field(default_factory=list)
+    detected_pmid: str | None = None
+    detected_arxiv_id: str | None = None
+    metadata_source: str = "pdf_heuristic"
+    suggested_article: ArticleInput
+    duplicate_article_id: str | None = None
+    duplicate_article_title: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class ConfirmPdfReferenceRequest(BaseModel):
+    staging_id: str = Field(min_length=1)
+    confirm: bool = True
+    article: ArticleInput
+    attachment_type: AttachmentType = AttachmentType.PUBLISHED
+    source_name: str = Field(default="PDF Import", min_length=1, max_length=200)
+
+
+class ConfirmPdfReferenceResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article: ArticleRecord
+    attachment: ArticleAttachmentInfo
+    batch_id: str
+
+
+class OcrRunResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    attachment: ArticleAttachmentInfo
+    success: bool
+    ocr_provider: str = ""
+    chars_extracted: int = 0
+    error: str = ""
+    sha256_preserved: bool = True
+    original_readable: bool = True
+
+
+class RemoveAttachmentRequest(BaseModel):
+    reason: str = Field(default="", max_length=1000)
 
 
 class OpenAccessItemResult(BaseModel):

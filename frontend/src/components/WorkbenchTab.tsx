@@ -27,9 +27,13 @@ import {
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { LibraryAttachModal } from './LibraryAttachModal';
+import { AttachmentsBar } from './AttachmentsBar';
 import type {
   ArticleFullTextResponse,
   ArticleScreeningView,
+  AttachmentType,
+  BulkPdfConfirmAssignment,
+  BulkPdfPreviewReport,
   DecisionValue,
   ReviewDetail,
   ReviewProtocol,
@@ -219,6 +223,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfPage, setPdfPage] = useState<number>(1);
   const [pdfFulltext, setPdfFulltext] = useState<ArticleFullTextResponse | null>(null);
+  const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(null);
+  const [attachmentRefreshNonce, setAttachmentRefreshNonce] = useState(0);
+
+  // Bulk PDF auto-match preview modal state
+  const [bulkPreview, setBulkPreview] = useState<BulkPdfPreviewReport | null>(null);
+  const [bulkAssign, setBulkAssign] = useState<
+    Record<string, { articleId: string; attachmentType: AttachmentType }>
+  >({});
 
   const labelInputRef = useRef<HTMLInputElement | null>(null);
   const notesInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -335,6 +347,11 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     }
   }, [activeView?.article.id, screeningStage, historyOpen, review.id]);
 
+  useEffect(() => {
+    setSelectedAttachmentId(null);
+    setPdfPage(1);
+  }, [activeView?.article.id]);
+
   // Clean up Blob URL when switching articles or closing PDF
   useEffect(() => {
     let cancelled = false;
@@ -349,13 +366,20 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     (async () => {
       try {
         if (surfaceMode === 'web') {
-          const url = await transport.fetchPdfBlobUrl(activeView.article.id);
+          const url = await transport.fetchPdfBlobUrl(
+            activeView.article.id,
+            selectedAttachmentId
+          );
           if (!cancelled && url) {
             activeUrl = url;
             setPdfBlobUrl(url);
           }
         }
-        const ft = await transport.getArticleFulltext(activeView.article.id);
+        const ft = await transport.getArticleFulltext(
+          activeView.article.id,
+          undefined,
+          selectedAttachmentId
+        );
         if (!cancelled) setPdfFulltext(ft);
       } catch {
         // Ignore transient PDF load error
@@ -366,7 +390,14 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       cancelled = true;
       if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
-  }, [pdfOpen, activeView?.article.id, activeView?.article.pdf_status, surfaceMode]);
+  }, [
+    pdfOpen,
+    activeView?.article.id,
+    activeView?.article.pdf_status,
+    selectedAttachmentId,
+    attachmentRefreshNonce,
+    surfaceMode,
+  ]);
 
   const castVote = useCallback(
     async (
@@ -721,16 +752,60 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const rep = await transport.bulkUploadPdfs(review.id, files);
-      setNotice(
-        `Bulk PDF Upload: ${rep.matched_count}/${rep.total_files} matched & attached.`
-      );
-      await loadWorkbench();
+      const rep = await transport.previewBulkPdfMatches(review.id, files);
+      const initial: Record<string, { articleId: string; attachmentType: AttachmentType }> = {};
+      for (const item of rep.items) {
+        if (item.staging_id) {
+          initial[item.staging_id] = {
+            articleId:
+              item.match_status === 'matched' && item.suggested_article_id
+                ? item.suggested_article_id
+                : '',
+            attachmentType: 'published',
+          };
+        }
+      }
+      setBulkAssign(initial);
+      setBulkPreview(rep);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Bulk PDF upload failed.');
+      setError(err instanceof Error ? err.message : 'Bulk PDF preview failed.');
     } finally {
       setBusy(false);
       if (bulkPdfInputRef.current) bulkPdfInputRef.current.value = '';
+    }
+  };
+
+  const handleConfirmBulkPreview = async () => {
+    if (!bulkPreview) return;
+    const assignments: BulkPdfConfirmAssignment[] = [];
+    for (const item of bulkPreview.items) {
+      if (!item.staging_id) continue;
+      const chosen = bulkAssign[item.staging_id];
+      if (chosen?.articleId) {
+        assignments.push({
+          staging_id: item.staging_id,
+          article_id: chosen.articleId,
+          attachment_type: chosen.attachmentType,
+          is_primary: true,
+        });
+      }
+    }
+    if (assignments.length === 0) {
+      setBulkPreview(null);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const attached = await transport.confirmBulkPdfMatches(review.id, assignments);
+      setBulkPreview(null);
+      setNotice(`Bulk PDF Upload: ${attached.length}/${bulkPreview.total_files} attached.`);
+      await loadWorkbench();
+      setAttachmentRefreshNonce((n) => n + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk PDF confirm failed.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -2167,9 +2242,16 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 {pdfOpen && (
                   <div className="xl:col-span-6 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-2 flex flex-col gap-2 min-h-[420px]">
                     <div className="flex items-center justify-between text-xs px-1">
-                      <span className="font-semibold">
-                        {t.wbPdfViewerTitle} (p.{pdfPage})
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">
+                          {t.wbPdfViewerTitle} (p.{pdfPage})
+                        </span>
+                        {pdfFulltext?.text_source === 'ocr' && (
+                          <span className="rounded bg-sky-500/15 text-sky-500 px-1.5 py-0.5 text-[10px] font-semibold">
+                            {t.pdfOcrLayerBadge}
+                          </span>
+                        )}
+                      </div>
                       {pdfFulltext && (
                         <div className="flex items-center gap-1">
                           <button
@@ -2196,6 +2278,22 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                         </div>
                       )}
                     </div>
+
+                    <AttachmentsBar
+                      t={t}
+                      reviewId={review.id}
+                      articleId={activeView.article.id}
+                      canEdit={canVote}
+                      selectedAttachmentId={selectedAttachmentId}
+                      onSelectAttachment={(id) => {
+                        setSelectedAttachmentId(id);
+                        setPdfPage(1);
+                      }}
+                      onAttachmentsChanged={async () => {
+                        await loadWorkbench();
+                        setAttachmentRefreshNonce((n) => n + 1);
+                      }}
+                    />
 
                     {pdfBlobUrl ? (
                       <iframe
@@ -2434,6 +2532,146 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           onClose={() => setLibraryAttachArticleId(null)}
           onAttached={() => loadWorkbench()}
         />
+      )}
+
+      {/* Bulk PDF Auto-Match Preview Modal */}
+      {bulkPreview && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-3xl max-h-[85vh] overflow-y-auto rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4 shadow-xl text-xs">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">{t.pdfBulkPreviewTitle}</h3>
+                <p className="text-[11px] text-[var(--crivo-text-secondary)]">
+                  {t.pdfBulkMatched}: {bulkPreview.matched_count} · {t.pdfBulkAmbiguous}:{' '}
+                  {bulkPreview.ambiguous_count} · {t.pdfBulkUnmatched}:{' '}
+                  {bulkPreview.unmatched_count} · {t.pdfBulkFailed}:{' '}
+                  {bulkPreview.failed_count}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkPreview(null)}
+                className="text-xs text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              {bulkPreview.items.map((item, idx) => {
+                const sid = item.staging_id;
+                const val = sid ? bulkAssign[sid] : undefined;
+                const badgeClass =
+                  item.match_status === 'matched'
+                    ? 'bg-emerald-500/15 text-emerald-500'
+                    : item.match_status === 'ambiguous'
+                    ? 'bg-amber-500/15 text-amber-500'
+                    : item.match_status === 'failed'
+                    ? 'bg-rose-500/15 text-rose-500'
+                    : 'bg-slate-500/15 text-slate-400';
+                return (
+                  <div
+                    key={`${item.filename}-${idx}`}
+                    className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-3 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold">{item.filename}</span>
+                        <span className="font-mono text-[10px] text-[var(--crivo-text-tertiary)]">
+                          {item.page_count}p · {item.pipeline_status}
+                        </span>
+                      </div>
+                      <span className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${badgeClass}`}>
+                        {item.match_status}
+                        {item.confidence > 0 ? ` (${Math.round(item.confidence * 100)}%)` : ''}
+                      </span>
+                    </div>
+                    {item.reason && (
+                      <div className="text-[11px] text-[var(--crivo-text-secondary)]">
+                        {item.reason}
+                      </div>
+                    )}
+                    {sid && (
+                      <div className="flex flex-wrap gap-2">
+                        <select
+                          value={val?.articleId ?? ''}
+                          onChange={(e) =>
+                            setBulkAssign((prev) => ({
+                              ...prev,
+                              [sid]: {
+                                articleId: e.target.value,
+                                attachmentType: val?.attachmentType ?? 'published',
+                              },
+                            }))
+                          }
+                          className="flex-1 min-w-[220px] rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1 text-xs"
+                        >
+                          <option value="">{t.pdfBulkSkipOption}</option>
+                          {item.candidates.map((c) => (
+                            <option key={`cand-${c.article_id}`} value={c.article_id}>
+                              ★ {Math.round(c.confidence * 100)}% — {c.article_title}
+                            </option>
+                          ))}
+                          {articles
+                            .filter(
+                              (a) =>
+                                !item.candidates.some((c) => c.article_id === a.article.id)
+                            )
+                            .map((a) => (
+                              <option key={a.article.id} value={a.article.id}>
+                                {a.article.title} ({a.article.year ?? '-'})
+                              </option>
+                            ))}
+                        </select>
+                        <select
+                          value={val?.attachmentType ?? 'published'}
+                          onChange={(e) =>
+                            setBulkAssign((prev) => ({
+                              ...prev,
+                              [sid]: {
+                                articleId: val?.articleId ?? '',
+                                attachmentType: e.target.value as AttachmentType,
+                              },
+                            }))
+                          }
+                          className="rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1 text-xs"
+                        >
+                          <option value="published">published</option>
+                          <option value="preprint">preprint</option>
+                          <option value="supplement">supplement</option>
+                          <option value="correction">correction</option>
+                          <option value="other">other</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkPreview(null)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmBulkPreview()}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white px-3.5 py-1.5 font-semibold cursor-pointer"
+              >
+                {t.pdfBulkConfirmBtn}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

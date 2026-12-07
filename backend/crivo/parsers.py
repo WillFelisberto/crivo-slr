@@ -924,3 +924,268 @@ def export_csv(articles: list[ArticleRecord]) -> str:
             ]
         )
     return buf.getvalue()
+
+
+_PDF_DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)", re.IGNORECASE)
+_PDF_PMID_RE = re.compile(r"\bPMID\s*[:#]?\s*(\d{5,9})\b", re.IGNORECASE)
+_PDF_ARXIV_RE = re.compile(r"\barXiv\s*:\s*(\d{4}\.\d{4,5}(?:v\d+)?)\b", re.IGNORECASE)
+_PDF_REF_HEADING_RE = re.compile(
+    r"^\s*(?:references|bibliography|refer[eê]ncias(?:\s+bibliogr[aá]ficas)?)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_PDF_ABSTRACT_RE = re.compile(
+    r"(?:^|\n)\s*abstract\s*[:.\-]?\s*(.+?)(?=\n\s*(?:1[\.\s]|introduction|keywords|background|methods)\b|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_JATS_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _strip_front_section(text: str) -> str:
+    """Truncate text before the References/Bibliography section so cited DOIs are ignored."""
+    match = _PDF_REF_HEADING_RE.search(text)
+    if match:
+        return text[: match.start()]
+    return text
+
+
+def _clean_doi_candidate(raw: str) -> str | None:
+    cleaned = raw.strip().rstrip(".,;)]}>\"'")
+    return normalize_doi(cleaned)
+
+
+def extract_pdf_identifiers_and_heuristics(
+    filename: str,
+    pages: list[Any],
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Extract normalized DOIs, PMIDs, arXiv IDs, and heuristic bibliographic fields
+    from PDF metadata, filename, and front pages (excluding References section).
+    """
+    meta = metadata or {}
+    meta_title = str(meta.get("title") or "").strip()
+    meta_author = str(meta.get("author") or "").strip()
+    meta_subject = str(meta.get("subject") or "").strip()
+    meta_keywords = str(meta.get("keywords") or "").strip()
+
+    front_pages: list[str] = []
+    for p in pages[:2]:
+        text_val = getattr(p, "text", None)
+        if text_val is None and isinstance(p, dict):
+            text_val = p.get("text", "")
+        if text_val:
+            front_pages.append(_strip_front_section(str(text_val)))
+
+    stem_raw = Path(filename or "").stem.replace("_", "/")
+    scan_corpus = "\n".join(
+        part
+        for part in [
+            meta_title,
+            meta_subject,
+            meta_keywords,
+            filename,
+            stem_raw,
+            *front_pages,
+        ]
+        if part
+    )
+
+    candidate_dois: list[str] = []
+    seen_dois: set[str] = set()
+    for match in _PDF_DOI_RE.finditer(scan_corpus):
+        cand = _clean_doi_candidate(match.group(1))
+        if cand and cand not in seen_dois:
+            seen_dois.add(cand)
+            candidate_dois.append(cand)
+
+    pmids: list[str] = []
+    for match in _PDF_PMID_RE.finditer(scan_corpus):
+        cand_pmid = normalize_pmid(match.group(1))
+        if cand_pmid and cand_pmid not in pmids:
+            pmids.append(cand_pmid)
+
+    arxiv_ids: list[str] = []
+    for match in _PDF_ARXIV_RE.finditer(scan_corpus):
+        cand_ax = normalize_arxiv_id(match.group(1))
+        if cand_ax and cand_ax not in arxiv_ids:
+            arxiv_ids.append(cand_ax)
+    stem_arxiv = normalize_arxiv_id(Path(filename or "").stem)
+    if stem_arxiv and stem_arxiv not in arxiv_ids:
+        arxiv_ids.append(stem_arxiv)
+
+    # Heuristic title
+    generic_titles = {"untitled", "microsoft word", "document", "slide 1", "paper"}
+    title = ""
+    if meta_title and meta_title.casefold() not in generic_titles and len(meta_title) >= 6:
+        title = " ".join(meta_title.split())
+    if not title and front_pages:
+        lines = [
+            " ".join(ln.split())
+            for ln in front_pages[0].splitlines()
+            if len(ln.strip()) >= 8
+            and not ln.strip().lower().startswith(("http://", "https://", "doi:", "arxiv:"))
+        ]
+        if lines:
+            title = lines[0][:300]
+    if not title:
+        cleaned_stem = " ".join(Path(filename or "Uploaded PDF").stem.replace("_", " ").replace("-", " ").split())
+        title = cleaned_stem or "Uploaded PDF"
+
+    # Heuristic authors
+    authors: list[str] = []
+    if meta_author:
+        raw_parts = re.split(r"[;,]|\s+and\s+", meta_author)
+        authors = deduplicate_clean_strings(raw_parts)
+
+    # Heuristic year
+    year: int | None = None
+    for probe in [str(meta.get("creationDate") or ""), *front_pages]:
+        yr = _extract_year(probe)
+        if yr is not None:
+            year = yr
+            break
+
+    # Heuristic abstract
+    abstract = ""
+    if front_pages:
+        abs_match = _PDF_ABSTRACT_RE.search(front_pages[0])
+        if abs_match:
+            abstract = " ".join(abs_match.group(1).split())[:2000]
+        elif len(front_pages[0].strip()) >= 40:
+            abstract = " ".join(front_pages[0].split())[:1500]
+
+    return {
+        "candidate_dois": candidate_dois,
+        "detected_doi": candidate_dois[0] if len(candidate_dois) == 1 else None,
+        "detected_pmid": pmids[0] if pmids else None,
+        "detected_arxiv_id": arxiv_ids[0] if arxiv_ids else None,
+        "title": title,
+        "authors": authors,
+        "year": year,
+        "abstract": abstract,
+        "keywords": deduplicate_clean_strings(re.split(r"[;,]", meta_keywords)) if meta_keywords else [],
+    }
+
+
+def parse_crossref_message_to_article(
+    message: dict[str, Any],
+    *,
+    fallback_doi: str | None = None,
+    fallback_pmid: str | None = None,
+    fallback_arxiv_id: str | None = None,
+) -> ArticleInput:
+    """Convert a CrossRef `/works/{doi}` `message` payload into an `ArticleInput`."""
+    titles = message.get("title") or []
+    title = " ".join(str(titles[0]).split()) if isinstance(titles, list) and titles else str(titles or "").strip()
+    if not title:
+        title = fallback_doi or "Untitled CrossRef Record"
+
+    authors: list[str] = []
+    for a in message.get("author") or []:
+        if not isinstance(a, dict):
+            continue
+        family = str(a.get("family") or "").strip()
+        given = str(a.get("given") or "").strip()
+        name = f"{family}, {given}".strip(", ") if (family or given) else str(a.get("name") or "").strip()
+        if name:
+            authors.append(name)
+
+    year: int | None = None
+    for date_key in ("published-print", "published-online", "published", "issued", "created"):
+        part = (message.get(date_key) or {}).get("date-parts")
+        if isinstance(part, list) and part and isinstance(part[0], list) and part[0]:
+            year = _extract_year(part[0][0])
+            if year is not None:
+                break
+
+    containers = message.get("container-title") or []
+    journal = str(containers[0]).strip() if isinstance(containers, list) and containers else str(containers or "").strip()
+    raw_abs = str(message.get("abstract") or "")
+    abstract = " ".join(_JATS_TAG_RE.sub(" ", raw_abs).split()) if raw_abs else ""
+    doi = normalize_doi(str(message.get("DOI") or fallback_doi or "")) or fallback_doi
+
+    return ArticleInput(
+        title=title,
+        abstract=abstract,
+        authors=deduplicate_clean_strings(authors),
+        year=year,
+        journal=journal,
+        volume=str(message.get("volume") or "").strip(),
+        issue=str(message.get("issue") or "").strip(),
+        pages=str(message.get("page") or "").strip(),
+        doi=doi,
+        pmid=fallback_pmid,
+        arxiv_id=fallback_arxiv_id,
+        url=str(message.get("URL") or (f"https://doi.org/{doi}" if doi else "")).strip(),
+        language=str(message.get("language") or "").strip(),
+        publication_type=str(message.get("type") or "").strip(),
+        keywords=deduplicate_clean_strings([str(s) for s in (message.get("subject") or [])]),
+        raw_payload={"source": "crossref", "crossref": message},
+    )
+
+
+def parse_openalex_work_to_article(
+    work: dict[str, Any],
+    *,
+    fallback_doi: str | None = None,
+    fallback_pmid: str | None = None,
+    fallback_arxiv_id: str | None = None,
+) -> ArticleInput:
+    """Convert an OpenAlex `/works/{id}` payload into an `ArticleInput`."""
+    title = " ".join(str(work.get("title") or work.get("display_name") or "").split())
+    if not title:
+        title = fallback_doi or "Untitled OpenAlex Record"
+
+    authors: list[str] = []
+    for auth in work.get("authorships") or []:
+        if not isinstance(auth, dict):
+            continue
+        author_obj = auth.get("author") or {}
+        name = str(author_obj.get("display_name") or auth.get("raw_author_name") or "").strip()
+        if name:
+            authors.append(name)
+
+    year = _extract_year(work.get("publication_year"))
+    primary_loc = work.get("primary_location") or {}
+    source_obj = primary_loc.get("source") or {}
+    journal = str(source_obj.get("display_name") or "").strip()
+
+    abstract = ""
+    inv_idx = work.get("abstract_inverted_index")
+    if isinstance(inv_idx, dict) and inv_idx:
+        positions: list[tuple[int, str]] = []
+        for word, locs in inv_idx.items():
+            if isinstance(locs, list):
+                for pos in locs:
+                    if isinstance(pos, int):
+                        positions.append((pos, str(word)))
+        if positions:
+            positions.sort(key=lambda item: item[0])
+            abstract = " ".join(w for _, w in positions)
+
+    doi = normalize_doi(str(work.get("doi") or fallback_doi or "")) or fallback_doi
+    ids_obj = work.get("ids") or {}
+    pmid = normalize_pmid(str(ids_obj.get("pmid") or fallback_pmid or "")) or fallback_pmid
+
+    concepts = [
+        str(c.get("display_name") or "").strip()
+        for c in (work.get("concepts") or [])[:8]
+        if isinstance(c, dict) and c.get("display_name")
+    ]
+
+    return ArticleInput(
+        title=title,
+        abstract=abstract,
+        authors=deduplicate_clean_strings(authors),
+        year=year,
+        journal=journal,
+        doi=doi,
+        pmid=pmid,
+        arxiv_id=fallback_arxiv_id,
+        url=str(work.get("id") or (f"https://doi.org/{doi}" if doi else "")).strip(),
+        language=str(work.get("language") or "").strip(),
+        publication_type=str(work.get("type") or "").strip(),
+        keywords=deduplicate_clean_strings(concepts),
+        raw_payload={"source": "openalex", "openalex_id": work.get("id")},
+    )
+

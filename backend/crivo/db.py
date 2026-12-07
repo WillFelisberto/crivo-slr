@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -252,6 +253,39 @@ CREATE TABLE IF NOT EXISTS article_pdfs (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS article_attachments (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    attachment_type TEXT NOT NULL DEFAULT 'published'
+        CHECK (attachment_type IN ('published', 'preprint', 'supplement', 'correction', 'other')),
+    file_path TEXT NOT NULL,
+    original_filename TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    source TEXT NOT NULL DEFAULT 'upload'
+        CHECK (source IN ('upload', 'library', 'unpaywall', 'openalex', 'europepmc', 'arxiv', 'pdf_import')),
+    version INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1),
+    is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+    pipeline_status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (pipeline_status IN ('uploaded', 'validating', 'extracting', 'ocr_pending', 'ready', 'failed')),
+    pipeline_error TEXT NOT NULL DEFAULT '',
+    page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+    extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+    ocr_pages_json TEXT NOT NULL DEFAULT '[]',
+    ocr_applied INTEGER NOT NULL DEFAULT 0 CHECK (ocr_applied IN (0, 1)),
+    ocr_provider TEXT NOT NULL DEFAULT '',
+    ocr_error TEXT NOT NULL DEFAULT '',
+    library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+    uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    replaced_by_id TEXT REFERENCES article_attachments(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'replaced', 'removed')),
+    removed_at TEXT,
+    removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS extraction_schemas (
     id TEXT PRIMARY KEY,
     review_id TEXT NOT NULL UNIQUE REFERENCES reviews(id) ON DELETE CASCADE,
@@ -395,6 +429,9 @@ CREATE INDEX IF NOT EXISTS idx_library_files_user_sha ON library_files(user_id, 
 CREATE INDEX IF NOT EXISTS idx_library_items_user ON library_items(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_library_review_links_file ON library_review_links(library_file_id);
 CREATE INDEX IF NOT EXISTS idx_library_review_links_review ON library_review_links(review_id, article_id);
+CREATE INDEX IF NOT EXISTS idx_article_attachments_article ON article_attachments(article_id, status);
+CREATE INDEX IF NOT EXISTS idx_article_attachments_review ON article_attachments(review_id, status);
+CREATE INDEX IF NOT EXISTS idx_article_attachments_sha ON article_attachments(article_id, sha256);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -408,6 +445,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "article_user_annotations",
         "screening_decision_history",
         "article_pdfs",
+        "article_attachments",
         "extraction_schemas",
         "extractions",
         "audit_log",
@@ -628,6 +666,60 @@ class Database:
                   AND a.batch_id IS NOT NULL
                 """
             )
+
+            # Idempotent backfill from legacy article_pdfs -> article_attachments
+            legacy_pdf_rows = conn.execute(
+                """
+                SELECT ap.*, a.review_id
+                FROM article_pdfs ap
+                JOIN articles a ON a.id = ap.article_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM article_attachments aa
+                    WHERE aa.article_id = ap.article_id
+                      AND aa.status = 'active'
+                )
+                """
+            ).fetchall()
+            for row in legacy_pdf_rows:
+                fpath = Path(str(row["file_path"]))
+                size_bytes = 0
+                sha256_val = ""
+                if fpath.is_file():
+                    try:
+                        raw = fpath.read_bytes()
+                        size_bytes = len(raw)
+                        sha256_val = hashlib.sha256(raw).hexdigest()
+                    except OSError:
+                        sha256_val = ""
+                if not sha256_val:
+                    sha256_val = hashlib.sha256(str(row["file_path"]).encode("utf-8")).hexdigest()
+                source_val = "library" if row["library_file_id"] else str(row["source"])
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO article_attachments (
+                        id, review_id, article_id, attachment_type, file_path,
+                        original_filename, sha256, size_bytes, source,
+                        version, is_primary, pipeline_status, pipeline_error,
+                        page_count, extracted_pages_json, ocr_pages_json,
+                        ocr_applied, ocr_provider, ocr_error, library_file_id,
+                        status, created_at
+                    ) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, 1, 1, 'ready', '', ?, ?, '[]', 0, '', '', ?, 'active', ?)
+                    """,
+                    (
+                        str(row["id"]),
+                        str(row["review_id"]),
+                        str(row["article_id"]),
+                        str(row["file_path"]),
+                        str(row["original_filename"]),
+                        sha256_val,
+                        size_bytes,
+                        source_val,
+                        int(row["page_count"] or 0),
+                        str(row["extracted_pages_json"] or "[]"),
+                        row["library_file_id"],
+                        str(row["created_at"]),
+                    ),
+                )
 
     def get_pragmas(self) -> dict[str, Any]:
         """Inspect active SQLite connection pragmas (used in health checks and tests)."""

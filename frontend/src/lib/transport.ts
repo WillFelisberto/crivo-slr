@@ -5,21 +5,26 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import type {
   ArticleAnnotationRecord,
+  ArticleAttachmentInfo,
   ArticleExtractionsView,
   ArticleFullTextResponse,
   ArticleLifecycleResult,
   ArticlePdfInfo,
   ArticleRecord,
   ArticleScreeningView,
+  AttachmentType,
   AuditLogEntry,
   AuthTokenResponse,
   BatchDeletionImpact,
   BatchLifecycleResult,
   BulkLibraryAttachReport,
+  BulkPdfConfirmAssignment,
+  BulkPdfPreviewReport,
   BulkPdfUploadReport,
   CalibrationSampleReport,
   ComputeRatingsReport,
   ConflictItem,
+  ConfirmPdfReferenceResult,
   CopyArticlesRequest,
   CopyArticlesResult,
   DecisionValue,
@@ -39,7 +44,10 @@ import type {
   LibraryItemRecord,
   LibraryQuotaInfo,
   LibraryUploadResult,
+  OcrRunResult,
   OpenAccessFetchReport,
+  PdfReferenceArticleDraft,
+  PdfReferenceSuggestion,
   PrismaFlowReport,
   PrismaSAppendix,
   ProtocolFramework,
@@ -1108,16 +1116,24 @@ class TransportClient {
 
   public async getArticleFulltext(
     articleId: string,
-    pages?: number[]
+    pages?: number[],
+    attachmentId?: string | null,
+    preferOcr = true
   ): Promise<ArticleFullTextResponse> {
     if (this.mode === 'mcp') {
       return this.mcpCall('app_get_article_fulltext', {
         article_id: articleId,
         pages: pages ?? null,
+        attachment_id: attachmentId ?? null,
+        prefer_ocr: preferOcr,
       });
     }
-    const qs = pages && pages.length ? `?pages=${pages.join(',')}` : '';
-    return this.http(`/api/articles/${articleId}/fulltext${qs}`);
+    const qs = new URLSearchParams();
+    if (pages && pages.length) qs.set('pages', pages.join(','));
+    if (attachmentId) qs.set('attachment_id', attachmentId);
+    qs.set('prefer_ocr', String(preferOcr));
+    const qStr = qs.toString();
+    return this.http(`/api/articles/${articleId}/fulltext${qStr ? `?${qStr}` : ''}`);
   }
 
   public async locateEvidence(
@@ -1133,15 +1149,245 @@ class TransportClient {
     });
   }
 
-  public async fetchPdfBlobUrl(articleId: string): Promise<string | null> {
+  public async fetchPdfBlobUrl(
+    articleId: string,
+    attachmentId?: string | null
+  ): Promise<string | null> {
     if (this.mode === 'mcp') return null;
     const headers = new Headers();
     const token = this.getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
-    const resp = await fetch(`/api/articles/${articleId}/pdf`, { headers });
+    const qs = attachmentId ? `?attachment_id=${encodeURIComponent(attachmentId)}` : '';
+    const resp = await fetch(`/api/articles/${articleId}/pdf${qs}`, { headers });
     if (!resp.ok) return null;
     const blob = await resp.blob();
     return URL.createObjectURL(blob);
+  }
+
+  private async fileToBase64(file: File): Promise<string> {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let binary = '';
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  public async inspectPdfAsReference(
+    reviewId: string,
+    file: File
+  ): Promise<PdfReferenceSuggestion> {
+    if (this.mode === 'mcp') {
+      const contentBase64 = await this.fileToBase64(file);
+      return this.mcpCall('app_inspect_pdf_reference_base64', {
+        review_id: reviewId,
+        filename: file.name,
+        content_base64: contentBase64,
+      });
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    return this.http(`/api/reviews/${reviewId}/pdfs/inspect-reference`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async confirmPdfAsReference(
+    reviewId: string,
+    payload: {
+      staging_id: string;
+      confirm: boolean;
+      article: PdfReferenceArticleDraft;
+      attachment_type: AttachmentType;
+      source_name?: string;
+    }
+  ): Promise<ConfirmPdfReferenceResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_confirm_pdf_reference', {
+        review_id: reviewId,
+        staging_id: payload.staging_id,
+        article: payload.article,
+        confirm: payload.confirm,
+        attachment_type: payload.attachment_type,
+        source_name: payload.source_name ?? 'PDF Import',
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/pdfs/confirm-reference`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async previewBulkPdfMatches(
+    reviewId: string,
+    files: File[]
+  ): Promise<BulkPdfPreviewReport> {
+    if (this.mode === 'mcp') {
+      const encoded = await Promise.all(
+        files.map(async (f) => ({
+          filename: f.name,
+          content_base64: await this.fileToBase64(f),
+        }))
+      );
+      return this.mcpCall('app_preview_bulk_pdfs_base64', {
+        review_id: reviewId,
+        files: encoded,
+      });
+    }
+    const fd = new FormData();
+    for (const f of files) {
+      fd.append('files', f);
+    }
+    return this.http(`/api/reviews/${reviewId}/pdfs/bulk/preview`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async confirmBulkPdfMatches(
+    reviewId: string,
+    assignments: BulkPdfConfirmAssignment[]
+  ): Promise<ArticleAttachmentInfo[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_confirm_bulk_pdf_matches', {
+        review_id: reviewId,
+        assignments,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/pdfs/bulk/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({ assignments }),
+    });
+  }
+
+  public async listArticleAttachments(
+    reviewId: string,
+    articleId: string,
+    includeInactive = false
+  ): Promise<ArticleAttachmentInfo[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_article_attachments', {
+        review_id: reviewId,
+        article_id: articleId,
+        include_inactive: includeInactive,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/attachments?include_inactive=${String(includeInactive)}`
+    );
+  }
+
+  public async addArticleAttachment(
+    reviewId: string,
+    articleId: string,
+    file: File,
+    attachmentType: AttachmentType = 'published',
+    isPrimary?: boolean
+  ): Promise<ArticleAttachmentInfo> {
+    if (this.mode === 'mcp') {
+      const contentBase64 = await this.fileToBase64(file);
+      return this.mcpCall('app_add_attachment_base64', {
+        review_id: reviewId,
+        article_id: articleId,
+        filename: file.name,
+        content_base64: contentBase64,
+        attachment_type: attachmentType,
+        is_primary: isPrimary ?? null,
+      });
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('attachment_type', attachmentType);
+    if (isPrimary !== undefined) {
+      fd.append('is_primary', String(isPrimary));
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/${articleId}/attachments`, {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async setPrimaryAttachment(
+    reviewId: string,
+    articleId: string,
+    attachmentId: string
+  ): Promise<ArticleAttachmentInfo> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_set_primary_attachment', {
+        review_id: reviewId,
+        article_id: articleId,
+        attachment_id: attachmentId,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/attachments/${attachmentId}/primary`,
+      { method: 'PATCH' }
+    );
+  }
+
+  public async replaceArticleAttachment(
+    reviewId: string,
+    articleId: string,
+    attachmentId: string,
+    file: File
+  ): Promise<ArticleAttachmentInfo> {
+    if (this.mode === 'mcp') {
+      const contentBase64 = await this.fileToBase64(file);
+      return this.mcpCall('app_replace_attachment_base64', {
+        review_id: reviewId,
+        article_id: articleId,
+        attachment_id: attachmentId,
+        filename: file.name,
+        content_base64: contentBase64,
+      });
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/attachments/${attachmentId}/replace`,
+      { method: 'POST', body: fd }
+    );
+  }
+
+  public async removeArticleAttachment(
+    reviewId: string,
+    articleId: string,
+    attachmentId: string,
+    reason = ''
+  ): Promise<ArticleAttachmentInfo> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_remove_article_attachment', {
+        review_id: reviewId,
+        article_id: articleId,
+        attachment_id: attachmentId,
+        reason,
+      });
+    }
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/attachments/${attachmentId}${qs}`,
+      { method: 'DELETE' }
+    );
+  }
+
+  public async runAttachmentOcr(
+    reviewId: string,
+    articleId: string,
+    attachmentId: string
+  ): Promise<OcrRunResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_run_attachment_ocr', {
+        review_id: reviewId,
+        article_id: articleId,
+        attachment_id: attachmentId,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/articles/${articleId}/attachments/${attachmentId}/ocr`,
+      { method: 'POST' }
+    );
   }
 
   // ---------------------------------------------------------------------------

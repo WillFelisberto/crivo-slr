@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
+  FileText,
   GitMerge,
   Network,
   RotateCcw,
@@ -13,9 +14,12 @@ import {
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
 import type {
+  AttachmentType,
   BatchDeletionImpact,
   DuplicatePairItem,
   DuplicateResolutionHistoryItem,
+  PdfReferenceArticleDraft,
+  PdfReferenceSuggestion,
   ReviewDetail,
   SearchBatchInfo,
   SnowballDirection,
@@ -48,6 +52,12 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
   const [sbDirection, setSbDirection] = useState<SnowballDirection>('both');
   const [sbReport, setSbReport] = useState<SnowballReport | null>(null);
+
+  const [pdfRefFile, setPdfRefFile] = useState<File | null>(null);
+  const [pdfSuggestion, setPdfSuggestion] = useState<PdfReferenceSuggestion | null>(null);
+  const [pdfDraft, setPdfDraft] = useState<PdfReferenceArticleDraft | null>(null);
+  const [pdfDraftAuthors, setPdfDraftAuthors] = useState('');
+  const [pdfAttachType, setPdfAttachType] = useState<AttachmentType>('published');
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -230,6 +240,53 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
     }
   };
 
+  const handleInspectPdfAsReference = async () => {
+    if (!pdfRefFile) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const sug = await transport.inspectPdfAsReference(review.id, pdfRefFile);
+      setPdfSuggestion(sug);
+      setPdfDraft({ ...sug.suggested_article });
+      setPdfDraftAuthors((sug.suggested_article.authors || []).join('; '));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF inspection failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmPdfAsReference = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pdfSuggestion || !pdfDraft) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const authors = pdfDraftAuthors
+        .split(';')
+        .map((a) => a.trim())
+        .filter(Boolean);
+      const res = await transport.confirmPdfAsReference(review.id, {
+        staging_id: pdfSuggestion.staging_id,
+        confirm: true,
+        article: { ...pdfDraft, authors },
+        attachment_type: pdfAttachType,
+      });
+      setNotice(`Imported reference "${res.article.title}" with attached PDF.`);
+      setPdfSuggestion(null);
+      setPdfDraft(null);
+      setPdfRefFile(null);
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'PDF reference import failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {error && (
@@ -360,6 +417,188 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
             {t.impSnowballRun}
           </button>
         </div>
+      </div>
+
+      {/* Import PDF as New Reference (with DOI lookup + Human Confirmation) */}
+      <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-3">
+        <div className="flex items-center gap-2">
+          <FileText className="w-4 h-4 text-emerald-500" />
+          <h3 className="font-semibold text-sm">{t.pdfRefTitle}</h3>
+        </div>
+        <p className="text-xs text-[var(--crivo-text-secondary)]">{t.pdfRefDesc}</p>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="file"
+            accept="application/pdf,.pdf"
+            disabled={!canImport || busy}
+            onChange={(e) => {
+              setPdfRefFile(e.target.files?.[0] ?? null);
+              setPdfSuggestion(null);
+              setPdfDraft(null);
+            }}
+            className="flex-1 min-w-[200px] text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-500"
+          />
+          <button
+            type="button"
+            disabled={!canImport || !pdfRefFile || busy}
+            onClick={() => void handleInspectPdfAsReference()}
+            className="rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-50 text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+          >
+            {t.pdfRefInspectBtn}
+          </button>
+        </div>
+
+        {pdfSuggestion && pdfDraft && (
+          <form
+            onSubmit={handleConfirmPdfAsReference}
+            className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-4 space-y-3 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-500">
+                {pdfSuggestion.status === 'ready_for_confirmation'
+                  ? t.pdfRefStatusReady
+                  : pdfSuggestion.status === 'missing_doi'
+                  ? t.pdfRefStatusMissingDoi
+                  : pdfSuggestion.status === 'ambiguous_doi'
+                  ? t.pdfRefStatusAmbiguousDoi
+                  : t.pdfRefStatusNotFound}
+              </span>
+              <span className="font-mono text-[10px] text-[var(--crivo-text-tertiary)]">
+                {pdfSuggestion.page_count}p · {pdfSuggestion.pipeline_status} ·{' '}
+                {pdfSuggestion.metadata_source}
+              </span>
+            </div>
+
+            {pdfSuggestion.warnings.length > 0 && (
+              <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-500 space-y-0.5">
+                {pdfSuggestion.warnings.map((w, idx) => (
+                  <div key={idx}>• {w}</div>
+                ))}
+              </div>
+            )}
+
+            {pdfSuggestion.candidate_dois.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-[var(--crivo-text-secondary)]">DOIs:</span>
+                {pdfSuggestion.candidate_dois.map((d) => (
+                  <button
+                    key={d}
+                    type="button"
+                    onClick={() => setPdfDraft({ ...pdfDraft, doi: d })}
+                    className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] text-emerald-500 cursor-pointer"
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                  Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={pdfDraft.title}
+                  onChange={(e) => setPdfDraft({ ...pdfDraft, title: e.target.value })}
+                  className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                  Authors (; separated)
+                </label>
+                <input
+                  type="text"
+                  value={pdfDraftAuthors}
+                  onChange={(e) => setPdfDraftAuthors(e.target.value)}
+                  className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                    Year
+                  </label>
+                  <input
+                    type="number"
+                    value={pdfDraft.year ?? ''}
+                    onChange={(e) =>
+                      setPdfDraft({
+                        ...pdfDraft,
+                        year: e.target.value ? Number(e.target.value) : null,
+                      })
+                    }
+                    className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                    DOI
+                  </label>
+                  <input
+                    type="text"
+                    value={pdfDraft.doi ?? ''}
+                    onChange={(e) =>
+                      setPdfDraft({ ...pdfDraft, doi: e.target.value || null })
+                    }
+                    className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1.5 text-xs font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                    Type
+                  </label>
+                  <select
+                    value={pdfAttachType}
+                    onChange={(e) => setPdfAttachType(e.target.value as AttachmentType)}
+                    className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2 py-1.5 text-xs"
+                  >
+                    <option value="published">published</option>
+                    <option value="preprint">preprint</option>
+                    <option value="supplement">supplement</option>
+                    <option value="correction">correction</option>
+                    <option value="other">other</option>
+                  </select>
+                </div>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] text-[var(--crivo-text-secondary)] mb-0.5">
+                  Abstract
+                </label>
+                <textarea
+                  rows={2}
+                  value={pdfDraft.abstract}
+                  onChange={(e) => setPdfDraft({ ...pdfDraft, abstract: e.target.value })}
+                  className="w-full rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPdfSuggestion(null);
+                  setPdfDraft(null);
+                }}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 cursor-pointer"
+              >
+                {t.pdfRefCancelBtn}
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 font-semibold cursor-pointer"
+              >
+                {t.pdfRefConfirmBtn}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Search Batches Table */}

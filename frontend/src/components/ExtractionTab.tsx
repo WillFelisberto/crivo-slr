@@ -12,6 +12,7 @@ import {
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
 import { LibraryAttachModal } from './LibraryAttachModal';
+import { AttachmentsBar } from './AttachmentsBar';
 import type {
   ArticleExtractionsView,
   ArticleFullTextResponse,
@@ -64,6 +65,8 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfFulltext, setPdfFulltext] = useState<ArticleFullTextResponse | null>(null);
+  const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(null);
+  const [attachmentRefreshNonce, setAttachmentRefreshNonce] = useState(0);
 
   const [busy, setBusy] = useState(false);
   const [libraryAttachOpen, setLibraryAttachOpen] = useState(false);
@@ -132,6 +135,11 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
     studies.find((s) => s.article.id === selectedArticleId) ?? null;
 
   useEffect(() => {
+    setSelectedAttachmentId(null);
+    setPdfPage(1);
+  }, [selectedStudy?.article.id]);
+
+  useEffect(() => {
     let cancelled = false;
     let activeUrl: string | null = null;
 
@@ -144,13 +152,20 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
     (async () => {
       try {
         if (surfaceMode === 'web') {
-          const url = await transport.fetchPdfBlobUrl(selectedStudy.article.id);
+          const url = await transport.fetchPdfBlobUrl(
+            selectedStudy.article.id,
+            selectedAttachmentId
+          );
           if (!cancelled && url) {
             activeUrl = url;
             setPdfBlobUrl(url);
           }
         }
-        const ft = await transport.getArticleFulltext(selectedStudy.article.id);
+        const ft = await transport.getArticleFulltext(
+          selectedStudy.article.id,
+          undefined,
+          selectedAttachmentId
+        );
         if (!cancelled) setPdfFulltext(ft);
       } catch {
         // ignore transient pdf fetch error
@@ -161,7 +176,14 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
       cancelled = true;
       if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
-  }, [pdfOpen, selectedStudy?.article.id, selectedStudy?.article.pdf_status, surfaceMode]);
+  }, [
+    pdfOpen,
+    selectedStudy?.article.id,
+    selectedStudy?.article.pdf_status,
+    selectedAttachmentId,
+    attachmentRefreshNonce,
+    surfaceMode,
+  ]);
 
   const handleApplyTemplates = async () => {
     if (selectedTemplates.length === 0) return;
@@ -648,12 +670,19 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
             </div>
 
             {/* Side-by-Side PDF Reader */}
-            {pdfOpen && selectedStudy?.article.pdf_status === 'uploaded' && (
+            {pdfOpen && selectedStudy && selectedStudy.article.pdf_status === 'uploaded' && (
               <div className="xl:col-span-6 rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-3 flex flex-col gap-2 min-h-[540px]">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold">
-                    {t.wbPdfViewerTitle} (p.{pdfPage})
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">
+                      {t.wbPdfViewerTitle} (p.{pdfPage})
+                    </span>
+                    {pdfFulltext?.text_source === 'ocr' && (
+                      <span className="rounded bg-sky-500/15 text-sky-500 px-1.5 py-0.5 text-[10px] font-semibold">
+                        {t.pdfOcrLayerBadge}
+                      </span>
+                    )}
+                  </div>
                   {pdfFulltext && (
                     <div className="flex items-center gap-1">
                       <button
@@ -678,6 +707,22 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
                     </div>
                   )}
                 </div>
+
+                <AttachmentsBar
+                  t={t}
+                  reviewId={review.id}
+                  articleId={selectedStudy.article.id}
+                  canEdit={canExtract}
+                  selectedAttachmentId={selectedAttachmentId}
+                  onSelectAttachment={(id) => {
+                    setSelectedAttachmentId(id);
+                    setPdfPage(1);
+                  }}
+                  onAttachmentsChanged={async () => {
+                    await loadStudiesAndSchema();
+                    setAttachmentRefreshNonce((n) => n + 1);
+                  }}
+                />
 
                 {pdfBlobUrl ? (
                   <iframe

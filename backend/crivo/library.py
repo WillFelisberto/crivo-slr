@@ -31,7 +31,9 @@ from crivo.pdf_manager import (
     _ARXIV_SCAN_RE,
     _DOI_SCAN_RE,
     _PMID_SCAN_RE,
+    _compute_is_scanned,
     _match_single_pdf_to_corpus,
+    _sync_primary_article_pdf,
     extract_pdf_pages,
 )
 
@@ -423,21 +425,36 @@ def delete_library_file(
                 f"Library file '{row['display_name']}' is currently attached to {len(active_links)} review article(s). Pass force=true to detach and delete."
             )
 
-        affected_art_rows = conn.execute(
+        affected_att_rows = conn.execute(
+            "SELECT DISTINCT article_id FROM article_attachments WHERE library_file_id = ? AND status = 'active'",
+            (file_id,),
+        ).fetchall()
+        affected_pdf_rows = conn.execute(
             "SELECT article_id FROM article_pdfs WHERE library_file_id = ?",
             (file_id,),
         ).fetchall()
-        affected_art_ids = [str(r["article_id"]) for r in affected_art_rows]
+        affected_art_ids = list(
+            dict.fromkeys(
+                [str(r["article_id"]) for r in affected_att_rows]
+                + [str(r["article_id"]) for r in affected_pdf_rows]
+            )
+        )
+        now_del = utc_now_iso()
         if affected_art_ids:
-            placeholders = ",".join("?" for _ in affected_art_ids)
             conn.execute(
-                f"DELETE FROM article_pdfs WHERE library_file_id = ?",
+                """
+                UPDATE article_attachments
+                SET status = 'removed', is_primary = 0, removed_at = ?, removed_by = ?
+                WHERE library_file_id = ? AND status = 'active'
+                """,
+                (now_del, user_id, file_id),
+            )
+            conn.execute(
+                "DELETE FROM article_pdfs WHERE library_file_id = ?",
                 (file_id,),
             )
-            conn.execute(
-                f"UPDATE articles SET pdf_status = 'none' WHERE id IN ({placeholders})",
-                affected_art_ids,
-            )
+            for aid in affected_art_ids:
+                _sync_primary_article_pdf(conn, aid)
 
         storage_key = str(row["storage_key"])
         conn.execute(
@@ -520,42 +537,51 @@ def attach_library_file_to_article(
             "DELETE FROM library_review_links WHERE article_id = ? AND review_id = ?",
             (article_id, review_id),
         )
-        existing_pdf = conn.execute(
-            "SELECT id FROM article_pdfs WHERE article_id = ?",
+        conn.execute(
+            "UPDATE article_attachments SET is_primary = 0 WHERE article_id = ? AND status = 'active'",
+            (article_id,),
+        )
+        pdf_id = new_id()
+        pages_raw = json_loads(lib_row["extracted_pages_json"], default=[])
+        pages_objs = [PdfPageText.model_validate(item) for item in pages_raw]
+        is_scanned = _compute_is_scanned(
+            pages_objs, min_chars_per_page=settings.pdf_ocr_min_chars_per_page
+        )
+        pipeline_status = "ocr_pending" if is_scanned else "ready"
+        ver_row = conn.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM article_attachments WHERE article_id = ? AND attachment_type = 'published'",
             (article_id,),
         ).fetchone()
-        pdf_id = str(existing_pdf["id"]) if existing_pdf else new_id()
+        next_ver = int(ver_row[0] or 0) + 1
 
         conn.execute(
             """
-            INSERT INTO article_pdfs (
-                id, article_id, file_path, original_filename,
-                source, page_count, extracted_pages_json, library_file_id, created_at
-            ) VALUES (?, ?, ?, ?, 'upload', ?, ?, ?, ?)
-            ON CONFLICT(article_id) DO UPDATE SET
-                file_path = excluded.file_path,
-                original_filename = excluded.original_filename,
-                source = 'upload',
-                page_count = excluded.page_count,
-                extracted_pages_json = excluded.extracted_pages_json,
-                library_file_id = excluded.library_file_id,
-                created_at = excluded.created_at
+            INSERT INTO article_attachments (
+                id, review_id, article_id, attachment_type, file_path,
+                original_filename, sha256, size_bytes, source, version,
+                is_primary, pipeline_status, pipeline_error, page_count,
+                extracted_pages_json, ocr_pages_json, ocr_applied, ocr_provider,
+                ocr_error, library_file_id, uploaded_by, status, created_at
+            ) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, 'library', ?, 1, ?, '', ?, ?, '[]', 0, '', '', ?, ?, 'active', ?)
             """,
             (
                 pdf_id,
+                review_id,
                 article_id,
                 str(abs_path),
                 str(lib_row["original_filename"]),
+                str(lib_row["sha256"]),
+                int(lib_row["size_bytes"] or 0),
+                next_ver,
+                pipeline_status,
                 int(lib_row["page_count"] or 0),
                 str(lib_row["extracted_pages_json"] or "[]"),
                 file_id,
+                user_id,
                 now,
             ),
         )
-        conn.execute(
-            "UPDATE articles SET pdf_status = 'uploaded' WHERE id = ?",
-            (article_id,),
-        )
+        _sync_primary_article_pdf(conn, article_id)
         conn.execute(
             """
             INSERT OR IGNORE INTO library_review_links (
@@ -572,7 +598,9 @@ def attach_library_file_to_article(
             user_id=user_id,
             review_id=review_id,
             details={
+                "attachment_id": pdf_id,
                 "library_file_id": file_id,
+                "sha256": str(lib_row["sha256"]),
                 "filename": str(lib_row["original_filename"]),
             },
         )
@@ -584,6 +612,12 @@ def attach_library_file_to_article(
         source=PdfSource.UPLOAD,
         page_count=int(lib_row["page_count"] or 0),
         created_at=now,
+        sha256=str(lib_row["sha256"]),
+        attachment_type="published",
+        version=next_ver,
+        is_primary=True,
+        pipeline_status=pipeline_status,
+        ocr_applied=False,
     )
 
 
@@ -609,6 +643,14 @@ def detach_article_pdf(
             "SELECT id, library_file_id FROM article_pdfs WHERE article_id = ?",
             (article_id,),
         ).fetchone()
+        conn.execute(
+            """
+            UPDATE article_attachments
+            SET status = 'removed', is_primary = 0, removed_at = ?, removed_by = ?
+            WHERE article_id = ? AND status = 'active'
+            """,
+            (utc_now_iso(), user_id, article_id),
+        )
         conn.execute("DELETE FROM article_pdfs WHERE article_id = ?", (article_id,))
         conn.execute(
             "DELETE FROM library_review_links WHERE article_id = ? AND review_id = ?",

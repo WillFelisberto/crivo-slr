@@ -746,6 +746,34 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             created_at TEXT NOT NULL,
             UNIQUE (library_file_id, article_id)
         );
+        CREATE TABLE IF NOT EXISTS article_attachments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            attachment_type TEXT NOT NULL DEFAULT 'published',
+            file_path TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'upload',
+            version INTEGER NOT NULL DEFAULT 1,
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            pipeline_status TEXT NOT NULL DEFAULT 'ready',
+            pipeline_error TEXT NOT NULL DEFAULT '',
+            page_count INTEGER NOT NULL DEFAULT 0,
+            extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+            ocr_pages_json TEXT NOT NULL DEFAULT '[]',
+            ocr_applied INTEGER NOT NULL DEFAULT 0,
+            ocr_provider TEXT NOT NULL DEFAULT '',
+            ocr_error TEXT NOT NULL DEFAULT '',
+            library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+            uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            replaced_by_id TEXT REFERENCES article_attachments(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -1050,6 +1078,34 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             attached_by TEXT NOT NULL REFERENCES users(id),
             created_at TEXT NOT NULL,
             UNIQUE (library_file_id, article_id)
+        );
+        CREATE TABLE IF NOT EXISTS article_attachments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            attachment_type TEXT NOT NULL DEFAULT 'published',
+            file_path TEXT NOT NULL,
+            original_filename TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'upload',
+            version INTEGER NOT NULL DEFAULT 1,
+            is_primary INTEGER NOT NULL DEFAULT 0,
+            pipeline_status TEXT NOT NULL DEFAULT 'ready',
+            pipeline_error TEXT NOT NULL DEFAULT '',
+            page_count INTEGER NOT NULL DEFAULT 0,
+            extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+            ocr_pages_json TEXT NOT NULL DEFAULT '[]',
+            ocr_applied INTEGER NOT NULL DEFAULT 0,
+            ocr_provider TEXT NOT NULL DEFAULT '',
+            ocr_error TEXT NOT NULL DEFAULT '',
+            library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+            uploaded_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            replaced_by_id TEXT REFERENCES article_attachments(id) ON DELETE SET NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
