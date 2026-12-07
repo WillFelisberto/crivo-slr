@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
+import { BackgroundJobsPanel } from './BackgroundJobsPanel';
 import { hasReviewPermission } from '../types/crivo';
 import type {
   AttachmentType,
@@ -916,6 +917,7 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
           </div>
         </div>
       )}
+      <BackgroundJobsPanel reviewId={review.id} />
     </div>
   );
 };

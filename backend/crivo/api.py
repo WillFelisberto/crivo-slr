@@ -57,6 +57,8 @@ from crivo.models import (
     AttachmentType,
     AuditLogEntry,
     AuthTokenResponse,
+    BackgroundJobCreateRequest,
+    BackgroundJobRecord,
     BatchDeletionImpact,
     BatchLifecycleResult,
     BatchStageMembershipResult,
@@ -2312,6 +2314,62 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> ReviewReadinessChecklist:
         return service.get_review_readiness(review_id, user.id)
+
+    @app.post(
+        "/api/reviews/{review_id}/jobs",
+        response_model=BackgroundJobRecord,
+        status_code=202,
+    )
+    def enqueue_job_route(
+        review_id: str,
+        payload: BackgroundJobCreateRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BackgroundJobRecord:
+        return service.enqueue_background_job(review_id, user.id, payload)
+
+    @app.get(
+        "/api/reviews/{review_id}/jobs",
+        response_model=list[BackgroundJobRecord],
+    )
+    def list_jobs_route(
+        review_id: str,
+        limit: int = Query(default=50, ge=1, le=200),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[BackgroundJobRecord]:
+        return service.list_background_jobs(review_id, user.id, limit=limit)
+
+    @app.get(
+        "/api/reviews/{review_id}/jobs/{job_id}",
+        response_model=BackgroundJobRecord,
+    )
+    def get_job_route(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BackgroundJobRecord:
+        return service.get_background_job(review_id, user.id, job_id)
+
+    @app.post(
+        "/api/reviews/{review_id}/jobs/{job_id}/cancel",
+        response_model=BackgroundJobRecord,
+    )
+    def cancel_job_route(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BackgroundJobRecord:
+        return service.cancel_background_job(review_id, user.id, job_id)
+
+    @app.post(
+        "/api/reviews/{review_id}/jobs/{job_id}/retry",
+        response_model=BackgroundJobRecord,
+    )
+    def retry_job_route(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BackgroundJobRecord:
+        return service.retry_background_job(review_id, user.id, job_id)
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

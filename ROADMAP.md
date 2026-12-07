@@ -93,7 +93,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)
   - Fluxo de reset de senha (`password_reset`), rate limit, fail-closed em produção, configurações de segurança.
 
-- [ ] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P2)
+- [x] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P2)
   - Jobs assíncronos com progresso, retries, processamento resiliente para PDFs, OCR, importação.
 
 - ~~**Subtask 35 (Issue #37) — Experiência móvel e modo offline (PWA primeiro)**~~ *(Adiada / fora do escopo atual — SQLite local já opera offline)*

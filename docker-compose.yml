@@ -24,5 +24,20 @@ services:
       - crivo_data:/data
     restart: unless-stopped
 
+  crivo-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: crivo-slr-worker
+    command: ["uv", "run", "python", "-m", "crivo.jobs", "--data-dir", "/data"]
+    environment:
+      CRIVO_DATA_DIR: /data
+      CRIVO_JWT_SECRET: ${CRIVO_JWT_SECRET:-change-this-to-a-long-random-32-byte-secret}
+    volumes:
+      - crivo_data:/data
+    depends_on:
+      - crivo
+    restart: unless-stopped
+
 volumes:
   crivo_data:

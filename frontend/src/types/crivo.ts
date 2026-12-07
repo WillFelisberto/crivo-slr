@@ -1535,3 +1535,40 @@ export interface ReviewReadinessChecklist {
   dedup_completed: boolean;
   warnings: string[];
 }
+
+export type BackgroundJobType =
+  | 'deduplication'
+  | 'compute_ratings'
+  | 'fetch_open_access_pdfs'
+  | 'snowballing'
+  | 'export_zip';
+
+export type BackgroundJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface BackgroundJobRecord {
+  id: string;
+  review_id: string;
+  requested_by: string;
+  job_type: BackgroundJobType;
+  payload_json: Record<string, unknown>;
+  status: BackgroundJobStatus;
+  progress: number;
+  progress_message: string;
+  attempts: number;
+  max_attempts: number;
+  next_retry_at?: string | null;
+  idempotency_key: string;
+  result_json: Record<string, unknown>;
+  error: string;
+  error_kind: string;
+  cancel_requested: boolean;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at: string;
+}

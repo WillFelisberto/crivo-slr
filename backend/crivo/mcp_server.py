@@ -20,6 +20,7 @@ from crivo.models import (
     ArticleAnnotationInput,
     ArticleStage,
     AttachmentType,
+    BackgroundJobType,
     ChangePasswordRequest,
     DecisionValue,
     DedupStatus,
@@ -1685,6 +1686,42 @@ def create_mcp_server(
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_review_readiness(review_id: str) -> dict[str, Any]:
         return service.get_review_readiness(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_enqueue_job(
+        review_id: str,
+        job_type: BackgroundJobType,
+        payload: dict[str, Any] | None = None,
+        idempotency_key: str = "",
+    ) -> dict[str, Any]:
+        return service.enqueue_background_job(
+            review_id,
+            owner.id,
+            {
+                "job_type": job_type,
+                "payload": payload or {},
+                "idempotency_key": idempotency_key,
+            },
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_jobs(review_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        return [
+            j.model_dump()
+            for j in service.list_background_jobs(review_id, owner.id, limit=limit)
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_job(review_id: str, job_id: str) -> dict[str, Any]:
+        return service.get_background_job(review_id, owner.id, job_id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_cancel_job(review_id: str, job_id: str) -> dict[str, Any]:
+        return service.cancel_background_job(review_id, owner.id, job_id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_retry_job(review_id: str, job_id: str) -> dict[str, Any]:
+        return service.retry_background_job(review_id, owner.id, job_id).model_dump()
 
     return mcp
 

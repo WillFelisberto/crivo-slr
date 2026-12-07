@@ -851,6 +851,60 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             updated_at TEXT NOT NULL,
             UNIQUE (review_id, item_number)
         );
+        CREATE TABLE IF NOT EXISTS ai_runs (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            task_type TEXT NOT NULL,
+            provider_name TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            prompt_template TEXT NOT NULL,
+            params_json TEXT NOT NULL DEFAULT '{}',
+            article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+            requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status TEXT NOT NULL,
+            input_summary_json TEXT NOT NULL DEFAULT '{}',
+            output_json TEXT NOT NULL DEFAULT '{}',
+            error_message TEXT NOT NULL DEFAULT '',
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_extraction_suggestions (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            ai_run_id TEXT NOT NULL REFERENCES ai_runs(id) ON DELETE CASCADE,
+            field_id TEXT NOT NULL,
+            suggested_value_json TEXT NOT NULL DEFAULT 'null',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            confidence REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'suggested',
+            reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            reviewed_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS background_jobs (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            job_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'queued',
+            progress INTEGER NOT NULL DEFAULT 0,
+            progress_message TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            next_retry_at TEXT,
+            idempotency_key TEXT NOT NULL DEFAULT '',
+            result_json TEXT NOT NULL DEFAULT '{}',
+            error TEXT NOT NULL DEFAULT '',
+            error_kind TEXT NOT NULL DEFAULT '',
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT,
+            updated_at TEXT NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -1260,6 +1314,60 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             updated_at TEXT NOT NULL,
             UNIQUE (review_id, item_number)
+        );
+        CREATE TABLE IF NOT EXISTS ai_runs (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            task_type TEXT NOT NULL,
+            provider_name TEXT NOT NULL,
+            model_name TEXT NOT NULL,
+            prompt_template TEXT NOT NULL,
+            params_json TEXT NOT NULL DEFAULT '{}',
+            article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+            requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            status TEXT NOT NULL,
+            input_summary_json TEXT NOT NULL DEFAULT '{}',
+            output_json TEXT NOT NULL DEFAULT '{}',
+            error_message TEXT NOT NULL DEFAULT '',
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS ai_extraction_suggestions (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            ai_run_id TEXT NOT NULL REFERENCES ai_runs(id) ON DELETE CASCADE,
+            field_id TEXT NOT NULL,
+            suggested_value_json TEXT NOT NULL DEFAULT 'null',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            confidence REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'suggested',
+            reviewed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            reviewed_at TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS background_jobs (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            job_type TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            status TEXT NOT NULL DEFAULT 'queued',
+            progress INTEGER NOT NULL DEFAULT 0,
+            progress_message TEXT NOT NULL DEFAULT '',
+            attempts INTEGER NOT NULL DEFAULT 0,
+            max_attempts INTEGER NOT NULL DEFAULT 3,
+            next_retry_at TEXT,
+            idempotency_key TEXT NOT NULL DEFAULT '',
+            result_json TEXT NOT NULL DEFAULT '{}',
+            error TEXT NOT NULL DEFAULT '',
+            error_kind TEXT NOT NULL DEFAULT '',
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT,
+            updated_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

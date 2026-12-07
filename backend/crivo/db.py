@@ -580,8 +580,33 @@ CREATE TABLE IF NOT EXISTS ai_extraction_suggestions (
 
 CREATE INDEX IF NOT EXISTS idx_rob_assessments_assessor ON rob_assessments(review_id, assessor_id, status);
 CREATE INDEX IF NOT EXISTS idx_rob_responses_assessment ON rob_responses(assessment_id, domain_id);
+CREATE TABLE IF NOT EXISTS background_jobs (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    job_type TEXT NOT NULL CHECK (job_type IN ('deduplication', 'compute_ratings', 'fetch_open_access_pdfs', 'snowballing', 'export_zip')),
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed', 'cancelled')),
+    progress INTEGER NOT NULL DEFAULT 0 CHECK (progress >= 0 AND progress <= 100),
+    progress_message TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    max_attempts INTEGER NOT NULL DEFAULT 3 CHECK (max_attempts >= 1),
+    next_retry_at TEXT,
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    result_json TEXT NOT NULL DEFAULT '{}',
+    error TEXT NOT NULL DEFAULT '',
+    error_kind TEXT NOT NULL DEFAULT '',
+    cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT,
+    updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_ai_runs_review_created ON ai_runs(review_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_extraction_suggestions_article ON ai_extraction_suggestions(review_id, article_id, status);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_review_status ON background_jobs(review_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_background_jobs_idempotency ON background_jobs(review_id, idempotency_key);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -614,6 +639,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "prisma_s_checklist",
         "ai_runs",
         "ai_extraction_suggestions",
+        "background_jobs",
     }
 )
 

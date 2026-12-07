@@ -2666,3 +2666,49 @@ class ReviewReadinessChecklist(BaseModel):
     pending_duplicates: int
     dedup_completed: bool
     warnings: list[str] = Field(default_factory=list)
+
+
+# -----------------------------------------------------------------------------
+# Durable Background Jobs & Resiliency (Subtask 34 / Issue #36)
+# -----------------------------------------------------------------------------
+
+BackgroundJobType = Literal[
+    "deduplication",
+    "compute_ratings",
+    "fetch_open_access_pdfs",
+    "snowballing",
+    "export_zip",
+]
+BackgroundJobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
+
+
+class BackgroundJobCreateRequest(BaseModel):
+    job_type: BackgroundJobType
+    payload: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = ""
+    max_attempts: int = Field(default=3, ge=1, le=10)
+
+
+class BackgroundJobRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    requested_by: str
+    job_type: BackgroundJobType
+    payload_json: dict[str, Any] = Field(default_factory=dict)
+    status: BackgroundJobStatus
+    progress: int = 0
+    progress_message: str = ""
+    attempts: int = 0
+    max_attempts: int = 3
+    next_retry_at: str | None = None
+    idempotency_key: str = ""
+    result_json: dict[str, Any] = Field(default_factory=dict)
+    error: str = ""
+    error_kind: str = ""
+    cancel_requested: bool = False
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    updated_at: str

@@ -170,6 +170,8 @@ from crivo.models import (
     ArticleStageMembership,
     StageMembershipRequest,
     BatchStageMembershipResult,
+    BackgroundJobCreateRequest,
+    BackgroundJobRecord,
     PaginatedWorkbench,
     BulkLibraryAttachReport,
     LibraryDeletePreview,
@@ -185,6 +187,7 @@ from crivo.models import (
 )
 from crivo import library as library_mod
 from crivo import export_center as export_mod
+from crivo.jobs import JobQueueManager
 from crivo.extraction import (
     apply_templates_to_review,
     build_article_extractions_view,
@@ -371,6 +374,7 @@ class CrivoService:
         self.db = db
         self.settings = settings
         self.auth = auth or AuthService(db, settings)
+        self.jobs = JobQueueManager(self.db, self)
 
     # -------------------------------------------------------------------------
     # Review CRUD & Blind Mode Governance
@@ -7403,3 +7407,71 @@ class CrivoService:
             dedup_completed=dedup_completed,
             warnings=warnings,
         )
+
+    # -------------------------------------------------------------------------
+    # Durable Background Jobs (Subtask 34 / Issue #36)
+    # -------------------------------------------------------------------------
+
+    def enqueue_background_job(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: BackgroundJobCreateRequest | dict[str, Any],
+        *,
+        start_worker: bool = True,
+    ) -> BackgroundJobRecord:
+        parsed = (
+            req
+            if isinstance(req, BackgroundJobCreateRequest)
+            else BackgroundJobCreateRequest.model_validate(req)
+        )
+        if parsed.job_type in ("deduplication", "snowballing"):
+            self.auth.require_permission(
+                review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+            )
+        elif parsed.job_type in ("compute_ratings", "fetch_open_access_pdfs"):
+            self.auth.require_permission(
+                review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+            )
+        else:
+            self.auth.require_permission(
+                review_id, caller_user_id, Permission.VIEW_REVIEW
+            )
+        job = self.jobs.enqueue_job(
+            review_id=review_id,
+            requested_by=caller_user_id,
+            job_type=parsed.job_type,
+            payload=parsed.payload,
+            idempotency_key=parsed.idempotency_key,
+            max_attempts=parsed.max_attempts,
+        )
+        if start_worker:
+            self.jobs.start_background_worker()
+        return job
+
+    def list_background_jobs(
+        self, review_id: str, caller_user_id: str, *, limit: int = 50
+    ) -> list[BackgroundJobRecord]:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return self.jobs.list_jobs(review_id, limit=limit)
+
+    def get_background_job(
+        self, review_id: str, caller_user_id: str, job_id: str
+    ) -> BackgroundJobRecord:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return self.jobs.get_job(review_id, job_id)
+
+    def cancel_background_job(
+        self, review_id: str, caller_user_id: str, job_id: str
+    ) -> BackgroundJobRecord:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return self.jobs.cancel_job(review_id, job_id, caller_user_id)
+
+    def retry_background_job(
+        self, review_id: str, caller_user_id: str, job_id: str, *, start_worker: bool = True
+    ) -> BackgroundJobRecord:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        job = self.jobs.retry_job(review_id, job_id, caller_user_id)
+        if start_worker:
+            self.jobs.start_background_worker()
+        return job

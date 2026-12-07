@@ -22,6 +22,8 @@ import type {
   ArticlePdfInfo,
   ArticleRecord,
   ArticleScreeningView,
+  BackgroundJobRecord,
+  BackgroundJobType,
   ArticleStageMembership,
   AttachmentType,
   AuditLogEntry,
@@ -2515,6 +2517,55 @@ class TransportClient {
       return this.mcpCall('app_get_review_readiness', { review_id: reviewId });
     }
     return this.http(`/api/reviews/${reviewId}/readiness`);
+  }
+
+  public async enqueueJob(
+    reviewId: string,
+    jobType: BackgroundJobType,
+    payload: Record<string, unknown> = {},
+    idempotencyKey = ''
+  ): Promise<BackgroundJobRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_enqueue_job', {
+        review_id: reviewId,
+        job_type: jobType,
+        payload,
+        idempotency_key: idempotencyKey,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/jobs`, {
+      method: 'POST',
+      body: JSON.stringify({
+        job_type: jobType,
+        payload,
+        idempotency_key: idempotencyKey,
+      }),
+    });
+  }
+
+  public async listJobs(reviewId: string, limit = 20): Promise<BackgroundJobRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_jobs', { review_id: reviewId, limit });
+    }
+    return this.http(`/api/reviews/${reviewId}/jobs?limit=${limit}`);
+  }
+
+  public async cancelJob(reviewId: string, jobId: string): Promise<BackgroundJobRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_cancel_job', { review_id: reviewId, job_id: jobId });
+    }
+    return this.http(`/api/reviews/${reviewId}/jobs/${jobId}/cancel`, {
+      method: 'POST',
+    });
+  }
+
+  public async retryJob(reviewId: string, jobId: string): Promise<BackgroundJobRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_retry_job', { review_id: reviewId, job_id: jobId });
+    }
+    return this.http(`/api/reviews/${reviewId}/jobs/${jobId}/retry`, {
+      method: 'POST',
+    });
   }
 }
 
