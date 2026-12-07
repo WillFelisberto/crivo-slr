@@ -187,6 +187,58 @@ CREATE TABLE IF NOT EXISTS screening_decision_history (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS library_files (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+    mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+    original_filename TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    storage_key TEXT NOT NULL,
+    page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+    extraction_status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (extraction_status IN ('pending', 'ready', 'failed')),
+    extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+    metadata_title TEXT NOT NULL DEFAULT '',
+    detected_doi TEXT,
+    detected_pmid TEXT,
+    detected_arxiv_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS library_items (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    normalized_title TEXT NOT NULL DEFAULT '',
+    abstract TEXT NOT NULL DEFAULT '',
+    authors TEXT NOT NULL DEFAULT '[]',
+    year INTEGER,
+    journal TEXT NOT NULL DEFAULT '',
+    doi TEXT,
+    pmid TEXT,
+    arxiv_id TEXT,
+    url TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS library_review_links (
+    id TEXT PRIMARY KEY,
+    library_file_id TEXT NOT NULL REFERENCES library_files(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    attached_by TEXT NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    UNIQUE (library_file_id, article_id)
+);
+
 CREATE TABLE IF NOT EXISTS article_pdfs (
     id TEXT PRIMARY KEY,
     article_id TEXT NOT NULL UNIQUE REFERENCES articles(id) ON DELETE CASCADE,
@@ -196,6 +248,7 @@ CREATE TABLE IF NOT EXISTS article_pdfs (
         CHECK (source IN ('upload', 'unpaywall', 'openalex', 'europepmc', 'arxiv')),
     page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
     extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+    library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL
 );
 
@@ -338,6 +391,10 @@ CREATE INDEX IF NOT EXISTS idx_article_source_records_article ON article_source_
 CREATE INDEX IF NOT EXISTS idx_article_source_records_batch ON article_source_records(review_id, batch_id);
 CREATE INDEX IF NOT EXISTS idx_articles_review_record_status ON articles(review_id, record_status);
 CREATE INDEX IF NOT EXISTS idx_reviews_lifecycle ON reviews(archived_at, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_library_files_user_sha ON library_files(user_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_library_items_user ON library_items(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_library_review_links_file ON library_review_links(library_file_id);
+CREATE INDEX IF NOT EXISTS idx_library_review_links_review ON library_review_links(review_id, article_id);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -358,6 +415,9 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "article_study_links",
         "duplicate_resolution_history",
         "article_source_records",
+        "library_files",
+        "library_items",
+        "library_review_links",
     }
 )
 
@@ -476,6 +536,7 @@ class Database:
                 ("articles", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
                 ("articles", "copied_from_review_id", "TEXT"),
                 ("articles", "copied_from_article_id", "TEXT"),
+                ("article_pdfs", "library_file_id", "TEXT REFERENCES library_files(id) ON DELETE SET NULL"),
                 ("screening_decisions", "version", "INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)"),
             ]
             for table_name, col_name, col_def in migrations:

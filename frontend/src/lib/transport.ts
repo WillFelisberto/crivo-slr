@@ -8,12 +8,14 @@ import type {
   ArticleExtractionsView,
   ArticleFullTextResponse,
   ArticleLifecycleResult,
+  ArticlePdfInfo,
   ArticleRecord,
   ArticleScreeningView,
   AuditLogEntry,
   AuthTokenResponse,
   BatchDeletionImpact,
   BatchLifecycleResult,
+  BulkLibraryAttachReport,
   BulkPdfUploadReport,
   CalibrationSampleReport,
   ComputeRatingsReport,
@@ -31,6 +33,12 @@ import type {
   ImportBatchResult,
   InterRaterStatsResponse,
   InviteMemberResult,
+  LibraryDeletePreview,
+  LibraryFileRecord,
+  LibraryItemCreatePayload,
+  LibraryItemRecord,
+  LibraryQuotaInfo,
+  LibraryUploadResult,
   OpenAccessFetchReport,
   PrismaFlowReport,
   PrismaSAppendix,
@@ -1365,6 +1373,194 @@ class TransportClient {
     );
     if (!resp.ok) throw new Error(`Export failed (HTTP ${resp.status}).`);
     return await resp.text();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Personal My Library (Subtask 21)
+  // ---------------------------------------------------------------------------
+
+  public async getLibraryQuota(): Promise<LibraryQuotaInfo> {
+    if (this.mode === 'mcp') return this.mcpCall('app_get_library_quota');
+    return this.http('/api/library/quota');
+  }
+
+  public async listLibraryFiles(
+    search = '',
+    limit = 200,
+    offset = 0
+  ): Promise<LibraryFileRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_library_files', { search, limit, offset });
+    }
+    const qs = new URLSearchParams({
+      search,
+      limit: String(limit),
+      offset: String(offset),
+    }).toString();
+    return this.http(`/api/library/files?${qs}`);
+  }
+
+  public async uploadLibraryFile(
+    file: File,
+    displayName?: string,
+    allowDuplicate = false
+  ): Promise<LibraryUploadResult> {
+    if (this.mode === 'mcp') {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return this.mcpCall('app_upload_library_file_base64', {
+        filename: file.name,
+        pdf_base64: btoa(binary),
+        display_name: displayName ?? null,
+        allow_duplicate: allowDuplicate,
+      });
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    if (displayName) fd.append('display_name', displayName);
+    fd.append('allow_duplicate', String(allowDuplicate));
+    return this.http('/api/library/files/upload', {
+      method: 'POST',
+      body: fd,
+    });
+  }
+
+  public async fetchLibraryFileBlobUrl(fileId: string): Promise<string | null> {
+    if (this.mode === 'mcp') return null;
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(`/api/library/files/${fileId}/download`, { headers });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return URL.createObjectURL(blob);
+  }
+
+  public async renameLibraryFile(
+    fileId: string,
+    displayName: string
+  ): Promise<LibraryFileRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_rename_library_file', {
+        file_id: fileId,
+        display_name: displayName,
+      });
+    }
+    return this.http(`/api/library/files/${fileId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ display_name: displayName }),
+    });
+  }
+
+  public async previewLibraryFileDeletion(
+    fileId: string
+  ): Promise<LibraryDeletePreview> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_preview_library_file_deletion', { file_id: fileId });
+    }
+    return this.http(`/api/library/files/${fileId}/delete-preview`);
+  }
+
+  public async deleteLibraryFile(
+    fileId: string,
+    force = false
+  ): Promise<{ deleted: boolean; file_id: string; detached_articles_count: number }> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_delete_library_file', { file_id: fileId, force });
+    }
+    return this.http(`/api/library/files/${fileId}?force=${String(force)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async attachLibraryFile(
+    fileId: string,
+    reviewId: string,
+    articleId: string
+  ): Promise<ArticlePdfInfo> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_attach_library_file', {
+        file_id: fileId,
+        review_id: reviewId,
+        article_id: articleId,
+      });
+    }
+    return this.http(`/api/library/files/${fileId}/attach`, {
+      method: 'POST',
+      body: JSON.stringify({ review_id: reviewId, article_id: articleId }),
+    });
+  }
+
+  public async bulkAttachLibraryFiles(
+    reviewId: string,
+    fileIds?: string[]
+  ): Promise<BulkLibraryAttachReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_bulk_attach_library_files', {
+        review_id: reviewId,
+        file_ids: fileIds ?? null,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/library/bulk-attach`, {
+      method: 'POST',
+      body: JSON.stringify({ file_ids: fileIds ?? null }),
+    });
+  }
+
+  public async detachArticlePdf(
+    reviewId: string,
+    articleId: string
+  ): Promise<{ detached: boolean; article_id: string; preserved_in_library: boolean }> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_detach_article_pdf', {
+        review_id: reviewId,
+        article_id: articleId,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/${articleId}/pdf`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async listLibraryItems(
+    search = '',
+    limit = 200,
+    offset = 0
+  ): Promise<LibraryItemRecord[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_library_items', { search, limit, offset });
+    }
+    const qs = new URLSearchParams({
+      search,
+      limit: String(limit),
+      offset: String(offset),
+    }).toString();
+    return this.http(`/api/library/items?${qs}`);
+  }
+
+  public async createLibraryItem(
+    payload: LibraryItemCreatePayload
+  ): Promise<LibraryItemRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_create_library_item', { payload });
+    }
+    return this.http('/api/library/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async deleteLibraryItem(
+    itemId: string
+  ): Promise<{ deleted: boolean; item_id: string }> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_delete_library_item', { item_id: itemId });
+    }
+    return this.http(`/api/library/items/${itemId}`, { method: 'DELETE' });
   }
 }
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   GitMerge,
   Network,
@@ -211,6 +212,24 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
     }
   };
 
+  const handleBulkAttachFromLibrary = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const rep = await transport.bulkAttachLibraryFiles(review.id);
+      setNotice(
+        `${t.libBulkAttachBtn}: ${rep.matched_count} matched, ${rep.unmatched_count} unmatched (checked ${rep.total_files_checked}).`
+      );
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Bulk attach failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {error && (
@@ -347,15 +366,28 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
       <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-sm">{t.impBatchesTitle}</h3>
-          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--crivo-text-secondary)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={showDeletedBatches}
-              onChange={(e) => setShowDeletedBatches(e.target.checked)}
-              className="accent-emerald-600"
-            />
-            {t.impShowDeletedBatches}
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            {review.my_role !== 'viewer' && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleBulkAttachFromLibrary()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-500 px-2.5 py-1 text-xs font-medium hover:bg-emerald-500/20 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                {t.libBulkAttachBtn}
+              </button>
+            )}
+            <label className="inline-flex items-center gap-1.5 text-xs text-[var(--crivo-text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showDeletedBatches}
+                onChange={(e) => setShowDeletedBatches(e.target.checked)}
+                className="accent-emerald-600"
+              />
+              {t.impShowDeletedBatches}
+            </label>
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">

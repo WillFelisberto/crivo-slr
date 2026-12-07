@@ -1029,6 +1029,105 @@ def create_mcp_server(
             for e in service.list_review_audit_logs(review_id, owner.id, limit=limit)
         ]
 
+    # -------------------------------------------------------------------------
+    # Personal My Library App-Only Tools (Subtask 21)
+    # -------------------------------------------------------------------------
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_library_quota() -> dict[str, Any]:
+        return service.get_library_quota(owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_library_files(
+        search: str = "", limit: int = 200, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        return [
+            f.model_dump()
+            for f in service.list_library_files(
+                owner.id, search=search, limit=limit, offset=offset
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_upload_library_file_base64(
+        filename: str,
+        pdf_base64: str,
+        display_name: str | None = None,
+        allow_duplicate: bool = False,
+    ) -> dict[str, Any]:
+        raw = base64.b64decode(pdf_base64)
+        return service.upload_library_file(
+            owner.id,
+            filename=filename,
+            pdf_bytes=raw,
+            display_name=display_name,
+            allow_duplicate=allow_duplicate,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_rename_library_file(
+        file_id: str, display_name: str
+    ) -> dict[str, Any]:
+        return service.rename_library_file(
+            owner.id, file_id, display_name
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_preview_library_file_deletion(file_id: str) -> dict[str, Any]:
+        return service.preview_library_file_deletion(
+            owner.id, file_id
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_delete_library_file(
+        file_id: str, force: bool = False
+    ) -> dict[str, Any]:
+        return service.delete_library_file(owner.id, file_id, force=force)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_attach_library_file(
+        file_id: str, review_id: str, article_id: str
+    ) -> dict[str, Any]:
+        return service.attach_library_file_to_article(
+            owner.id,
+            file_id=file_id,
+            review_id=review_id,
+            article_id=article_id,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_bulk_attach_library_files(
+        review_id: str, file_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        return service.bulk_attach_library_files_to_review(
+            review_id, owner.id, file_ids=file_ids
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_detach_article_pdf(
+        review_id: str, article_id: str
+    ) -> dict[str, Any]:
+        return service.detach_article_pdf(review_id, owner.id, article_id)
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_library_items(
+        search: str = "", limit: int = 200, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        return [
+            it.model_dump()
+            for it in service.list_library_items(
+                owner.id, search=search, limit=limit, offset=offset
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_create_library_item(payload: dict[str, Any]) -> dict[str, Any]:
+        return service.create_library_item(owner.id, payload).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_delete_library_item(item_id: str) -> dict[str, Any]:
+        return service.delete_library_item(owner.id, item_id)
+
     return mcp
 
 

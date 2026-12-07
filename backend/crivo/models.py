@@ -1646,3 +1646,178 @@ class InviteMemberResult(BaseModel):
     member: ReviewMemberInfo | None = None
     invitation: ReviewInvitationInfo | None = None
     email_dispatched: bool = False
+
+
+# -----------------------------------------------------------------------------
+# Personal Library ("My Library") Models (Subtask 21)
+# -----------------------------------------------------------------------------
+
+
+class LibraryReviewLinkInfo(BaseModel):
+    """Link associating a private My Library PDF to a review article."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    library_file_id: str
+    review_id: str
+    review_title: str
+    article_id: str
+    article_title: str
+    created_at: str
+
+
+class LibraryQuotaInfo(BaseModel):
+    """Per-user storage quota and usage counters."""
+
+    model_config = ConfigDict(frozen=True)
+
+    used_bytes: int
+    unique_disk_bytes: int
+    quota_bytes: int
+    max_file_bytes: int
+    file_count: int
+    percent_used: float
+
+
+class LibraryFileRecord(BaseModel):
+    """Private My Library PDF metadata and active review links."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    user_id: str
+    sha256: str
+    size_bytes: int
+    mime_type: str = "application/pdf"
+    original_filename: str
+    display_name: str
+    page_count: int = 0
+    extraction_status: Literal["pending", "ready", "failed"] = "ready"
+    metadata_title: str = ""
+    detected_doi: str | None = None
+    detected_pmid: str | None = None
+    detected_arxiv_id: str | None = None
+    links: list[LibraryReviewLinkInfo] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+
+
+class LibraryUploadResult(BaseModel):
+    """Upload outcome including SHA-256 deduplication status and updated quota."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file: LibraryFileRecord
+    deduplicated: bool = False
+    quota: LibraryQuotaInfo
+
+
+class LibraryDeletePreview(BaseModel):
+    """Preview of active review links affected before deleting a library file."""
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: str
+    display_name: str
+    affected_links_count: int
+    affected_links: list[LibraryReviewLinkInfo] = Field(default_factory=list)
+
+
+class LibraryRenameRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=300)
+
+    @field_validator("display_name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Display name cannot be empty.")
+        return cleaned
+
+
+class LibraryAttachRequest(BaseModel):
+    review_id: str = Field(min_length=1)
+    article_id: str = Field(min_length=1)
+
+
+class LibraryBulkAttachRequest(BaseModel):
+    file_ids: list[str] | None = None
+
+
+class LibraryItemCreateRequest(BaseModel):
+    """Personal bibliographic item saved in My Library."""
+
+    title: str = Field(min_length=1, max_length=3000)
+    abstract: str = ""
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    journal: str = ""
+    doi: str | None = None
+    pmid: str | None = None
+    arxiv_id: str | None = None
+    url: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    library_file_id: str | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _clean_item_title(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("Library item title cannot be empty.")
+        return cleaned
+
+
+class LibraryItemRecord(BaseModel):
+    """Persisted personal bibliographic record in My Library."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    user_id: str
+    library_file_id: str | None = None
+    title: str
+    abstract: str = ""
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    journal: str = ""
+    doi: str | None = None
+    pmid: str | None = None
+    arxiv_id: str | None = None
+    url: str = ""
+    tags: list[str] = Field(default_factory=list)
+    notes: str = ""
+    created_at: str
+    updated_at: str
+
+
+class BulkLibraryAttachEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    file_id: str
+    filename: str
+    article_id: str
+    article_title: str
+    match_method: Literal["exact_doi", "exact_pmid", "exact_arxiv", "fuzzy_title"]
+    confidence: float
+
+
+class BulkLibraryAttachUnmatched(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    file_id: str
+    filename: str
+    reason: str
+
+
+class BulkLibraryAttachReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    total_files_checked: int
+    matched_count: int
+    unmatched_count: int
+    matched: list[BulkLibraryAttachEntry] = Field(default_factory=list)
+    unmatched: list[BulkLibraryAttachUnmatched] = Field(default_factory=list)

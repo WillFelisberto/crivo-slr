@@ -681,3 +681,117 @@ export interface PrismaSAppendix {
   markdown: string;
   csv_text: string;
 }
+
+export interface ArticlePdfInfo {
+  id: string;
+  article_id: string;
+  original_filename: string;
+  source: string;
+  page_count: number;
+  created_at: string;
+}
+
+export interface LibraryReviewLinkInfo {
+  id: string;
+  library_file_id: string;
+  review_id: string;
+  review_title: string;
+  article_id: string;
+  article_title: string;
+  created_at: string;
+}
+
+export interface LibraryQuotaInfo {
+  used_bytes: number;
+  unique_disk_bytes: number;
+  quota_bytes: number;
+  max_file_bytes: number;
+  file_count: number;
+  percent_used: number;
+}
+
+export interface LibraryFileRecord {
+  id: string;
+  user_id: string;
+  sha256: string;
+  size_bytes: number;
+  mime_type: string;
+  original_filename: string;
+  display_name: string;
+  page_count: number;
+  extraction_status: 'pending' | 'ready' | 'failed';
+  metadata_title: string;
+  detected_doi: string | null;
+  detected_pmid: string | null;
+  detected_arxiv_id: string | null;
+  links: LibraryReviewLinkInfo[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LibraryUploadResult {
+  file: LibraryFileRecord;
+  deduplicated: boolean;
+  quota: LibraryQuotaInfo;
+}
+
+export interface LibraryDeletePreview {
+  file_id: string;
+  display_name: string;
+  affected_links_count: number;
+  affected_links: LibraryReviewLinkInfo[];
+}
+
+export interface LibraryItemCreatePayload {
+  title: string;
+  abstract?: string;
+  authors?: string[];
+  year?: number | null;
+  journal?: string;
+  doi?: string | null;
+  pmid?: string | null;
+  arxiv_id?: string | null;
+  url?: string;
+  tags?: string[];
+  notes?: string;
+  library_file_id?: string | null;
+}
+
+export interface LibraryItemRecord {
+  id: string;
+  user_id: string;
+  library_file_id: string | null;
+  title: string;
+  abstract: string;
+  authors: string[];
+  year: number | null;
+  journal: string;
+  doi: string | null;
+  pmid: string | null;
+  arxiv_id: string | null;
+  url: string;
+  tags: string[];
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BulkLibraryAttachReport {
+  review_id: string;
+  total_files_checked: number;
+  matched_count: number;
+  unmatched_count: number;
+  matched: Array<{
+    file_id: string;
+    filename: string;
+    article_id: string;
+    article_title: string;
+    match_method: string;
+    confidence: number;
+  }>;
+  unmatched: Array<{
+    file_id: string;
+    filename: string;
+    reason: string;
+  }>;
+}

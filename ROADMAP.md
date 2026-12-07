@@ -55,7 +55,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 20 (Issue #22) — Gestão do ciclo de vida: arquivar revisões, lotes, referências e copiar entre revisões** (P1)
   - Arquivamento/restauração de revisão, cópia de referências entre revisões, fluxo de recuperação de duplicata pela UI.
 
-- [ ] **Subtask 21 (Issue #23) — My Library: biblioteca pessoal de referências e PDFs** (P1)
+- [x] **Subtask 21 (Issue #23) — My Library: biblioteca pessoal de referências e PDFs** (P1)
   - Biblioteca pessoal de referências e PDFs por usuário.
 
 - [ ] **Subtask 22 (Issue #24) — Gestão avançada de PDFs: upload como referência, auto-match, OCR e recuperação** (P1)

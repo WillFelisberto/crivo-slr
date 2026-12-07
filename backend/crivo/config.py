@@ -60,6 +60,10 @@ class CrivoSettings:
     smtp_password: str = ""
     smtp_from: str = "Crivo SLR <noreply@crivo.local>"
     smtp_use_tls: bool = True
+    library_dir: Path = DEFAULT_DATA_DIR / "library"
+    library_max_file_bytes: int = 50 * 1024 * 1024
+    library_user_quota_bytes: int = 500 * 1024 * 1024
+    library_dedup_by_hash: bool = True
 
     @classmethod
     def from_env(
@@ -69,6 +73,9 @@ class CrivoSettings:
         db_path: Path | str | None = None,
         jwt_secret: str | None = None,
         jwt_expire_minutes: int | None = None,
+        library_max_file_bytes: int | None = None,
+        library_user_quota_bytes: int | None = None,
+        library_dedup_by_hash: bool | None = None,
     ) -> CrivoSettings:
         resolved_data_dir = Path(
             data_dir or os.getenv("CRIVO_DATA_DIR") or DEFAULT_DATA_DIR
@@ -82,6 +89,26 @@ class CrivoSettings:
 
         resolved_pdfs_dir = (resolved_data_dir / "pdfs").resolve()
         resolved_pdfs_dir.mkdir(parents=True, exist_ok=True)
+
+        resolved_library_dir = (resolved_data_dir / "library").resolve()
+        resolved_library_dir.mkdir(parents=True, exist_ok=True)
+
+        max_lib_bytes = (
+            library_max_file_bytes
+            if library_max_file_bytes is not None
+            else int(os.getenv("CRIVO_LIBRARY_MAX_FILE_BYTES", str(50 * 1024 * 1024)))
+        )
+        quota_lib_bytes = (
+            library_user_quota_bytes
+            if library_user_quota_bytes is not None
+            else int(os.getenv("CRIVO_LIBRARY_USER_QUOTA_BYTES", str(500 * 1024 * 1024)))
+        )
+        dedup_lib_hash = (
+            library_dedup_by_hash
+            if library_dedup_by_hash is not None
+            else os.getenv("CRIVO_LIBRARY_DEDUP_BY_HASH", "true").strip().lower()
+            not in ("0", "false", "no")
+        )
 
         expire_minutes = (
             jwt_expire_minutes
@@ -108,4 +135,8 @@ class CrivoSettings:
             smtp_from=os.getenv("CRIVO_SMTP_FROM", "Crivo SLR <noreply@crivo.local>").strip(),
             smtp_use_tls=os.getenv("CRIVO_SMTP_USE_TLS", "true").strip().lower()
             not in ("0", "false", "no"),
+            library_dir=resolved_library_dir,
+            library_max_file_bytes=max_lib_bytes,
+            library_user_quota_bytes=quota_lib_bytes,
+            library_dedup_by_hash=dedup_lib_hash,
         )

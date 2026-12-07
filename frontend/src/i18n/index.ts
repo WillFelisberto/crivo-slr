@@ -291,6 +291,28 @@ export interface Dictionary {
   copyDecisionsBlindNotice: string;
   copySubmitBtn: string;
   copyResultNotice: string;
+  // Subtask 21: Personal My Library
+  navMyLibrary: string;
+  libTitle: string;
+  libSubtitle: string;
+  libUploadBtn: string;
+  libSearchPlaceholder: string;
+  libQuotaLabel: string;
+  libFilesTitle: string;
+  libFilesEmpty: string;
+  libRenameBtn: string;
+  libPreviewBtn: string;
+  libAttachBtn: string;
+  libDetachPdfBtn: string;
+  libBulkAttachBtn: string;
+  libDeleteWarning: string;
+  libDeduplicatedNotice: string;
+  libItemsTitle: string;
+  libItemsEmpty: string;
+  libAddItemTitle: string;
+  libAttachModalTitle: string;
+  libSelectReview: string;
+  libSelectArticle: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -570,6 +592,27 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     copyDecisionsBlindNotice: 'Indisponível enquanto o Modo Cego estiver ativo na revisão de origem.',
     copySubmitBtn: 'Copiar Referências',
     copyResultNotice: 'Cópia concluída',
+    navMyLibrary: 'Minha Biblioteca',
+    libTitle: 'Minha Biblioteca Pessoal',
+    libSubtitle: 'Seus PDFs e referências privadas com deduplicação por hash SHA-256 e reutilização entre revisões.',
+    libUploadBtn: 'Enviar PDF para Biblioteca',
+    libSearchPlaceholder: 'Buscar arquivos, DOI ou referências...',
+    libQuotaLabel: 'Uso de cota',
+    libFilesTitle: 'Meus PDFs Privados',
+    libFilesEmpty: 'Nenhum PDF armazenado ainda. Faça upload uma vez e anexe em qualquer revisão.',
+    libRenameBtn: 'Renomear',
+    libPreviewBtn: 'Visualizar',
+    libAttachBtn: 'Anexar da Biblioteca',
+    libDetachPdfBtn: 'Desvincular PDF',
+    libBulkAttachBtn: 'Auto-Anexar da Biblioteca',
+    libDeleteWarning: 'Vínculos ativos em revisões que perderão este PDF:',
+    libDeduplicatedNotice: 'PDF já existente (deduplicado por SHA-256, zero bytes duplicados).',
+    libItemsTitle: 'Registros Bibliográficos Pessoais',
+    libItemsEmpty: 'Nenhuma referência pessoal cadastrada.',
+    libAddItemTitle: 'Salvar referência pessoal',
+    libAttachModalTitle: 'Anexar PDF da Minha Biblioteca',
+    libSelectReview: 'Selecionar revisão',
+    libSelectArticle: 'Selecionar artigo',
   },
   en: {
     appName: 'Crivo',
@@ -847,5 +890,26 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     copyDecisionsBlindNotice: 'Unavailable while Blind Mode is active in the source review.',
     copySubmitBtn: 'Copy References',
     copyResultNotice: 'Copy complete',
+    navMyLibrary: 'My Library',
+    libTitle: 'My Personal Library',
+    libSubtitle: 'Private PDFs and personal references with SHA-256 hash deduplication and multi-review reuse.',
+    libUploadBtn: 'Upload PDF to Library',
+    libSearchPlaceholder: 'Search files, DOI, or references...',
+    libQuotaLabel: 'Quota usage',
+    libFilesTitle: 'My Private PDFs',
+    libFilesEmpty: 'No PDFs stored yet. Upload once and attach across your reviews.',
+    libRenameBtn: 'Rename',
+    libPreviewBtn: 'Preview',
+    libAttachBtn: 'Attach from Library',
+    libDetachPdfBtn: 'Detach PDF',
+    libBulkAttachBtn: 'Bulk Attach from Library',
+    libDeleteWarning: 'Active review links that will be detached:',
+    libDeduplicatedNotice: 'Identical PDF already in library (SHA-256 deduplicated, zero bytes duplicated).',
+    libItemsTitle: 'Personal Bibliographic References',
+    libItemsEmpty: 'No personal references saved yet.',
+    libAddItemTitle: 'Save personal reference',
+    libAttachModalTitle: 'Attach PDF from My Library',
+    libSelectReview: 'Select review',
+    libSelectArticle: 'Select article',
   },
 };

@@ -698,6 +698,54 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             created_at TEXT NOT NULL,
             UNIQUE (article_id, batch_id)
         );
+        CREATE TABLE IF NOT EXISTS library_files (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+            mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+            original_filename TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            storage_key TEXT NOT NULL,
+            page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+            extraction_status TEXT NOT NULL DEFAULT 'ready' CHECK (extraction_status IN ('pending', 'ready', 'failed')),
+            extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+            metadata_title TEXT NOT NULL DEFAULT '',
+            detected_doi TEXT,
+            detected_pmid TEXT,
+            detected_arxiv_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_items (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            normalized_title TEXT NOT NULL DEFAULT '',
+            abstract TEXT NOT NULL DEFAULT '',
+            authors TEXT NOT NULL DEFAULT '[]',
+            year INTEGER,
+            journal TEXT NOT NULL DEFAULT '',
+            doi TEXT,
+            pmid TEXT,
+            arxiv_id TEXT,
+            url TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_review_links (
+            id TEXT PRIMARY KEY,
+            library_file_id TEXT NOT NULL REFERENCES library_files(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            attached_by TEXT NOT NULL REFERENCES users(id),
+            created_at TEXT NOT NULL,
+            UNIQUE (library_file_id, article_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -954,6 +1002,54 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             raw_payload TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL,
             UNIQUE (article_id, batch_id)
+        );
+        CREATE TABLE IF NOT EXISTS library_files (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            sha256 TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+            mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+            original_filename TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            storage_key TEXT NOT NULL,
+            page_count INTEGER NOT NULL DEFAULT 0 CHECK (page_count >= 0),
+            extraction_status TEXT NOT NULL DEFAULT 'ready' CHECK (extraction_status IN ('pending', 'ready', 'failed')),
+            extracted_pages_json TEXT NOT NULL DEFAULT '[]',
+            metadata_title TEXT NOT NULL DEFAULT '',
+            detected_doi TEXT,
+            detected_pmid TEXT,
+            detected_arxiv_id TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_items (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            library_file_id TEXT REFERENCES library_files(id) ON DELETE SET NULL,
+            title TEXT NOT NULL,
+            normalized_title TEXT NOT NULL DEFAULT '',
+            abstract TEXT NOT NULL DEFAULT '',
+            authors TEXT NOT NULL DEFAULT '[]',
+            year INTEGER,
+            journal TEXT NOT NULL DEFAULT '',
+            doi TEXT,
+            pmid TEXT,
+            arxiv_id TEXT,
+            url TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT '[]',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_review_links (
+            id TEXT PRIMARY KEY,
+            library_file_id TEXT NOT NULL REFERENCES library_files(id) ON DELETE CASCADE,
+            user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            attached_by TEXT NOT NULL REFERENCES users(id),
+            created_at TEXT NOT NULL,
+            UNIQUE (library_file_id, article_id)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

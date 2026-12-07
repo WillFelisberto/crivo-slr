@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Filter,
   Globe,
   LogOut,
@@ -14,6 +15,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ConflictsTab } from './components/ConflictsTab';
 import { ExtractionTab } from './components/ExtractionTab';
 import { ImportDedupTab } from './components/ImportDedupTab';
+import { LibraryView } from './components/LibraryView';
 import { PrismaExportTab } from './components/PrismaExportTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
@@ -87,6 +89,7 @@ export const App: React.FC = () => {
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('protocol');
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState<string | null>(null);
@@ -125,6 +128,7 @@ export const App: React.FC = () => {
     async (reviewId: string, targetTab?: ActiveTab) => {
       const detail = await transport.getReview(reviewId);
       setActiveReview(detail);
+      setLibraryOpen(false);
       const nextTab = targetTab ?? activeTab;
       if (targetTab) setActiveTab(targetTab);
       if (transport.getMode() === 'web') {
@@ -262,10 +266,11 @@ export const App: React.FC = () => {
               type="button"
               onClick={() => {
                 setActiveReview(null);
+                setLibraryOpen(false);
                 if (surfaceMode === 'web') {
                   syncUrlParams(null, 'protocol');
                 }
-                void loadReviews();
+                void loadReviews(reviewFilter);
               }}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs font-medium hover:border-emerald-500 cursor-pointer"
             >
@@ -292,6 +297,18 @@ export const App: React.FC = () => {
           <span className="hidden sm:inline-block rounded-md bg-[var(--crivo-bg-tertiary)] px-2 py-1 text-[11px] font-mono text-[var(--crivo-text-secondary)]">
             {surfaceMode === 'mcp' ? t.surfaceMcp : t.surfaceWeb}
           </span>
+          <button
+            type="button"
+            onClick={() => setLibraryOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+              libraryOpen
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                : 'border-[var(--crivo-border)] hover:border-emerald-500'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 text-emerald-500" />
+            <span>{t.navMyLibrary}</span>
+          </button>
           <button
             type="button"
             onClick={() => setAccountOpen(true)}
@@ -358,7 +375,15 @@ export const App: React.FC = () => {
           </button>
         </div>
       )}
-      {!activeReview ? (
+      {libraryOpen ? (
+        <main className="flex-1">
+          <LibraryView
+            t={t}
+            surfaceMode={surfaceMode}
+            onBack={() => setLibraryOpen(false)}
+          />
+        </main>
+      ) : !activeReview ? (
         <main className="flex-1">
           <ReviewDashboard
             t={t}

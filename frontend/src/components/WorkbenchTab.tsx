@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Bot,
   Check,
   Columns3,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import { LibraryAttachModal } from './LibraryAttachModal';
 import type {
   ArticleFullTextResponse,
   ArticleScreeningView,
@@ -210,6 +212,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [copyLabels, setCopyLabels] = useState(false);
   const [copySkipDup, setCopySkipDup] = useState(true);
   const [copyDecisions, setCopyDecisions] = useState(false);
+  const [libraryAttachArticleId, setLibraryAttachArticleId] = useState<string | null>(null);
 
   // Side-by-side PDF reader state
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -762,6 +765,20 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       } catch {
         // fallback to page 1
       }
+    }
+  };
+
+  const handleDetachPdf = async (articleId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await transport.detachArticlePdf(review.id, articleId);
+      setPdfOpen(false);
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Detach PDF failed.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1731,34 +1748,58 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                     <div className="flex items-center gap-2 shrink-0">
                       <StarRatingDisplay rating={activeView.article.ai_rating} />
                       {activeView.article.pdf_status === 'uploaded' ? (
-                        <button
-                          type="button"
-                          onClick={() => setPdfOpen((v) => !v)}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 text-emerald-500 px-2 py-1 text-[11px] font-semibold cursor-pointer"
-                        >
-                          <FileText className="w-3.5 h-3.5" />
-                          {pdfOpen ? t.close : t.wbPdfViewerTitle}
-                        </button>
-                      ) : (
-                        canCurate && (
-                          <>
-                            <input
-                              ref={singlePdfInputRef}
-                              type="file"
-                              accept=".pdf"
-                              onChange={handleSinglePdfFile}
-                              className="hidden"
-                            />
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setPdfOpen((v) => !v)}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-500/15 text-emerald-500 px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            {pdfOpen ? t.close : t.wbPdfViewerTitle}
+                          </button>
+                          {canVote && (
                             <button
                               type="button"
-                              onClick={() => singlePdfInputRef.current?.click()}
-                              className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] hover:border-emerald-500 cursor-pointer"
+                              onClick={() => void handleDetachPdf(activeView.article.id)}
+                              title={t.libDetachPdfBtn}
+                              className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] text-[var(--crivo-text-secondary)] hover:text-rose-500 cursor-pointer"
                             >
-                              <Upload className="w-3 h-3" />
-                              {t.wbUploadSinglePdf}
+                              {t.libDetachPdfBtn}
                             </button>
-                          </>
-                        )
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          {canVote && (
+                            <button
+                              type="button"
+                              onClick={() => setLibraryAttachArticleId(activeView.article.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-teal-500/50 text-teal-600 dark:text-teal-400 px-2 py-1 text-[11px] hover:bg-teal-500/10 cursor-pointer"
+                            >
+                              <BookOpen className="w-3 h-3" />
+                              {t.libAttachBtn}
+                            </button>
+                          )}
+                          {canCurate && (
+                            <>
+                              <input
+                                ref={singlePdfInputRef}
+                                type="file"
+                                accept=".pdf"
+                                onChange={handleSinglePdfFile}
+                                className="hidden"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => singlePdfInputRef.current?.click()}
+                                className="inline-flex items-center gap-1 rounded-md border border-[var(--crivo-border)] px-2 py-1 text-[11px] hover:border-emerald-500 cursor-pointer"
+                              >
+                                <Upload className="w-3 h-3" />
+                                {t.wbUploadSinglePdf}
+                              </button>
+                            </>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -2383,6 +2424,16 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
             </div>
           </form>
         </div>
+      )}
+
+      {libraryAttachArticleId && (
+        <LibraryAttachModal
+          t={t}
+          reviewId={review.id}
+          articleId={libraryAttachArticleId}
+          onClose={() => setLibraryAttachArticleId(null)}
+          onAttached={() => loadWorkbench()}
+        />
       )}
     </div>
   );

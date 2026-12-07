@@ -121,11 +121,19 @@ from crivo.models import (
     StageMembershipRequest,
     BatchStageMembershipResult,
     PaginatedWorkbench,
+    BulkLibraryAttachReport,
+    LibraryDeletePreview,
+    LibraryFileRecord,
+    LibraryItemCreateRequest,
+    LibraryItemRecord,
+    LibraryQuotaInfo,
+    LibraryUploadResult,
     deduplicate_clean_strings,
     normalize_criteria,
     normalize_framework_data,
     normalize_research_questions,
 )
+from crivo import library as library_mod
 from crivo.extraction import (
     apply_templates_to_review,
     build_article_extractions_view,
@@ -5482,3 +5490,173 @@ class CrivoService:
         """Return chronological audit trail entries for a review (requires `VIEW_REVIEW`)."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
         return self.db.list_audit_logs(review_id=review_id, limit=limit)
+
+    # -------------------------------------------------------------------------
+    # Personal My Library (Subtask 21)
+    # -------------------------------------------------------------------------
+
+    def get_library_quota(self, caller_user_id: str) -> LibraryQuotaInfo:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.get_library_quota(self.db, self.settings, caller_user_id)
+
+    def upload_library_file(
+        self,
+        caller_user_id: str,
+        *,
+        filename: str,
+        pdf_bytes: bytes,
+        display_name: str | None = None,
+        allow_duplicate: bool = False,
+    ) -> LibraryUploadResult:
+        caller = self.auth.get_user_by_id(caller_user_id)
+        if caller.is_system_agent:
+            raise ValidationError("System AI agents cannot maintain a personal My Library.")
+        return library_mod.upload_library_file(
+            self.db,
+            self.settings,
+            user_id=caller_user_id,
+            filename=filename,
+            pdf_bytes=pdf_bytes,
+            display_name=display_name,
+            allow_duplicate=allow_duplicate,
+        )
+
+    def list_library_files(
+        self,
+        caller_user_id: str,
+        *,
+        search: str = "",
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[LibraryFileRecord]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.list_library_files(
+            self.db,
+            user_id=caller_user_id,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_library_file(self, caller_user_id: str, file_id: str) -> LibraryFileRecord:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.get_library_file(self.db, user_id=caller_user_id, file_id=file_id)
+
+    def get_library_file_path(
+        self, caller_user_id: str, file_id: str
+    ) -> tuple[Path, str]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.get_library_file_path(
+            self.db, self.settings, user_id=caller_user_id, file_id=file_id
+        )
+
+    def rename_library_file(
+        self, caller_user_id: str, file_id: str, display_name: str
+    ) -> LibraryFileRecord:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.rename_library_file(
+            self.db, user_id=caller_user_id, file_id=file_id, display_name=display_name
+        )
+
+    def preview_library_file_deletion(
+        self, caller_user_id: str, file_id: str
+    ) -> LibraryDeletePreview:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.preview_library_file_deletion(
+            self.db, user_id=caller_user_id, file_id=file_id
+        )
+
+    def delete_library_file(
+        self, caller_user_id: str, file_id: str, *, force: bool = False
+    ) -> dict[str, Any]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.delete_library_file(
+            self.db, self.settings, user_id=caller_user_id, file_id=file_id, force=force
+        )
+
+    def attach_library_file_to_article(
+        self,
+        caller_user_id: str,
+        *,
+        file_id: str,
+        review_id: str,
+        article_id: str,
+    ) -> ArticlePdfInfo:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.attach_library_file_to_article(
+            self.db,
+            self.settings,
+            self.auth,
+            user_id=caller_user_id,
+            file_id=file_id,
+            review_id=review_id,
+            article_id=article_id,
+        )
+
+    def detach_article_pdf(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        article_id: str,
+    ) -> dict[str, Any]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.detach_article_pdf(
+            self.db,
+            self.auth,
+            user_id=caller_user_id,
+            review_id=review_id,
+            article_id=article_id,
+        )
+
+    def bulk_attach_library_files_to_review(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        file_ids: list[str] | None = None,
+    ) -> BulkLibraryAttachReport:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.bulk_attach_library_files_to_review(
+            self.db,
+            self.settings,
+            self.auth,
+            user_id=caller_user_id,
+            review_id=review_id,
+            file_ids=file_ids,
+        )
+
+    def create_library_item(
+        self,
+        caller_user_id: str,
+        req: LibraryItemCreateRequest | dict[str, Any],
+    ) -> LibraryItemRecord:
+        self.auth.get_user_by_id(caller_user_id)
+        parsed = (
+            req
+            if isinstance(req, LibraryItemCreateRequest)
+            else LibraryItemCreateRequest.model_validate(req)
+        )
+        return library_mod.create_library_item(self.db, user_id=caller_user_id, req=parsed)
+
+    def list_library_items(
+        self,
+        caller_user_id: str,
+        *,
+        search: str = "",
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[LibraryItemRecord]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.list_library_items(
+            self.db,
+            user_id=caller_user_id,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    def delete_library_item(self, caller_user_id: str, item_id: str) -> dict[str, Any]:
+        self.auth.get_user_by_id(caller_user_id)
+        return library_mod.delete_library_item(
+            self.db, user_id=caller_user_id, item_id=item_id
+        )

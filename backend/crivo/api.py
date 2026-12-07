@@ -38,6 +38,7 @@ from crivo.models import (
     AuthTokenResponse,
     BatchDeletionImpact,
     BatchLifecycleResult,
+    BulkLibraryAttachReport,
     BulkPdfUploadReport,
     CalibrationSampleReport,
     ChangePasswordRequest,
@@ -56,6 +57,15 @@ from crivo.models import (
     ImportBatchResult,
     InterRaterStatsResponse,
     InviteMemberResult,
+    LibraryAttachRequest,
+    LibraryBulkAttachRequest,
+    LibraryDeletePreview,
+    LibraryFileRecord,
+    LibraryItemCreateRequest,
+    LibraryItemRecord,
+    LibraryQuotaInfo,
+    LibraryRenameRequest,
+    LibraryUploadResult,
     OpenAccessFetchReport,
     PdfStatus,
     PrismaFlowReport,
@@ -1311,6 +1321,145 @@ def create_app(
         return service.restore_review_backup(
             user.id, raw_bytes=raw_bytes, title_override=title_override
         )
+
+    # -------------------------------------------------------------------------
+    # Personal My Library (Subtask 21)
+    # -------------------------------------------------------------------------
+
+    @app.get("/api/library/quota", response_model=LibraryQuotaInfo)
+    def get_library_quota(user: UserPublic = Depends(get_current_user)) -> LibraryQuotaInfo:
+        return service.get_library_quota(user.id)
+
+    @app.get("/api/library/files", response_model=list[LibraryFileRecord])
+    def list_library_files(
+        search: str = Query(""),
+        limit: int = Query(200, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[LibraryFileRecord]:
+        return service.list_library_files(
+            user.id, search=search, limit=limit, offset=offset
+        )
+
+    @app.post(
+        "/api/library/files/upload",
+        response_model=LibraryUploadResult,
+        status_code=201,
+    )
+    async def upload_library_file(
+        file: UploadFile = File(...),
+        display_name: str | None = Form(None),
+        allow_duplicate: bool = Form(False),
+        user: UserPublic = Depends(get_current_user),
+    ) -> LibraryUploadResult:
+        pdf_bytes = await file.read()
+        return service.upload_library_file(
+            user.id,
+            filename=file.filename or "document.pdf",
+            pdf_bytes=pdf_bytes,
+            display_name=display_name,
+            allow_duplicate=allow_duplicate,
+        )
+
+    @app.get("/api/library/files/{file_id}/download")
+    def download_library_file(
+        file_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> FileResponse:
+        path, filename = service.get_library_file_path(user.id, file_id)
+        return FileResponse(
+            path=str(path),
+            media_type="application/pdf",
+            filename=filename,
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+    @app.patch("/api/library/files/{file_id}", response_model=LibraryFileRecord)
+    def rename_library_file(
+        file_id: str,
+        payload: LibraryRenameRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> LibraryFileRecord:
+        return service.rename_library_file(user.id, file_id, payload.display_name)
+
+    @app.get(
+        "/api/library/files/{file_id}/delete-preview",
+        response_model=LibraryDeletePreview,
+    )
+    def preview_library_file_deletion(
+        file_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> LibraryDeletePreview:
+        return service.preview_library_file_deletion(user.id, file_id)
+
+    @app.delete("/api/library/files/{file_id}")
+    def delete_library_file(
+        file_id: str,
+        force: bool = Query(False),
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return service.delete_library_file(user.id, file_id, force=force)
+
+    @app.post("/api/library/files/{file_id}/attach", response_model=ArticlePdfInfo)
+    def attach_library_file(
+        file_id: str,
+        payload: LibraryAttachRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticlePdfInfo:
+        return service.attach_library_file_to_article(
+            user.id,
+            file_id=file_id,
+            review_id=payload.review_id,
+            article_id=payload.article_id,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/library/bulk-attach",
+        response_model=BulkLibraryAttachReport,
+    )
+    def bulk_attach_library_files(
+        review_id: str,
+        payload: LibraryBulkAttachRequest | None = None,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BulkLibraryAttachReport:
+        return service.bulk_attach_library_files_to_review(
+            review_id,
+            user.id,
+            file_ids=payload.file_ids if payload else None,
+        )
+
+    @app.delete("/api/reviews/{review_id}/articles/{article_id}/pdf")
+    def detach_article_pdf(
+        review_id: str,
+        article_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return service.detach_article_pdf(review_id, user.id, article_id)
+
+    @app.get("/api/library/items", response_model=list[LibraryItemRecord])
+    def list_library_items(
+        search: str = Query(""),
+        limit: int = Query(200, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[LibraryItemRecord]:
+        return service.list_library_items(
+            user.id, search=search, limit=limit, offset=offset
+        )
+
+    @app.post("/api/library/items", response_model=LibraryItemRecord, status_code=201)
+    def create_library_item(
+        payload: LibraryItemCreateRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> LibraryItemRecord:
+        return service.create_library_item(user.id, payload)
+
+    @app.delete("/api/library/items/{item_id}")
+    def delete_library_item(
+        item_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        return service.delete_library_item(user.id, item_id)
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

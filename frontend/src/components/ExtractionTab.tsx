@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  BookOpen,
   Bot,
   CheckCircle2,
   ClipboardList,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport, type SurfaceMode } from '../lib/transport';
+import { LibraryAttachModal } from './LibraryAttachModal';
 import type {
   ArticleExtractionsView,
   ArticleFullTextResponse,
@@ -64,6 +66,7 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
   const [pdfFulltext, setPdfFulltext] = useState<ArticleFullTextResponse | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [libraryAttachOpen, setLibraryAttachOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -436,6 +439,16 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
                         PDF
                       </button>
                     )}
+                    {canExtract && selectedStudy.article.pdf_status !== 'uploaded' && (
+                      <button
+                        type="button"
+                        onClick={() => setLibraryAttachOpen(true)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-teal-500/50 text-teal-600 dark:text-teal-400 px-2.5 py-1 text-[11px] hover:bg-teal-500/10 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        {t.libAttachBtn}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -683,6 +696,27 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {libraryAttachOpen && selectedStudy && (
+        <LibraryAttachModal
+          t={t}
+          reviewId={review.id}
+          articleId={selectedStudy.article.id}
+          onClose={() => setLibraryAttachOpen(false)}
+          onAttached={async () => {
+            const list = await transport.queryWorkbench(review.id, { limit: 200 });
+            setStudies(
+              list.filter(
+                (v) =>
+                  v.article.stage === 'included' ||
+                  v.article.stage === 'fulltext' ||
+                  v.my_tiab_decision?.decision === 'include'
+              )
+            );
+            setPdfOpen(true);
+          }}
+        />
       )}
     </div>
   );
