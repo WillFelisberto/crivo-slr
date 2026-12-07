@@ -106,5 +106,5 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 38 (Issue #40) - E2E, segurança, carga e release gate metodológico** (P0)
   - Testes E2E, testes de segurança, testes de carga, release gate metodológico (subtasks 13–37 contínuas).
 
-- [ ] **Subtask 39 (Issue #41) — Documentação operacional, metodologia e sincronização contínua do projeto** (P1)
+- [x] **Subtask 39 (Issue #41) — Documentação operacional, metodologia e sincronização contínua do projeto** (P1)
   - Documentação operacional, metodologia, sincronização contínua de ROADMAP/AGENTS/SKILL.
