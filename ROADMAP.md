@@ -90,7 +90,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 32 (Issue #34) — Onboarding e assistente de configuração da revisão** (P2)
   - Assistente de configuração de revisão, onboarding de novos usuários.
 
-- [ ] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)
+- [x] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)
   - Fluxo de reset de senha (`password_reset`), rate limit, fail-closed em produção, configurações de segurança.
 
 - [ ] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P2)

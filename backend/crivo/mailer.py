@@ -237,6 +237,42 @@ def render_review_invitation_email(
     return RenderedEmail(subject=subject, html_body=html_body, text_body=text_body)
 
 
+def render_password_reset_email(
+    *,
+    display_name: str,
+    reset_url: str,
+    locale: Locale = "pt-BR",
+) -> RenderedEmail:
+    """Render bilingual HTML + plain-text email for password recovery."""
+    safe_name = html.escape(display_name)
+    safe_url = html.escape(reset_url, quote=True)
+    if locale == "en":
+        subject = "Crivo SLR — Password reset instructions"
+        html_body = (
+            f"<p>Hello {safe_name},</p>"
+            f"<p>Use the single-use link below to reset your password (expires in 30 minutes):</p>"
+            f'<p><a href="{safe_url}">Reset Password</a></p>'
+            f"<p>If you did not request this, you can safely ignore this message.</p>"
+        )
+        text_body = (
+            f"Hello {display_name},\n\n"
+            f"Reset your password (expires in 30 minutes): {reset_url}\n"
+        )
+    else:
+        subject = "Crivo SLR — Redefinição de senha"
+        html_body = (
+            f"<p>Olá {safe_name},</p>"
+            f"<p>Use o link de uso único abaixo para redefinir sua senha (expira em 30 minutos):</p>"
+            f'<p><a href="{safe_url}">Redefinir senha</a></p>'
+            f"<p>Se você não solicitou, ignore esta mensagem.</p>"
+        )
+        text_body = (
+            f"Olá {display_name},\n\n"
+            f"Redefina sua senha (expira em 30 minutos): {reset_url}\n"
+        )
+    return RenderedEmail(subject=subject, html_body=html_body, text_body=text_body)
+
+
 class EmailService:
     """Delivers transactional HTML emails via SMTP or writes dev previews to `data/outbox/`."""
 
@@ -252,6 +288,9 @@ class EmailService:
 
     def build_verify_url(self, raw_token: str) -> str:
         return f"{self.settings.app_base_url}/?verify_token={url_quote(raw_token)}"
+
+    def build_reset_url(self, raw_token: str) -> str:
+        return f"{self.settings.app_base_url}/?reset_token={url_quote(raw_token)}"
 
     def build_invite_url(self, raw_token: str, email: str) -> str:
         return (

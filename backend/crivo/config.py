@@ -6,6 +6,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIR = DEFAULT_REPO_ROOT / "data"
@@ -18,12 +19,27 @@ AGENT_DISPLAY_NAME = "Antigravity (AI Reviewer)"
 LOCAL_OWNER_DEFAULT_ID = "user_local_owner"
 
 
-def _resolve_jwt_secret(data_dir: Path, explicit_secret: str | None = None) -> str:
-    """Resolve JWT signing key from argument, env var, or persistent local file (>=32 bytes)."""
+DEFAULT_LOCAL_OWNER_PASSWORD = "crivo-local-owner"
+
+
+def _resolve_jwt_secret(
+    data_dir: Path,
+    explicit_secret: str | None = None,
+    *,
+    environment: Literal["local", "production"] = "local",
+) -> str:
+    """Resolve JWT signing key. Production fails closed without a strong (>=32-byte) secret."""
     candidate = (explicit_secret or os.getenv("CRIVO_JWT_SECRET") or "").strip()
+    if environment == "production":
+        if not candidate or len(candidate.encode("utf-8")) < 32:
+            raise ValueError(
+                "Production mode (CRIVO_ENV=production) requires CRIVO_JWT_SECRET with at least 32 bytes."
+            )
+        return candidate
+
     if candidate:
         if len(candidate.encode("utf-8")) < 32:
-            # Pad deterministically only if user supplied a short dev secret to satisfy RFC 7518 HS256 >= 256-bit key
+            # Local dev convenience only; never used in production
             return candidate.ljust(32, "0")
         return candidate
 
@@ -36,6 +52,10 @@ def _resolve_jwt_secret(data_dir: Path, explicit_secret: str | None = None) -> s
 
     generated = secrets.token_hex(32)
     secret_file.write_text(generated, encoding="utf-8")
+    try:
+        os.chmod(secret_file, 0o600)
+    except OSError:
+        pass
     return generated
 
 
@@ -52,7 +72,14 @@ class CrivoSettings:
     owner_username: str = "owner"
     owner_email: str = "owner@crivo.local"
     owner_display_name: str = "Local Owner"
-    owner_password: str = "crivo-local-owner"
+    owner_password: str = DEFAULT_LOCAL_OWNER_PASSWORD
+    environment: Literal["local", "production"] = "local"
+    cors_origins: tuple[str, ...] = (
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    )
     app_base_url: str = "http://127.0.0.1:8000"
     smtp_host: str = ""
     smtp_port: int = 587
@@ -86,7 +113,47 @@ class CrivoSettings:
         pdf_max_extracted_chars: int | None = None,
         pdf_extract_timeout_seconds: float | None = None,
         pdf_ocr_min_chars_per_page: int | None = None,
+        environment: Literal["local", "production"] | None = None,
+        owner_password: str | None = None,
+        cors_origins: tuple[str, ...] | None = None,
     ) -> CrivoSettings:
+        raw_env = (environment or os.getenv("CRIVO_ENV") or "local").strip().lower()
+        if raw_env not in ("local", "production"):
+            raise ValueError(f"Unsupported CRIVO_ENV '{raw_env}'. Use 'local' or 'production'.")
+        resolved_env: Literal["local", "production"] = raw_env  # type: ignore[assignment]
+
+        resolved_owner_pw = (
+            owner_password
+            if owner_password is not None
+            else os.getenv("CRIVO_OWNER_PASSWORD", "")
+        )
+        if resolved_env == "production":
+            if (
+                not resolved_owner_pw
+                or resolved_owner_pw == DEFAULT_LOCAL_OWNER_PASSWORD
+                or len(resolved_owner_pw) < 12
+            ):
+                raise ValueError(
+                    "Production mode requires an explicit CRIVO_OWNER_PASSWORD (>= 12 chars, non-default)."
+                )
+        elif not resolved_owner_pw:
+            resolved_owner_pw = DEFAULT_LOCAL_OWNER_PASSWORD
+
+        raw_cors = os.getenv("CRIVO_CORS_ORIGINS", "").strip()
+        resolved_cors = (
+            cors_origins
+            if cors_origins is not None
+            else (
+                tuple(o.strip() for o in raw_cors.split(",") if o.strip())
+                if raw_cors
+                else (
+                    "http://127.0.0.1:8000",
+                    "http://localhost:8000",
+                    "http://127.0.0.1:5173",
+                    "http://localhost:5173",
+                )
+            )
+        )
         resolved_data_dir = Path(
             data_dir or os.getenv("CRIVO_DATA_DIR") or DEFAULT_DATA_DIR
         ).resolve()
@@ -130,13 +197,17 @@ class CrivoSettings:
             data_dir=resolved_data_dir,
             db_path=resolved_db_path,
             pdfs_dir=resolved_pdfs_dir,
-            jwt_secret=_resolve_jwt_secret(resolved_data_dir, jwt_secret),
+            jwt_secret=_resolve_jwt_secret(
+                resolved_data_dir, jwt_secret, environment=resolved_env
+            ),
             jwt_algorithm=os.getenv("CRIVO_JWT_ALGORITHM", "HS256"),
             jwt_expire_minutes=expire_minutes,
             owner_username=os.getenv("CRIVO_OWNER_USERNAME", "owner").strip(),
             owner_email=os.getenv("CRIVO_OWNER_EMAIL", "owner@crivo.local").strip(),
             owner_display_name=os.getenv("CRIVO_OWNER_DISPLAY_NAME", "Local Owner").strip(),
-            owner_password=os.getenv("CRIVO_OWNER_PASSWORD", "crivo-local-owner"),
+            owner_password=resolved_owner_pw,
+            environment=resolved_env,
+            cors_origins=resolved_cors,
             app_base_url=os.getenv("CRIVO_APP_URL", "http://127.0.0.1:8000").strip().rstrip("/"),
             smtp_host=os.getenv("CRIVO_SMTP_HOST", "").strip(),
             smtp_port=int(os.getenv("CRIVO_SMTP_PORT", "587")),

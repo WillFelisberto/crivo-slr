@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import secrets
 import sqlite3
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -23,6 +25,7 @@ from crivo.config import (
 from crivo.db import Database, new_id, utc_now_iso
 from crivo.mailer import (
     EmailService,
+    render_password_reset_email,
     render_review_invitation_email,
     render_verification_email,
 )
@@ -106,6 +109,34 @@ class PermissionDeniedError(CrivoError):
 class NotFoundError(CrivoError):
     status_code = 404
     code = "not_found"
+
+
+class RateLimitError(CrivoError):
+    status_code = 429
+    code = "rate_limited"
+
+
+class RateLimiter:
+    """Thread-safe sliding-window in-memory rate limiter."""
+
+    def __init__(self, max_requests: int, window_seconds: int) -> None:
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._buckets: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> tuple[bool, int]:
+        now = time.monotonic()
+        cutoff = now - self.window_seconds
+        with self._lock:
+            hits = [t for t in self._buckets.get(key, []) if t > cutoff]
+            if len(hits) >= self.max_requests:
+                retry_after = max(1, int(self.window_seconds - (now - hits[0])))
+                self._buckets[key] = hits
+                return False, retry_after
+            hits.append(now)
+            self._buckets[key] = hits
+            return True, 0
 
 
 class ConflictError(CrivoError):
@@ -372,10 +403,21 @@ class AuthService:
             pass
         return user
 
+    def _get_user_token_version(self, user_id: str) -> int:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT token_version FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if row is None:
+            return 1
+        keys = row.keys()
+        return int(row["token_version"] or 1) if "token_version" in keys else 1
+
     def create_access_token(
         self, user: UserPublic, *, expires_delta: timedelta | None = None
     ) -> tuple[str, int]:
-        """Issue a signed JWT access token for a human user and return (token, expires_in_seconds)."""
+        """Issue a signed HS256 JWT access token with current `token_version`."""
         if user.is_system_agent:
             raise PermissionDeniedError(
                 "System agent accounts cannot obtain interactive HTTP JWT tokens."
@@ -389,9 +431,11 @@ class AuthService:
         exp = now + delta
         iat_ts = int(now.timestamp())
         exp_ts = int(exp.timestamp())
+        ver = self._get_user_token_version(user.id)
         payload = {
             "sub": user.id,
             "username": user.username,
+            "ver": ver,
             "iat": iat_ts,
             "exp": exp_ts,
         }
@@ -403,7 +447,7 @@ class AuthService:
         return token, max(0, exp_ts - iat_ts)
 
     def decode_access_token(self, token: str) -> TokenClaims:
-        """Verify JWT signature and expiration, returning validated claims."""
+        """Verify JWT signature, expiration, and active `token_version`."""
         if not token or not token.strip():
             raise AuthenticationError("Missing authentication token.")
         try:
@@ -418,8 +462,18 @@ class AuthService:
         except InvalidTokenError as exc:
             raise AuthenticationError("Invalid authentication token.", code="token_invalid") from exc
 
+        sub = str(decoded["sub"])
+        token_ver = decoded.get("ver")
+        if token_ver is not None:
+            current_ver = self._get_user_token_version(sub)
+            if int(token_ver) != current_ver:
+                raise AuthenticationError(
+                    "Authentication session has been invalidated.",
+                    code="token_invalidated",
+                )
+
         return TokenClaims(
-            sub=str(decoded["sub"]),
+            sub=sub,
             username=str(decoded["username"]),
             iat=int(decoded["iat"]),
             exp=int(decoded["exp"]),
@@ -838,12 +892,118 @@ class AuthService:
 
             new_hash = hash_password(req.new_password)
             conn.execute(
-                "UPDATE users SET password_hash = ? WHERE id = ?",
+                "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
                 (new_hash, user_id),
             )
             self.db.record_audit(
                 conn,
                 action="user.password_changed",
+                target_type="user",
+                target_id=user_id,
+                user_id=user_id,
+                details={},
+            )
+
+    def request_password_reset(
+        self,
+        email: str,
+        *,
+        locale: Literal["pt-BR", "en"] = "pt-BR",
+    ) -> dict[str, Any]:
+        """Issue single-use hashed password reset token (30 min TTL) without email enumeration."""
+        cleaned = email.strip().lower()
+        generic_response = {
+            "accepted": True,
+            "message": "If an account with that email exists, password reset instructions have been sent.",
+        }
+        if not cleaned:
+            return generic_response
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE email = ? AND is_system_agent = 0 LIMIT 1",
+                (cleaned,),
+            ).fetchone()
+            if row is None:
+                return generic_response
+            user = _row_to_user(row)
+            now_dt = datetime.now(UTC)
+            now_iso = now_dt.isoformat()
+            expires_iso = (now_dt + timedelta(minutes=30)).isoformat()
+
+            conn.execute(
+                """
+                UPDATE email_tokens
+                SET used_at = ?
+                WHERE user_id = ? AND purpose = 'password_reset' AND used_at IS NULL
+                """,
+                (now_iso, user.id),
+            )
+            raw_token = secrets.token_urlsafe(32)
+            token_hash = _hash_token(raw_token)
+            conn.execute(
+                """
+                INSERT INTO email_tokens (id, user_id, token_hash, purpose, expires_at, created_at)
+                VALUES (?, ?, ?, 'password_reset', ?, ?)
+                """,
+                (new_id(), user.id, token_hash, expires_iso, now_iso),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.password_reset_requested",
+                target_type="user",
+                target_id=user.id,
+                user_id=user.id,
+                details={},
+            )
+
+        rendered = render_password_reset_email(
+            display_name=user.display_name,
+            reset_url=self.mailer.build_reset_url(raw_token),
+            locale=locale,
+        )
+        self.mailer.send(user.email, rendered)
+        return generic_response
+
+    def confirm_password_reset(self, raw_token: str, new_password: str) -> None:
+        """Consume single-use password reset token, update password, and invalidate existing JWT sessions."""
+        cleaned = raw_token.strip()
+        if not cleaned:
+            raise ValidationError("Reset token is required.")
+        if len(new_password) < 8:
+            raise ValidationError("New password must be at least 8 characters.")
+
+        token_hash = _hash_token(cleaned)
+        now_iso = utc_now_iso()
+        with self.db.connect() as conn:
+            tok = conn.execute(
+                """
+                SELECT * FROM email_tokens
+                WHERE token_hash = ? AND purpose = 'password_reset'
+                LIMIT 1
+                """,
+                (token_hash,),
+            ).fetchone()
+            if tok is None:
+                raise NotFoundError("Password reset token is invalid.")
+            if tok["used_at"] is not None:
+                raise ValidationError("Password reset token has already been used.")
+            if str(tok["expires_at"]) < now_iso:
+                raise ValidationError("Password reset token has expired.")
+
+            user_id = str(tok["user_id"])
+            new_hash = hash_password(new_password)
+            conn.execute(
+                "UPDATE email_tokens SET used_at = ? WHERE id = ?",
+                (now_iso, tok["id"]),
+            )
+            conn.execute(
+                "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+                (new_hash, user_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="user.password_reset_completed",
                 target_type="user",
                 target_id=user_id,
                 user_id=user_id,

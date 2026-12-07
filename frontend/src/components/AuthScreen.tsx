@@ -25,19 +25,28 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   inviteToken,
   inviteEmail,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>(inviteToken ? 'register' : 'login');
+  const initialResetToken =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('reset_token')
+      : null;
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'reset'>(
+    initialResetToken ? 'reset' : inviteToken ? 'register' : 'login'
+  );
   const [identifier, setIdentifier] = useState(inviteEmail || '');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState(inviteEmail || '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
+  const [resetToken, setResetToken] = useState(initialResetToken || '');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfoMsg(null);
     setSubmitting(true);
     try {
       if (mode === 'login') {
@@ -50,6 +59,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           }
         }
         onAuthenticated(res.user);
+      } else if (mode === 'forgot') {
+        const res = await transport.forgotPassword(email, locale);
+        setInfoMsg(res.message);
+      } else if (mode === 'reset') {
+        await transport.resetPassword(resetToken, password);
+        setPassword('');
+        setMode('login');
+        setInfoMsg(
+          locale === 'pt-BR'
+            ? 'Senha redefinida com sucesso. Faça login com a nova senha.'
+            : 'Password reset successfully. Sign in with your new password.'
+        );
       } else {
         const res = await transport.register(
           {
@@ -178,33 +199,71 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             </>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-              {t.authPassword}
-            </label>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                required
-                minLength={mode === 'register' ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
-              >
-                {showPassword ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </button>
+          {infoMsg && (
+            <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+              {infoMsg}
             </div>
-          </div>
+          )}
+
+          {mode === 'forgot' && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.authEmail}
+              </label>
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+
+          {mode === 'reset' && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                Reset Token
+              </label>
+              <input
+                type="text"
+                required
+                value={resetToken}
+                onChange={(e) => setResetToken(e.target.value)}
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+          )}
+
+          {mode !== 'forgot' && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.authPassword}
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={mode === 'register' || mode === 'reset' ? 8 : 1}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] pl-3 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute inset-y-0 right-0 flex items-center px-3 text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
@@ -215,21 +274,43 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               ? t.loading
               : mode === 'login'
                 ? t.authSignIn
-                : t.authCreateAccount}
+                : mode === 'forgot'
+                  ? locale === 'pt-BR'
+                    ? 'Enviar link de redefinição'
+                    : 'Send reset link'
+                  : mode === 'reset'
+                    ? locale === 'pt-BR'
+                      ? 'Redefinir senha'
+                      : 'Reset password'
+                    : t.authCreateAccount}
           </button>
         </form>
 
-        <div className="mt-5 text-center">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-4 text-center">
           <button
             type="button"
             onClick={() => {
               setError(null);
+              setInfoMsg(null);
               setMode(mode === 'login' ? 'register' : 'login');
             }}
             className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
           >
             {mode === 'login' ? t.authSwitchToRegister : t.authSwitchToLogin}
           </button>
+          {mode === 'login' && (
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setInfoMsg(null);
+                setMode('forgot');
+              }}
+              className="text-xs font-medium text-[var(--crivo-text-secondary)] hover:underline cursor-pointer"
+            >
+              {locale === 'pt-BR' ? 'Esqueci minha senha' : 'Forgot password?'}
+            </button>
+          )}
         </div>
       </div>
     </div>

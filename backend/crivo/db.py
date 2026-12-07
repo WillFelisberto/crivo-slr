@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS users (
     is_system_agent INTEGER NOT NULL DEFAULT 0 CHECK (is_system_agent IN (0, 1)),
     is_local_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_local_owner IN (0, 1)),
     email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
+    token_version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
 
@@ -640,6 +641,7 @@ class Database:
         with self.connect() as conn:
             # Ensure lifecycle columns exist on legacy tables BEFORE SCHEMA_SQL runs indexes referencing them
             pre_migrations = [
+                ("users", "token_version", "INTEGER NOT NULL DEFAULT 1"),
                 ("reviews", "archived_at", "TEXT"),
                 ("reviews", "archived_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
                 ("reviews", "deleted_at", "TEXT"),

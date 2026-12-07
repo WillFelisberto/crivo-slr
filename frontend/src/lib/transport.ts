@@ -326,6 +326,26 @@ class TransportClient {
     return res;
   }
 
+  public async forgotPassword(
+    email: string,
+    locale: string = 'pt-BR'
+  ): Promise<{ accepted: boolean; message: string }> {
+    return this.http('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email, locale }),
+    });
+  }
+
+  public async resetPassword(
+    token: string,
+    newPassword: string
+  ): Promise<{ reset: boolean }> {
+    return this.http('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ token, new_password: newPassword }),
+    });
+  }
+
   public async register(
     payload: {
       username: string;

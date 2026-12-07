@@ -258,6 +258,18 @@ def test_http_account_and_invitation_endpoints(tmp_path: Path) -> None:
     assert cp.status_code == 200
     assert cp.json()["changed"] is True
 
+    # Old JWT token is invalidated by token_version bump after password change
+    assert (
+        client.post("/api/auth/resend-verification?locale=en", headers=headers).status_code
+        == 401
+    )
+    relogin = client.post(
+        "/api/auth/login",
+        json={"identifier": "http_updated", "password": "http-password-456"},
+    )
+    assert relogin.status_code == 200
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+
     # POST /api/auth/resend-verification
     rv = client.post("/api/auth/resend-verification?locale=en", headers=headers)
     assert rv.status_code == 200

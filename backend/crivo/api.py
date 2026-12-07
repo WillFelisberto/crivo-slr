@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,6 +19,8 @@ from crivo.auth import (
     AuthService,
     CrivoError,
     PermissionDeniedError,
+    RateLimiter,
+    RateLimitError,
 )
 from crivo.config import CrivoSettings
 from crivo.db import Database, new_id
@@ -143,6 +145,16 @@ class QuorumPayload(BaseModel):
 
 class AcceptInvitationPayload(BaseModel):
     token: str = Field(min_length=1)
+
+
+class ForgotPasswordPayload(BaseModel):
+    email: str = Field(min_length=3)
+    locale: Literal["pt-BR", "en"] = "pt-BR"
+
+
+class ResetPasswordPayload(BaseModel):
+    token: str = Field(min_length=1)
+    new_password: str = Field(min_length=8)
 
 
 class PilotSamplePayload(BaseModel):
@@ -270,11 +282,7 @@ def create_app(
         description="Open-source Systematic Literature Review & Scoping Review REST API",
     )
 
-    cors_raw = os.getenv(
-        "CRIVO_CORS_ORIGINS",
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
-    )
-    cors_origins = [o.strip() for o in cors_raw.split(",") if o.strip()]
+    cors_origins = list(cfg.cors_origins)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -283,10 +291,35 @@ def create_app(
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        return response
+
+    auth_limiter = RateLimiter(max_requests=20, window_seconds=60)
+    sensitive_limiter = RateLimiter(max_requests=5, window_seconds=60)
+
+    def _enforce_rate_limit(limiter: RateLimiter, bucket_key: str) -> None:
+        allowed, retry_after = limiter.check(bucket_key)
+        if not allowed:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many requests. Please try again later.",
+                headers={"Retry-After": str(retry_after)},
+            )
+
     app.state.settings = cfg
     app.state.db = db
     app.state.auth = auth
     app.state.service = service
+    app.state.auth_limiter = auth_limiter
+    app.state.sensitive_limiter = sensitive_limiter
 
     @app.exception_handler(CrivoError)
     async def _handle_crivo_error(_request: Any, exc: CrivoError) -> JSONResponse:
@@ -317,10 +350,13 @@ def create_app(
 
     @app.post("/api/auth/register", response_model=AuthTokenResponse, status_code=201)
     def register(
+        request: Request,
         req: UserRegisterRequest,
         invite_token: str | None = Query(default=None),
         locale: Literal["pt-BR", "en"] = Query(default="pt-BR"),
     ) -> AuthTokenResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        _enforce_rate_limit(auth_limiter, f"register:{client_ip}")
         user = auth.register_user(req, invite_token=invite_token, locale=locale)
         token, expires_in = auth.create_access_token(user)
         return AuthTokenResponse(
@@ -331,8 +367,29 @@ def create_app(
         )
 
     @app.post("/api/auth/login", response_model=AuthTokenResponse)
-    def login(req: UserLoginRequest) -> AuthTokenResponse:
+    def login(request: Request, req: UserLoginRequest) -> AuthTokenResponse:
+        client_ip = request.client.host if request.client else "unknown"
+        _enforce_rate_limit(auth_limiter, f"login:{client_ip}")
         return auth.authenticate_user(req.identifier, req.password)
+
+    @app.post("/api/auth/forgot-password")
+    def forgot_password(
+        request: Request,
+        payload: ForgotPasswordPayload,
+    ) -> dict[str, Any]:
+        client_ip = request.client.host if request.client else "unknown"
+        _enforce_rate_limit(sensitive_limiter, f"forgot:{client_ip}")
+        return auth.request_password_reset(payload.email, locale=payload.locale)
+
+    @app.post("/api/auth/reset-password")
+    def reset_password(
+        request: Request,
+        payload: ResetPasswordPayload,
+    ) -> dict[str, bool]:
+        client_ip = request.client.host if request.client else "unknown"
+        _enforce_rate_limit(sensitive_limiter, f"reset:{client_ip}")
+        auth.confirm_password_reset(payload.token, payload.new_password)
+        return {"reset": True}
 
     @app.get("/api/auth/me", response_model=UserPublic)
     def get_me(user: UserPublic = Depends(get_current_user)) -> UserPublic:
@@ -355,9 +412,12 @@ def create_app(
 
     @app.post("/api/auth/resend-verification")
     def resend_verification(
+        request: Request,
         locale: Literal["pt-BR", "en"] = Query(default="pt-BR"),
         user: UserPublic = Depends(get_current_user),
     ) -> dict[str, bool]:
+        client_ip = request.client.host if request.client else "unknown"
+        _enforce_rate_limit(sensitive_limiter, f"resend:{user.id}:{client_ip}")
         sent = auth.send_verification_email(user.id, locale=locale)
         return {"sent": sent}
 
