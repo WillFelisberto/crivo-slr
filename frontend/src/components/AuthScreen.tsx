@@ -144,7 +144,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         )}
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
-          {mode === 'login' ? (
+          {mode === 'login' && (
             <div>
               <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
                 {t.authIdentifier}
@@ -158,7 +158,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-          ) : (
+          )}
+
+          {mode === 'register' && (
             <>
               <div>
                 <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">

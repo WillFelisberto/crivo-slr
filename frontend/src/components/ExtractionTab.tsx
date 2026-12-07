@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -114,6 +114,8 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
   const [consensusOnlyExport, setConsensusOnlyExport] = useState(false);
 
   const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
+  const selectedArticleIdRef = useRef<string | null>(null);
+  selectedArticleIdRef.current = selectedArticleId;
   const [extView, setExtView] = useState<ArticleExtractionsView | null>(null);
   const [formValues, setFormValues] = useState<Record<string, FormEntry>>({});
 
@@ -147,7 +149,8 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
       setQueueItems(qRes.items);
       setTotalCount(qRes.total_count);
       setProgress(prog);
-      if (qRes.items.length > 0 && (!selectedArticleId || !qRes.items.some((i) => i.article.id === selectedArticleId))) {
+      const curId = selectedArticleIdRef.current;
+      if (qRes.items.length > 0 && (!curId || !qRes.items.some((i) => i.article.id === curId))) {
         setSelectedArticleId(qRes.items[0].article.id);
       } else if (qRes.items.length === 0) {
         setSelectedArticleId(null);
@@ -155,7 +158,7 @@ export const ExtractionTab: React.FC<ExtractionTabProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load extraction queue.');
     }
-  }, [review.id, statusFilter, searchQuery, pageIndex, selectedArticleId]);
+  }, [review.id, statusFilter, searchQuery, pageIndex]);
 
   useEffect(() => {
     void loadStudiesAndSchema();

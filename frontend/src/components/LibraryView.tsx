@@ -88,19 +88,30 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     let activeUrl: string | null = null;
     if (!previewFile || surfaceMode !== 'web') {
       setPreviewBlobUrl(null);
       return;
     }
     void (async () => {
-      const url = await transport.fetchLibraryFileBlobUrl(previewFile.id);
-      if (url) {
+      try {
+        const url = await transport.fetchLibraryFileBlobUrl(previewFile.id);
+        if (!url) return;
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
         activeUrl = url;
         setPreviewBlobUrl(url);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to preview PDF.');
+        }
       }
     })();
     return () => {
+      cancelled = true;
       if (activeUrl) URL.revokeObjectURL(activeUrl);
     };
   }, [previewFile?.id, surfaceMode]);
@@ -550,7 +561,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void transport.deleteLibraryItem(it.id).then(() => loadLibrary())}
+                  onClick={() => {
+                    void transport
+                      .deleteLibraryItem(it.id)
+                      .then(() => loadLibrary())
+                      .catch((err) =>
+                        setError(err instanceof Error ? err.message : 'Failed to delete item.')
+                      );
+                  }}
                   className="p-1 text-rose-500 hover:bg-rose-500/10 rounded cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />

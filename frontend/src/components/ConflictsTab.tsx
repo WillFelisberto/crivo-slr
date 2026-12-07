@@ -128,7 +128,11 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
       `Article: ${item.article.title} (${item.article.year ?? '-'})\n` +
       `Abstract: ${item.article.abstract}\n\n` +
       `Reviewer Votes:\n${votesSummary}`;
-    await transport.updateChatContext(contextText);
+    try {
+      await transport.updateChatContext(contextText);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update chat context.');
+    }
   };
 
   const toggleHistory = async (articleId: string) => {
@@ -145,8 +149,9 @@ export const ConflictsTab: React.FC<ConflictsTabProps> = ({
           limit: 30,
         });
         setHistoryByArticle((prev) => ({ ...prev, [articleId]: list }));
-      } catch {
+      } catch (err) {
         setHistoryByArticle((prev) => ({ ...prev, [articleId]: [] }));
+        setError(err instanceof Error ? err.message : 'Failed to load screening history.');
       }
     }
   };

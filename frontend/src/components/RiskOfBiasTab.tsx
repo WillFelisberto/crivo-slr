@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -43,6 +43,8 @@ export const RiskOfBiasTab: React.FC<Props> = ({
   const [articles, setArticles] = useState<ArticleScreeningView[]>([]);
   const [summaryItems, setSummaryItems] = useState<RobSummaryItem[]>([]);
   const [selectedArticleId, setSelectedArticleId] = useState<string>('');
+  const selectedArticleIdRef = useRef<string>('');
+  selectedArticleIdRef.current = selectedArticleId;
   const [outcomeLabel, setOutcomeLabel] = useState<string>('');
   const [studyCategory, setStudyCategory] = useState<string>('quantitative_rct');
 
@@ -101,15 +103,22 @@ export const RiskOfBiasTab: React.FC<Props> = ({
       }
       setArticles(list);
       setSummaryItems(sum);
-      if (!selectedArticleId && list.length > 0) {
+      const curId = selectedArticleIdRef.current;
+      if (list.length > 0 && (!curId || !list.some((item) => item.article.id === curId))) {
         setSelectedArticleId(list[0].article.id);
+      } else if (list.length === 0) {
+        setSelectedArticleId('');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [review.id, instrumentKey, selectedArticleId]);
+  }, [review.id, instrumentKey]);
+
+  useEffect(() => {
+    setSelectedArticleId('');
+  }, [review.id]);
 
   useEffect(() => {
     void loadBootstrap();
@@ -258,10 +267,8 @@ export const RiskOfBiasTab: React.FC<Props> = ({
 
   const handleExport = async (fmt: 'csv' | 'json') => {
     try {
-      const res = await transport.exportRobAssessments(review.id, fmt, instrumentKey);
-      const content = typeof res === 'string' ? res : res.content;
-      const filename =
-        typeof res === 'string' ? `crivo_rob_${review.id}.${fmt}` : res.filename;
+      const content = await transport.exportRobAssessments(review.id, fmt, instrumentKey);
+      const filename = `crivo_rob_${review.id}.${fmt}`;
       const blob = new Blob([content], {
         type: fmt === 'json' ? 'application/json;charset=utf-8' : 'text/csv;charset=utf-8',
       });

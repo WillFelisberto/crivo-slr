@@ -427,16 +427,21 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, rev
               key={fmt}
               type="button"
               onClick={async () => {
-                const text = await transport.exportScopedReferences(review.id, fmt, {
-                  scope: exportScope,
-                  stage: exportScope === 'stage' ? exportStage : null,
-                  decision_mode: decisionMode,
-                });
-                downloadText(
-                  `crivo_${review.id}_${exportScope}.${fmt}`,
-                  text,
-                  'text/plain;charset=utf-8'
-                );
+                setError(null);
+                try {
+                  const text = await transport.exportScopedReferences(review.id, fmt, {
+                    scope: exportScope,
+                    stage: exportScope === 'stage' ? exportStage : null,
+                    decision_mode: decisionMode,
+                  });
+                  downloadText(
+                    `crivo_${review.id}_${exportScope}.${fmt}`,
+                    text,
+                    'text/plain;charset=utf-8'
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Export failed.');
+                }
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
             >
@@ -448,16 +453,21 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, rev
           <button
             type="button"
             onClick={async () => {
-              const text = await transport.exportScreeningReport(review.id, {
-                scope: exportScope,
-                stage: exportScope === 'stage' ? exportStage : null,
-                decision_mode: decisionMode,
-              });
-              downloadText(
-                `crivo_screening_report_${review.id}.csv`,
-                text,
-                'text/csv;charset=utf-8'
-              );
+              setError(null);
+              try {
+                const text = await transport.exportScreeningReport(review.id, {
+                  scope: exportScope,
+                  stage: exportScope === 'stage' ? exportStage : null,
+                  decision_mode: decisionMode,
+                });
+                downloadText(
+                  `crivo_screening_report_${review.id}.csv`,
+                  text,
+                  'text/csv;charset=utf-8'
+                );
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Export failed.');
+              }
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
@@ -468,12 +478,17 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, rev
           <button
             type="button"
             onClick={async () => {
-              const text = await transport.exportDeletedDuplicates(review.id);
-              downloadText(
-                `crivo_deleted_duplicates_${review.id}.csv`,
-                text,
-                'text/csv;charset=utf-8'
-              );
+              setError(null);
+              try {
+                const text = await transport.exportDeletedDuplicates(review.id);
+                downloadText(
+                  `crivo_deleted_duplicates_${review.id}.csv`,
+                  text,
+                  'text/csv;charset=utf-8'
+                );
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Export failed.');
+              }
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
@@ -484,12 +499,17 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, rev
           <button
             type="button"
             onClick={async () => {
-              const text = await transport.exportFullAuditLog(review.id, 'json');
-              downloadText(
-                `crivo_audit_log_${review.id}.json`,
-                text,
-                'application/json;charset=utf-8'
-              );
+              setError(null);
+              try {
+                const text = await transport.exportFullAuditLog(review.id, 'json');
+                downloadText(
+                  `crivo_audit_log_${review.id}.json`,
+                  text,
+                  'application/json;charset=utf-8'
+                );
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Export failed.');
+              }
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
@@ -500,17 +520,22 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, rev
           <button
             type="button"
             onClick={async () => {
-              const blob = await transport.exportScientificZipBlob(review.id, {
-                scope: exportScope,
-                stage: exportScope === 'stage' ? exportStage : null,
-                decision_mode: decisionMode,
-              });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `crivo_scientific_package_${review.id}.zip`;
-              a.click();
-              URL.revokeObjectURL(url);
+              setError(null);
+              try {
+                const blob = await transport.exportScientificZipBlob(review.id, {
+                  scope: exportScope,
+                  stage: exportScope === 'stage' ? exportStage : null,
+                  decision_mode: decisionMode,
+                });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `crivo_scientific_package_${review.id}.zip`;
+                a.click();
+                URL.revokeObjectURL(url);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'ZIP export failed.');
+              }
             }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
           >

@@ -1067,7 +1067,10 @@ class TransportClient {
     stage?: ScreeningStage
   ): Promise<ArticleScreeningView> {
     if (this.mode === 'mcp') {
-      return this.mcpCall('app_get_article_view', { article_id: articleId });
+      return this.mcpCall('app_get_article_view', {
+        article_id: articleId,
+        stage: stage ?? null,
+      });
     }
     const qs = stage ? `?stage=${encodeURIComponent(stage)}` : '';
     return this.http(`/api/articles/${articleId}${qs}`);
@@ -2130,14 +2133,15 @@ class TransportClient {
     exportFormat: 'csv' | 'json' = 'csv',
     instrumentKey?: RobInstrumentKey,
     consensusOnly = false
-  ): Promise<RobExportResult | string> {
+  ): Promise<string> {
     if (this.mode === 'mcp') {
-      return this.mcpCall('app_export_rob_assessments', {
+      const res = await this.mcpCall<RobExportResult>('app_export_rob_assessments', {
         review_id: reviewId,
         export_format: exportFormat,
         instrument_key: instrumentKey ?? null,
         consensus_only: consensusOnly,
       });
+      return res.content;
     }
     const qs = new URLSearchParams({
       export_format: exportFormat,

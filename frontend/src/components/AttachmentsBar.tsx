@@ -39,26 +39,31 @@ export const AttachmentsBar: React.FC<AttachmentsBarProps> = ({
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const [replaceTargetId, setReplaceTargetId] = useState<string | null>(null);
 
+  const selectedAttachmentIdRef = useRef<string | null>(selectedAttachmentId);
+  selectedAttachmentIdRef.current = selectedAttachmentId;
+
   const loadAttachments = useCallback(async () => {
     try {
       const list = await transport.listArticleAttachments(reviewId, articleId, false);
       setAttachments(list);
-      if (list.length > 0 && (!selectedAttachmentId || !list.some((a) => a.id === selectedAttachmentId))) {
+      const curSel = selectedAttachmentIdRef.current;
+      if (list.length > 0 && (!curSel || !list.some((a) => a.id === curSel))) {
         const primary = list.find((a) => a.is_primary) ?? list[0];
         onSelectAttachment(primary.id);
       } else if (list.length === 0) {
         onSelectAttachment(null);
       }
-    } catch {
+    } catch (err) {
       setAttachments([]);
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load attachments.');
     }
-  }, [reviewId, articleId, selectedAttachmentId, onSelectAttachment]);
+  }, [reviewId, articleId, onSelectAttachment]);
 
   useEffect(() => {
     setStatusMsg(null);
     setErrorMsg(null);
     void loadAttachments();
-  }, [reviewId, articleId]);
+  }, [loadAttachments]);
 
   const activeAtt =
     attachments.find((a) => a.id === selectedAttachmentId) ??

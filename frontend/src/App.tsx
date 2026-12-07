@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
@@ -95,6 +95,8 @@ export const App: React.FC = () => {
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('protocol');
+  const activeTabRef = useRef<ActiveTab>('protocol');
+  activeTabRef.current = activeTab;
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
@@ -135,13 +137,13 @@ export const App: React.FC = () => {
       const detail = await transport.getReview(reviewId);
       setActiveReview(detail);
       setLibraryOpen(false);
-      const nextTab = targetTab ?? activeTab;
+      const nextTab = targetTab ?? activeTabRef.current;
       if (targetTab) setActiveTab(targetTab);
       if (transport.getMode() === 'web') {
         syncUrlParams(detail.id, nextTab);
       }
     },
-    [activeTab]
+    []
   );
 
   useEffect(() => {

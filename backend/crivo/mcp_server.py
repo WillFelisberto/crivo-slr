@@ -846,8 +846,12 @@ def create_mcp_server(
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
-    def app_get_article_view(article_id: str) -> dict[str, Any]:
-        return service.get_article_screening_view(article_id, owner.id).model_dump()
+    def app_get_article_view(
+        article_id: str, stage: ScreeningStage | None = None
+    ) -> dict[str, Any]:
+        return service.get_article_screening_view(
+            article_id, owner.id, stage=stage
+        ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_submit_decisions(

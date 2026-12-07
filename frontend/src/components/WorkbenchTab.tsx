@@ -444,7 +444,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
           },
         ]);
         const [updatedView, updatedFacets] = await Promise.all([
-          transport.getArticleView(activeView.article.id),
+          transport.getArticleView(activeView.article.id, screeningStage),
           transport.getFacets(review.id, screeningStage),
         ]);
         setFacets(updatedFacets);
@@ -561,7 +561,7 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [articles, selectedIndex, screeningStage, review.protocol.exclusion_reasons, castVote]);
+  }, [articles, selectedIndex, screeningStage, autoAdvance, showShortcutsModal, review.protocol.exclusion_reasons, castVote]);
 
   const persistAnnotation = useCallback(
     async (patch: {
