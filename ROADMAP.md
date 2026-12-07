@@ -100,7 +100,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 
 - ~~**Subtask 36 (Issue #38) — Escala de hospedagem e opção PostgreSQL condicionada por métricas**~~ *(Adiada / fora do escopo atual — YAGNI)*
 
-- [ ] **Subtask 37 (Issue #39) — Acessibilidade, responsividade, internacionalização e acabamento de produto** (P1)
+- [x] **Subtask 37 (Issue #39) — Acessibilidade, responsividade, internacionalização e acabamento de produto** (P1)
   - Acessibilidade (WCAG), responsividade mobile, i18n PT-BR/EN completo, acabamento de produto.
 
 - [x] **Subtask 38 (Issue #40) - E2E, segurança, carga e release gate metodológico** (P0)

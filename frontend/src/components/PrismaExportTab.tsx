@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, GitBranch, RefreshCw } from 'lucide-react';
-import type { Dictionary } from '../i18n';
+import type { Dictionary, Locale } from '../i18n';
 import { transport } from '../lib/transport';
 import type {
   ExportDecisionMode,
@@ -15,10 +15,11 @@ import type {
 
 interface PrismaExportTabProps {
   t: Dictionary;
+  locale: Locale;
   review: ReviewDetail;
 }
 
-export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) => {
+export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, locale, review }) => {
   const [prisma, setPrisma] = useState<PrismaFlowReport | null>(null);
   const [prismaS, setPrismaS] = useState<PrismaSAppendix | null>(null);
   const [loading, setLoading] = useState(true);
@@ -225,6 +226,8 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
             <svg
               ref={svgRef}
               viewBox="0 0 960 720"
+              role="img"
+              aria-label={t.prismaSvgHeader}
               className="w-full max-w-[920px] mx-auto h-auto text-slate-900"
               xmlns="http://www.w3.org/2000/svg"
             >
@@ -245,13 +248,13 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               {/* Section Headers */}
               <rect x="20" y="20" width="920" height="30" rx="6" fill="#fef3c7" stroke="#f59e0b" />
               <text x="480" y="40" textAnchor="middle" fontSize="13" fontWeight="700" fill="#92400e">
-                Identification of studies via databases, registers & other methods
+                {t.prismaSvgHeader}
               </text>
 
               {/* Identification: Databases Box */}
               <rect x="40" y="70" width="320" height="90" rx="8" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
               <text x="55" y="92" fontSize="12" fontWeight="700" fill="#0f172a">
-                Databases & Registers (n = {prisma.database_identified})
+                {t.prismaSvgDatabases} (n = {prisma.database_identified})
               </text>
               {prisma.records_by_source
                 .filter((s) => s.source_type === 'database')
@@ -266,7 +269,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="360" y1="115" x2="430" y2="115" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="435" y="70" width="210" height="90" rx="8" fill="#fff1f2" stroke="#e11d48" strokeWidth="1.5" />
               <text x="450" y="95" fontSize="12" fontWeight="700" fill="#9f1239">
-                Duplicates Removed
+                {t.prismaSvgDuplicates}
               </text>
               <text x="450" y="118" fontSize="12" fill="#be123c">
                 n = {prisma.duplicates_removed}
@@ -275,7 +278,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               {/* Identification: Other Methods (Snowballing / Citation Searching) */}
               <rect x="675" y="70" width="250" height="90" rx="8" fill="#ecfdf5" stroke="#10b981" strokeWidth="1.5" />
               <text x="690" y="92" fontSize="12" fontWeight="700" fill="#065f46">
-                Other Methods (Citation Searching)
+                {t.prismaSvgOtherMethods}
               </text>
               <text x="690" y="115" fontSize="12" fill="#047857">
                 Snowballing: n = {prisma.other_methods_identified}
@@ -286,16 +289,16 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="200" y1="160" x2="200" y2="195" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="40" y="200" width="320" height="65" rx="8" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
               <text x="55" y="226" fontSize="12" fontWeight="700" fill="#0f172a">
-                Records Screened (Title & Abstract)
+                {t.prismaSvgScreened}
               </text>
               <text x="55" y="247" fontSize="12" fill="#334155">
-                n = {prisma.records_screened} (pending: {prisma.records_pending_tiab})
+                n = {prisma.records_screened} ({t.prismaSvgPending}: {prisma.records_pending_tiab})
               </text>
 
               <line x1="360" y1="232" x2="430" y2="232" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="435" y="200" width="250" height="65" rx="8" fill="#fff1f2" stroke="#e11d48" strokeWidth="1.5" />
               <text x="450" y="226" fontSize="12" fontWeight="700" fill="#9f1239">
-                Records Excluded (TIAB)
+                {t.prismaSvgExcludedTiab}
               </text>
               <text x="450" y="247" fontSize="12" fill="#be123c">
                 n = {prisma.records_excluded_tiab}
@@ -305,7 +308,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="200" y1="265" x2="200" y2="305" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="40" y="310" width="320" height="65" rx="8" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
               <text x="55" y="336" fontSize="12" fontWeight="700" fill="#0f172a">
-                Reports Sought for Retrieval
+                {t.prismaSvgSought}
               </text>
               <text x="55" y="357" fontSize="12" fill="#334155">
                 n = {prisma.reports_sought_for_retrieval}
@@ -314,7 +317,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="360" y1="342" x2="430" y2="342" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="435" y="310" width="250" height="65" rx="8" fill="#fff1f2" stroke="#e11d48" strokeWidth="1.5" />
               <text x="450" y="336" fontSize="12" fontWeight="700" fill="#9f1239">
-                Reports Not Retrieved
+                {t.prismaSvgNotRetrieved}
               </text>
               <text x="450" y="357" fontSize="12" fill="#be123c">
                 n = {prisma.reports_not_retrieved}
@@ -324,7 +327,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="200" y1="375" x2="200" y2="420" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="40" y="425" width="320" height="90" rx="8" fill="#f8fafc" stroke="#334155" strokeWidth="1.5" />
               <text x="55" y="455" fontSize="12" fontWeight="700" fill="#0f172a">
-                Reports Assessed for Eligibility
+                {t.prismaSvgAssessed}
               </text>
               <text x="55" y="478" fontSize="12" fill="#334155">
                 n = {prisma.reports_assessed_for_eligibility}
@@ -333,7 +336,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="360" y1="470" x2="430" y2="470" stroke="#334155" strokeWidth="1.5" markerEnd="url(#arrow)" />
               <rect x="435" y="425" width="360" height="120" rx="8" fill="#fff1f2" stroke="#e11d48" strokeWidth="1.5" />
               <text x="450" y="448" fontSize="12" fontWeight="700" fill="#9f1239">
-                Full-Text Excluded (n = {prisma.reports_excluded_fulltext_total})
+                {t.prismaSvgExcludedFt} (n = {prisma.reports_excluded_fulltext_total})
               </text>
               {Object.entries(prisma.reports_excluded_fulltext_by_reason)
                 .slice(0, 4)
@@ -347,7 +350,7 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               <line x1="200" y1="515" x2="200" y2="575" stroke="#10b981" strokeWidth="2" markerEnd="url(#arrow)" />
               <rect x="40" y="580" width="320" height="80" rx="10" fill="#d1fae5" stroke="#059669" strokeWidth="2" />
               <text x="200" y="612" textAnchor="middle" fontSize="14" fontWeight="700" fill="#064e3b">
-                Studies Included in Review
+                {t.prismaSvgIncluded}
               </text>
               <text x="200" y="638" textAnchor="middle" fontSize="16" fontWeight="800" fill="#047857">
                 n = {prisma.studies_included}
@@ -658,7 +661,9 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
                   >
                     <div className="sm:col-span-5">
                       <span className="font-mono font-bold mr-1.5">#{item.item_number}</span>
-                      <span className="font-medium">{item.title}</span>
+                      <span className="font-medium">
+                        {locale === 'pt-BR' ? item.title_pt : item.title}
+                      </span>
                     </div>
                     <div className="sm:col-span-3">
                       <select

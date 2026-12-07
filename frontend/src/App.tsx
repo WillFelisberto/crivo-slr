@@ -266,6 +266,12 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--crivo-bg-primary)] text-[var(--crivo-text-primary)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-teal-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        {t.skipToContent}
+      </a>
       {/* Top Bar */}
       <header className="sticky top-0 z-20 border-b border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)]/95 backdrop-blur px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -438,6 +444,7 @@ export const App: React.FC = () => {
           </nav>
 
           <main
+            id="main-content"
             className={`flex-1 w-full mx-auto px-4 ${
               activeTab === 'workbench' || activeTab === 'extraction' || activeTab === 'rob'
                 ? 'py-4'
@@ -503,7 +510,7 @@ export const App: React.FC = () => {
               />
             )}
             {activeTab === 'prisma' && (
-              <PrismaExportTab t={t} review={activeReview} />
+              <PrismaExportTab t={t} locale={locale} review={activeReview} />
             )}
             {activeTab === 'audit' && (
               <AuditLogTab t={t} reviewId={activeReview.id} />

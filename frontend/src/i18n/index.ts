@@ -394,6 +394,22 @@ export interface Dictionary {
   robNoArticles: string;
   robSelectArticle: string;
   robLicenseLabel: string;
+  skipToContent: string;
+  auditSearchPlaceholder: string;
+  auditCategoryAll: string;
+  auditEmptyFiltered: string;
+  prismaSvgHeader: string;
+  prismaSvgDatabases: string;
+  prismaSvgDuplicates: string;
+  prismaSvgOtherMethods: string;
+  prismaSvgScreened: string;
+  prismaSvgExcludedTiab: string;
+  prismaSvgSought: string;
+  prismaSvgNotRetrieved: string;
+  prismaSvgAssessed: string;
+  prismaSvgExcludedFt: string;
+  prismaSvgIncluded: string;
+  prismaSvgPending: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -772,6 +788,22 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     robNoArticles: 'Nenhum artigo ativo encontrado nesta revisão.',
     robSelectArticle: 'Selecione um artigo na lista para iniciar ou revisar a avaliação de risco de viés.',
     robLicenseLabel: 'Referência & Licença',
+    skipToContent: 'Pular para o conteúdo principal',
+    auditSearchPlaceholder: 'Filtrar por ação, alvo ou detalhe...',
+    auditCategoryAll: 'Todas as categorias',
+    auditEmptyFiltered: 'Nenhum evento corresponde aos filtros aplicados.',
+    prismaSvgHeader: 'Identificação de estudos via bases de dados, registros e outros métodos',
+    prismaSvgDatabases: 'Bases & Registros',
+    prismaSvgDuplicates: 'Duplicatas Removidas',
+    prismaSvgOtherMethods: 'Outros Métodos (Citações)',
+    prismaSvgScreened: 'Registros Triados (Título & Resumo)',
+    prismaSvgExcludedTiab: 'Excluídos na Triagem (TIAB)',
+    prismaSvgSought: 'Relatos Buscados para Recuperação',
+    prismaSvgNotRetrieved: 'Relatos Não Recuperados',
+    prismaSvgAssessed: 'Relatos Avaliados para Elegibilidade',
+    prismaSvgExcludedFt: 'Excluídos no Texto Completo',
+    prismaSvgIncluded: 'Estudos Incluídos na Revisão',
+    prismaSvgPending: 'pendentes',
   },
   en: {
     appName: 'Crivo',
@@ -1148,5 +1180,21 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     robNoArticles: 'No active articles found in this review.',
     robSelectArticle: 'Select an article from the list to start or review its Risk of Bias assessment.',
     robLicenseLabel: 'Reference & License',
+    skipToContent: 'Skip to main content',
+    auditSearchPlaceholder: 'Filter by action, target, or detail...',
+    auditCategoryAll: 'All categories',
+    auditEmptyFiltered: 'No audit events match the active filters.',
+    prismaSvgHeader: 'Identification of studies via databases, registers & other methods',
+    prismaSvgDatabases: 'Databases & Registers',
+    prismaSvgDuplicates: 'Duplicates Removed',
+    prismaSvgOtherMethods: 'Other Methods (Citation Searching)',
+    prismaSvgScreened: 'Records Screened (Title & Abstract)',
+    prismaSvgExcludedTiab: 'Records Excluded (TIAB)',
+    prismaSvgSought: 'Reports Sought for Retrieval',
+    prismaSvgNotRetrieved: 'Reports Not Retrieved',
+    prismaSvgAssessed: 'Reports Assessed for Eligibility',
+    prismaSvgExcludedFt: 'Full-Text Excluded',
+    prismaSvgIncluded: 'Studies Included in Review',
+    prismaSvgPending: 'pending',
   },
 };
