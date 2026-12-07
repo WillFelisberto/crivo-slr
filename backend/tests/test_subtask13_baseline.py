@@ -797,6 +797,50 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             UNIQUE (review_id, article_id)
         );
+        CREATE TABLE IF NOT EXISTS rob_instrument_versions (
+            id TEXT PRIMARY KEY,
+            instrument_key TEXT NOT NULL,
+            name TEXT NOT NULL,
+            version TEXT NOT NULL,
+            reference_citation TEXT NOT NULL,
+            license_note TEXT NOT NULL,
+            adopted_at TEXT NOT NULL,
+            schema_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE IF NOT EXISTS rob_assessments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            assessor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            instrument_key TEXT NOT NULL,
+            instrument_version_id TEXT NOT NULL REFERENCES rob_instrument_versions(id),
+            outcome_label TEXT NOT NULL DEFAULT '',
+            study_category TEXT,
+            status TEXT NOT NULL DEFAULT 'in_progress',
+            is_consensus INTEGER NOT NULL DEFAULT 0,
+            suggested_overall_judgment TEXT,
+            final_overall_judgment TEXT,
+            domain_judgments_json TEXT NOT NULL DEFAULT '{}',
+            score_total REAL,
+            score_max REAL,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT,
+            UNIQUE (review_id, article_id, instrument_key, outcome_label, assessor_id, is_consensus)
+        );
+        CREATE TABLE IF NOT EXISTS rob_responses (
+            id TEXT PRIMARY KEY,
+            assessment_id TEXT NOT NULL REFERENCES rob_assessments(id) ON DELETE CASCADE,
+            domain_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            response_value TEXT NOT NULL DEFAULT '',
+            justification TEXT NOT NULL DEFAULT '',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            updated_at TEXT NOT NULL,
+            UNIQUE (assessment_id, question_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -1152,6 +1196,50 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             removed_at TEXT,
             removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             UNIQUE (review_id, article_id)
+        );
+        CREATE TABLE IF NOT EXISTS rob_instrument_versions (
+            id TEXT PRIMARY KEY,
+            instrument_key TEXT NOT NULL,
+            name TEXT NOT NULL,
+            version TEXT NOT NULL,
+            reference_citation TEXT NOT NULL,
+            license_note TEXT NOT NULL,
+            adopted_at TEXT NOT NULL,
+            schema_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE TABLE IF NOT EXISTS rob_assessments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            assessor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            instrument_key TEXT NOT NULL,
+            instrument_version_id TEXT NOT NULL REFERENCES rob_instrument_versions(id),
+            outcome_label TEXT NOT NULL DEFAULT '',
+            study_category TEXT,
+            status TEXT NOT NULL DEFAULT 'in_progress',
+            is_consensus INTEGER NOT NULL DEFAULT 0,
+            suggested_overall_judgment TEXT,
+            final_overall_judgment TEXT,
+            domain_judgments_json TEXT NOT NULL DEFAULT '{}',
+            score_total REAL,
+            score_max REAL,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT,
+            UNIQUE (review_id, article_id, instrument_key, outcome_label, assessor_id, is_consensus)
+        );
+        CREATE TABLE IF NOT EXISTS rob_responses (
+            id TEXT PRIMARY KEY,
+            assessment_id TEXT NOT NULL REFERENCES rob_assessments(id) ON DELETE CASCADE,
+            domain_id TEXT NOT NULL,
+            question_id TEXT NOT NULL,
+            response_value TEXT NOT NULL DEFAULT '',
+            justification TEXT NOT NULL DEFAULT '',
+            evidence_quote TEXT NOT NULL DEFAULT '',
+            evidence_page INTEGER,
+            updated_at TEXT NOT NULL,
+            UNIQUE (assessment_id, question_id)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

@@ -117,6 +117,13 @@ from crivo.models import (
     ReviewProtocol,
     ReviewRole,
     ReviewSummary,
+    RobAssessmentRecord,
+    RobExportResult,
+    RobInstrumentKey,
+    RobInstrumentSpec,
+    RobSubmitRequest,
+    RobSummaryItem,
+    ArticleRobView,
     ScreeningDecisionInput,
     ScreeningDecisionRecord,
     ScreeningHistoryEntry,
@@ -179,6 +186,7 @@ from crivo.pdf_manager import (
     set_primary_attachment,
 )
 from crivo.ratings import compute_review_ratings
+from crivo import risk_of_bias as rob_mod
 from crivo.snowball import collect_snowball_candidates
 
 
@@ -6027,3 +6035,183 @@ class CrivoService:
         return library_mod.delete_library_item(
             self.db, user_id=caller_user_id, item_id=item_id
         )
+
+    # -------------------------------------------------------------------------
+    # Independent Risk of Bias (RoB 2, MMAT, NOS)
+    # -------------------------------------------------------------------------
+
+    def list_rob_instruments(self) -> list[RobInstrumentSpec]:
+        return rob_mod.list_rob_instruments()
+
+    def list_review_rob_summary(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        instrument_key: RobInstrumentKey | None = None,
+    ) -> list[RobSummaryItem]:
+        review = self.get_review(review_id, caller_user_id)
+        with self.db.connect() as conn:
+            return rob_mod.list_review_rob_summary(
+                conn,
+                review_id=review_id,
+                requester_id=caller_user_id,
+                blind_mode=review.blind_mode,
+                instrument_key=instrument_key,
+            )
+
+    def _require_active_article(self, review_id: str, article_id: str) -> None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM articles WHERE id = ? AND review_id = ? AND record_status = 'active'",
+                (article_id, review_id),
+            ).fetchone()
+        if row is None:
+            raise NotFoundError(f"Active article '{article_id}' not found in review.")
+
+    def get_article_rob(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        instrument_key: RobInstrumentKey,
+        outcome_label: str = "",
+    ) -> ArticleRobView:
+        review = self.get_review(review_id, caller_user_id)
+        self._require_active_article(review_id, article_id)
+        with self.db.connect() as conn:
+            return rob_mod.get_article_rob_view(
+                conn,
+                review_id=review_id,
+                article_id=article_id,
+                instrument_key=instrument_key,
+                outcome_label=outcome_label,
+                requester_id=caller_user_id,
+                blind_mode=review.blind_mode,
+            )
+
+    def submit_rob_assessment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        payload: RobSubmitRequest | dict[str, Any],
+    ) -> RobAssessmentRecord:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        self._require_active_article(review_id, article_id)
+        req = (
+            payload
+            if isinstance(payload, RobSubmitRequest)
+            else RobSubmitRequest.model_validate(payload)
+        )
+        try:
+            with self.db.connect() as conn:
+                record = rob_mod.save_rob_assessment(
+                    conn,
+                    review_id=review_id,
+                    article_id=article_id,
+                    assessor_id=caller_user_id,
+                    req=req,
+                    is_consensus=False,
+                )
+                self.db.record_audit(
+                    conn,
+                    review_id=review_id,
+                    user_id=caller_user_id,
+                    action="rob.assessment.saved",
+                    target_type="rob_assessment",
+                    target_id=record.id,
+                    details={
+                        "article_id": article_id,
+                        "instrument_key": record.instrument_key,
+                        "instrument_version_id": record.instrument_version_id,
+                        "outcome_label": record.outcome_label,
+                        "status": record.status,
+                        "suggested_overall_judgment": record.suggested_overall_judgment,
+                        "final_overall_judgment": record.final_overall_judgment,
+                    },
+                )
+        except ValueError as exc:
+            raise ValidationError(str(exc), code="rob_validation_error") from exc
+        return record
+
+    def save_rob_consolidation(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+        payload: RobSubmitRequest | dict[str, Any],
+    ) -> RobAssessmentRecord:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.TOGGLE_BLIND_AND_RESOLVE
+        )
+        review = self.get_review(review_id, caller_user_id)
+        if review.blind_mode:
+            raise PermissionDeniedError(
+                "Turn Blind Mode OFF before consolidating Risk of Bias assessments.",
+                code="blind_mode_active",
+            )
+        self._require_active_article(review_id, article_id)
+        req = (
+            payload
+            if isinstance(payload, RobSubmitRequest)
+            else RobSubmitRequest.model_validate(payload)
+        )
+        try:
+            with self.db.connect() as conn:
+                record = rob_mod.save_rob_assessment(
+                    conn,
+                    review_id=review_id,
+                    article_id=article_id,
+                    assessor_id=caller_user_id,
+                    req=req,
+                    is_consensus=True,
+                )
+                self.db.record_audit(
+                    conn,
+                    review_id=review_id,
+                    user_id=caller_user_id,
+                    action="rob.consensus.saved",
+                    target_type="rob_assessment",
+                    target_id=record.id,
+                    details={
+                        "article_id": article_id,
+                        "instrument_key": record.instrument_key,
+                        "instrument_version_id": record.instrument_version_id,
+                        "outcome_label": record.outcome_label,
+                        "status": record.status,
+                        "final_overall_judgment": record.final_overall_judgment,
+                    },
+                )
+        except ValueError as exc:
+            raise ValidationError(str(exc), code="rob_validation_error") from exc
+        return record
+
+    def export_rob_assessments(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        fmt: Literal["csv", "json"] = "csv",
+        instrument_key: RobInstrumentKey | None = None,
+        consensus_only: bool = False,
+    ) -> RobExportResult:
+        review = self.get_review(review_id, caller_user_id)
+        try:
+            with self.db.connect() as conn:
+                return rob_mod.export_rob_assessments(
+                    conn,
+                    review_id=review_id,
+                    requester_id=caller_user_id,
+                    blind_mode=review.blind_mode,
+                    fmt=fmt,
+                    instrument_key=instrument_key,
+                    consensus_only=consensus_only,
+                )
+        except ValueError as exc:
+            raise ValidationError(str(exc), code="rob_export_error") from exc

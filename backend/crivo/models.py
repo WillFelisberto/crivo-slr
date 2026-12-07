@@ -2090,3 +2090,193 @@ class BulkLibraryAttachReport(BaseModel):
     unmatched_count: int
     matched: list[BulkLibraryAttachEntry] = Field(default_factory=list)
     unmatched: list[BulkLibraryAttachUnmatched] = Field(default_factory=list)
+
+
+# -----------------------------------------------------------------------------
+# Risk of Bias Independent Module Models (Subtask 24 / Issue #26)
+# -----------------------------------------------------------------------------
+
+RobInstrumentKey = Literal["rob2", "mmat", "nos_cohort", "nos_case_control"]
+RobAssessmentStatus = Literal["not_started", "in_progress", "complete"]
+
+
+class RobOptionDef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    value: str
+    label: str
+    label_pt: str
+    score: float | None = None
+
+
+class RobQuestionDef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    domain_id: str
+    prompt: str
+    prompt_pt: str
+    options: list[RobOptionDef] = Field(default_factory=list)
+    required: bool = True
+    conditional_note: str | None = None
+    conditional_note_pt: str | None = None
+
+
+class RobDomainDef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    title: str
+    title_pt: str
+    questions: list[RobQuestionDef] = Field(default_factory=list)
+    max_stars: float | None = None
+
+
+class RobCategoryDef(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    label: str
+    label_pt: str
+    domains: list[RobDomainDef] = Field(default_factory=list)
+
+
+class RobInstrumentSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    instrument_key: RobInstrumentKey
+    name: str
+    version: str
+    reference_citation: str
+    license_note: str
+    adopted_at: str
+    algorithm_disclaimer: str
+    algorithm_disclaimer_pt: str
+    requires_outcome: bool = False
+    requires_study_category: bool = False
+    domains: list[RobDomainDef] = Field(default_factory=list)
+    categories: list[RobCategoryDef] = Field(default_factory=list)
+    overall_options: list[str] = Field(default_factory=list)
+
+
+class RobResponseInput(BaseModel):
+    domain_id: str
+    question_id: str
+    response_value: str = ""
+    justification: str = ""
+    evidence_quote: str = ""
+    evidence_page: int | None = Field(default=None, ge=1)
+
+
+class RobDomainJudgment(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    domain_id: str
+    suggested_judgment: str | None = None
+    final_judgment: str | None = None
+    justification: str = ""
+    evidence_quote: str = ""
+    evidence_page: int | None = None
+
+
+class RobSubmitRequest(BaseModel):
+    instrument_key: RobInstrumentKey
+    outcome_label: str = ""
+    study_category: str | None = None
+    responses: list[RobResponseInput] = Field(default_factory=list)
+    domain_judgments: dict[str, RobDomainJudgment] = Field(default_factory=dict)
+    final_overall_judgment: str | None = None
+    notes: str = ""
+    mark_complete: bool = False
+
+
+class RobResponseRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    assessment_id: str
+    domain_id: str
+    question_id: str
+    response_value: str
+    justification: str = ""
+    evidence_quote: str = ""
+    evidence_page: int | None = None
+    updated_at: str
+
+
+class RobAssessmentRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    assessor_id: str
+    assessor_username: str | None = None
+    assessor_display_name: str | None = None
+    instrument_key: RobInstrumentKey
+    instrument_version_id: str
+    outcome_label: str = ""
+    study_category: str | None = None
+    status: RobAssessmentStatus
+    is_consensus: bool = False
+    suggested_overall_judgment: str | None = None
+    final_overall_judgment: str | None = None
+    domain_judgments: dict[str, RobDomainJudgment] = Field(default_factory=dict)
+    score_total: float | None = None
+    score_max: float | None = None
+    notes: str = ""
+    responses: list[RobResponseRecord] = Field(default_factory=list)
+    created_at: str
+    updated_at: str
+    completed_at: str | None = None
+
+
+class RobUnmatchedAnswer(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    domain_id: str
+    question_id: str | None = None
+    kind: Literal["question", "domain_judgment", "overall_judgment"]
+    assessor_values: dict[str, str] = Field(default_factory=dict)
+
+
+class ArticleRobView(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    article_id: str
+    instrument_key: RobInstrumentKey
+    outcome_label: str = ""
+    blind_mode_active: bool
+    my_assessment: RobAssessmentRecord | None = None
+    peer_assessments: list[RobAssessmentRecord] = Field(default_factory=list)
+    consensus_assessment: RobAssessmentRecord | None = None
+    unmatched_answers: list[RobUnmatchedAnswer] = Field(default_factory=list)
+    existing_outcomes: list[str] = Field(default_factory=list)
+
+
+class RobSummaryItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article_id: str
+    title: str
+    outcome_label: str = ""
+    instrument_key: RobInstrumentKey
+    my_status: RobAssessmentStatus = "not_started"
+    my_suggested_judgment: str | None = None
+    my_final_judgment: str | None = None
+    consensus_status: RobAssessmentStatus | None = None
+    consensus_judgment: str | None = None
+    has_unmatched_answers: bool = False
+    peer_count: int = 0
+
+
+class RobExportResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    format: Literal["csv", "json"]
+    filename: str
+    content: str
+    record_count: int
+    blind_mode_active: bool

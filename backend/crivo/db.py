@@ -447,6 +447,53 @@ CREATE TABLE IF NOT EXISTS article_source_records (
     UNIQUE (article_id, batch_id)
 );
 
+CREATE TABLE IF NOT EXISTS rob_instrument_versions (
+    id TEXT PRIMARY KEY,
+    instrument_key TEXT NOT NULL CHECK (instrument_key IN ('rob2', 'mmat', 'nos_cohort', 'nos_case_control')),
+    name TEXT NOT NULL,
+    version TEXT NOT NULL,
+    reference_citation TEXT NOT NULL,
+    license_note TEXT NOT NULL,
+    adopted_at TEXT NOT NULL,
+    schema_json TEXT NOT NULL DEFAULT '{}'
+);
+
+CREATE TABLE IF NOT EXISTS rob_assessments (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    assessor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    instrument_key TEXT NOT NULL CHECK (instrument_key IN ('rob2', 'mmat', 'nos_cohort', 'nos_case_control')),
+    instrument_version_id TEXT NOT NULL REFERENCES rob_instrument_versions(id),
+    outcome_label TEXT NOT NULL DEFAULT '',
+    study_category TEXT,
+    status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('not_started', 'in_progress', 'complete')),
+    is_consensus INTEGER NOT NULL DEFAULT 0 CHECK (is_consensus IN (0, 1)),
+    suggested_overall_judgment TEXT,
+    final_overall_judgment TEXT,
+    domain_judgments_json TEXT NOT NULL DEFAULT '{}',
+    score_total REAL,
+    score_max REAL,
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    completed_at TEXT,
+    UNIQUE (review_id, article_id, instrument_key, outcome_label, assessor_id, is_consensus)
+);
+
+CREATE TABLE IF NOT EXISTS rob_responses (
+    id TEXT PRIMARY KEY,
+    assessment_id TEXT NOT NULL REFERENCES rob_assessments(id) ON DELETE CASCADE,
+    domain_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    response_value TEXT NOT NULL DEFAULT '',
+    justification TEXT NOT NULL DEFAULT '',
+    evidence_quote TEXT NOT NULL DEFAULT '',
+    evidence_page INTEGER,
+    updated_at TEXT NOT NULL,
+    UNIQUE (assessment_id, question_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_dup_history_review ON duplicate_resolution_history(review_id);
 CREATE INDEX IF NOT EXISTS idx_dup_history_discarded ON duplicate_resolution_history(discarded_id);
 CREATE INDEX IF NOT EXISTS idx_annotations_review_article_user ON article_user_annotations(review_id, article_id, user_id, stage);
@@ -465,6 +512,9 @@ CREATE INDEX IF NOT EXISTS idx_article_attachments_review ON article_attachments
 CREATE INDEX IF NOT EXISTS idx_article_attachments_sha ON article_attachments(article_id, sha256);
 CREATE INDEX IF NOT EXISTS idx_extraction_enrollments_review ON extraction_article_enrollments(review_id, status, added_at);
 CREATE INDEX IF NOT EXISTS idx_extraction_snapshots_review ON extraction_schema_snapshots(review_id, version);
+CREATE INDEX IF NOT EXISTS idx_rob_assessments_review_article ON rob_assessments(review_id, article_id, instrument_key);
+CREATE INDEX IF NOT EXISTS idx_rob_assessments_assessor ON rob_assessments(review_id, assessor_id, status);
+CREATE INDEX IF NOT EXISTS idx_rob_responses_assessment ON rob_responses(assessment_id, domain_id);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -491,6 +541,9 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "library_files",
         "library_items",
         "library_review_links",
+        "rob_instrument_versions",
+        "rob_assessments",
+        "rob_responses",
     }
 )
 

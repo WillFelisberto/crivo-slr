@@ -95,6 +95,12 @@ from crivo.models import (
     ReviewMetadataUpdateRequest,
     ReviewProtocol,
     ReviewSummary,
+    RobAssessmentRecord,
+    RobInstrumentKey,
+    RobInstrumentSpec,
+    RobSubmitRequest,
+    RobSummaryItem,
+    ArticleRobView,
     ScreeningDecisionInput,
     ScreeningDecisionRecord,
     ScreeningHistoryEntry,
@@ -1792,6 +1798,96 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> dict[str, Any]:
         return service.delete_library_item(user.id, item_id)
+
+    # -------------------------------------------------------------------------
+    # Independent Risk of Bias (Subtask 24 / Issue #26)
+    # -------------------------------------------------------------------------
+
+    @app.get("/api/rob/instruments", response_model=list[RobInstrumentSpec])
+    def list_rob_instruments(
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[RobInstrumentSpec]:
+        _ = user
+        return service.list_rob_instruments()
+
+    @app.get("/api/reviews/{review_id}/rob/summary", response_model=list[RobSummaryItem])
+    def list_review_rob_summary(
+        review_id: str,
+        instrument_key: RobInstrumentKey | None = Query(None),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[RobSummaryItem]:
+        return service.list_review_rob_summary(
+            review_id, user.id, instrument_key=instrument_key
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/articles/{article_id}/rob",
+        response_model=ArticleRobView,
+    )
+    def get_article_rob(
+        review_id: str,
+        article_id: str,
+        instrument_key: RobInstrumentKey = Query("rob2"),
+        outcome_label: str = Query(""),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleRobView:
+        return service.get_article_rob(
+            review_id,
+            user.id,
+            article_id=article_id,
+            instrument_key=instrument_key,
+            outcome_label=outcome_label,
+        )
+
+    @app.put(
+        "/api/reviews/{review_id}/articles/{article_id}/rob",
+        response_model=RobAssessmentRecord,
+    )
+    def submit_rob_assessment(
+        review_id: str,
+        article_id: str,
+        payload: RobSubmitRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> RobAssessmentRecord:
+        return service.submit_rob_assessment(
+            review_id, user.id, article_id=article_id, payload=payload
+        )
+
+    @app.put(
+        "/api/reviews/{review_id}/articles/{article_id}/rob/consensus",
+        response_model=RobAssessmentRecord,
+    )
+    def save_rob_consolidation(
+        review_id: str,
+        article_id: str,
+        payload: RobSubmitRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> RobAssessmentRecord:
+        return service.save_rob_consolidation(
+            review_id, user.id, article_id=article_id, payload=payload
+        )
+
+    @app.get("/api/reviews/{review_id}/rob/export")
+    def export_rob_assessments(
+        review_id: str,
+        export_format: Literal["csv", "json"] = Query("csv"),
+        instrument_key: RobInstrumentKey | None = Query(None),
+        consensus_only: bool = Query(False),
+        user: UserPublic = Depends(get_current_user),
+    ) -> PlainTextResponse:
+        res = service.export_rob_assessments(
+            review_id,
+            user.id,
+            fmt=export_format,
+            instrument_key=instrument_key,
+            consensus_only=consensus_only,
+        )
+        media = "application/json; charset=utf-8" if res.format == "json" else "text/csv; charset=utf-8"
+        return PlainTextResponse(
+            content=res.content,
+            media_type=media,
+            headers={"Content-Disposition": f'attachment; filename="{res.filename}"'},
+        )
 
     # Optional static Web App serving (used in Docker & local Web mode)
     dist_dir = static_dist_dir or (

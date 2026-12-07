@@ -1050,3 +1050,164 @@ export interface BulkLibraryAttachReport {
     reason: string;
   }>;
 }
+
+export type RobInstrumentKey = 'rob2' | 'mmat' | 'nos_cohort' | 'nos_case_control';
+export type RobAssessmentStatus = 'not_started' | 'in_progress' | 'complete';
+
+export interface RobOptionDef {
+  value: string;
+  label: string;
+  label_pt: string;
+  score: number | null;
+}
+
+export interface RobQuestionDef {
+  id: string;
+  domain_id: string;
+  prompt: string;
+  prompt_pt: string;
+  options: RobOptionDef[];
+  required: boolean;
+  conditional_note?: string | null;
+  conditional_note_pt?: string | null;
+}
+
+export interface RobDomainDef {
+  id: string;
+  title: string;
+  title_pt: string;
+  questions: RobQuestionDef[];
+  max_stars?: number | null;
+}
+
+export interface RobCategoryDef {
+  key: string;
+  label: string;
+  label_pt: string;
+  domains: RobDomainDef[];
+}
+
+export interface RobInstrumentSpec {
+  id: string;
+  instrument_key: RobInstrumentKey;
+  name: string;
+  version: string;
+  reference_citation: string;
+  license_note: string;
+  adopted_at: string;
+  algorithm_disclaimer: string;
+  algorithm_disclaimer_pt: string;
+  requires_outcome: boolean;
+  requires_study_category: boolean;
+  domains: RobDomainDef[];
+  categories: RobCategoryDef[];
+  overall_options: string[];
+}
+
+export interface RobResponseInput {
+  domain_id: string;
+  question_id: string;
+  response_value: string;
+  justification?: string;
+  evidence_quote?: string;
+  evidence_page?: number | null;
+}
+
+export interface RobDomainJudgment {
+  domain_id: string;
+  suggested_judgment?: string | null;
+  final_judgment?: string | null;
+  justification: string;
+  evidence_quote: string;
+  evidence_page?: number | null;
+}
+
+export interface RobSubmitRequest {
+  instrument_key: RobInstrumentKey;
+  outcome_label?: string;
+  study_category?: string | null;
+  responses: RobResponseInput[];
+  domain_judgments?: Record<string, RobDomainJudgment>;
+  final_overall_judgment?: string | null;
+  notes?: string;
+  mark_complete?: boolean;
+}
+
+export interface RobResponseRecord {
+  id: string;
+  assessment_id: string;
+  domain_id: string;
+  question_id: string;
+  response_value: string;
+  justification: string;
+  evidence_quote: string;
+  evidence_page?: number | null;
+  updated_at: string;
+}
+
+export interface RobAssessmentRecord {
+  id: string;
+  review_id: string;
+  article_id: string;
+  assessor_id: string;
+  assessor_username?: string | null;
+  assessor_display_name?: string | null;
+  instrument_key: RobInstrumentKey;
+  instrument_version_id: string;
+  outcome_label: string;
+  study_category?: string | null;
+  status: RobAssessmentStatus;
+  is_consensus: boolean;
+  suggested_overall_judgment?: string | null;
+  final_overall_judgment?: string | null;
+  domain_judgments: Record<string, RobDomainJudgment>;
+  score_total?: number | null;
+  score_max?: number | null;
+  notes: string;
+  responses: RobResponseRecord[];
+  created_at: string;
+  updated_at: string;
+  completed_at?: string | null;
+}
+
+export interface RobUnmatchedAnswer {
+  domain_id: string;
+  question_id?: string | null;
+  kind: 'question' | 'domain_judgment' | 'overall_judgment';
+  assessor_values: Record<string, string>;
+}
+
+export interface ArticleRobView {
+  review_id: string;
+  article_id: string;
+  instrument_key: RobInstrumentKey;
+  outcome_label: string;
+  blind_mode_active: boolean;
+  my_assessment?: RobAssessmentRecord | null;
+  peer_assessments: RobAssessmentRecord[];
+  consensus_assessment?: RobAssessmentRecord | null;
+  unmatched_answers: RobUnmatchedAnswer[];
+  existing_outcomes: string[];
+}
+
+export interface RobSummaryItem {
+  article_id: string;
+  title: string;
+  outcome_label: string;
+  instrument_key: RobInstrumentKey;
+  my_status: RobAssessmentStatus;
+  my_suggested_judgment?: string | null;
+  my_final_judgment?: string | null;
+  consensus_status?: RobAssessmentStatus | null;
+  consensus_judgment?: string | null;
+  has_unmatched_answers: boolean;
+  peer_count: number;
+}
+
+export interface RobExportResult {
+  format: 'csv' | 'json';
+  filename: string;
+  content: string;
+  record_count: number;
+  blind_mode_active: boolean;
+}

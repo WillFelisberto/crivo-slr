@@ -57,6 +57,7 @@ export interface Dictionary {
   tabImport: string;
   tabWorkbench: string;
   tabExtraction: string;
+  tabRiskOfBias: string;
   tabConflicts: string;
   tabPrisma: string;
   tabAudit: string;
@@ -368,6 +369,30 @@ export interface Dictionary {
   extSaveSchemaBtn: string;
   extConsensusOnlyCheck: string;
   extProgressLabel: string;
+  robTitle: string;
+  robSubtitle: string;
+  robInstrumentLabel: string;
+  robOutcomeLabel: string;
+  robOutcomePlaceholder: string;
+  robCategoryLabel: string;
+  robSavePartialBtn: string;
+  robMarkCompleteBtn: string;
+  robSuggestedLabel: string;
+  robFinalJudgmentLabel: string;
+  robNotesLabel: string;
+  robJustificationPlaceholder: string;
+  robEvidencePlaceholder: string;
+  robPagePlaceholder: string;
+  robBlindNotice: string;
+  robUnmatchedTitle: string;
+  robPeerAssessmentsTitle: string;
+  robConsolidationTitle: string;
+  robSaveConsensusBtn: string;
+  robExportCsv: string;
+  robExportJson: string;
+  robNoArticles: string;
+  robSelectArticle: string;
+  robLicenseLabel: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -424,6 +449,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     tabImport: 'Importação, Snowballing & Duplicatas',
     tabWorkbench: 'Workbench (Triagem)',
     tabExtraction: 'Extração & Qualidade',
+    tabRiskOfBias: 'Risco de Viés',
     tabConflicts: 'Conflitos & Kappa',
     tabPrisma: 'PRISMA 2020 & Exportar',
     tabAudit: 'Trilha de Auditoria',
@@ -720,6 +746,30 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     extSaveSchemaBtn: 'Salvar Nova Versão do Formulário',
     extConsensusOnlyCheck: 'Apenas Consenso',
     extProgressLabel: 'Progresso da Extração',
+    robTitle: 'Avaliação Independente de Risco de Viés (RoB)',
+    robSubtitle: 'Instrumentos metodologicamente fiéis (RoB 2, MMAT 2018 e Newcastle-Ottawa), separados da extração de dados.',
+    robInstrumentLabel: 'Instrumento',
+    robOutcomeLabel: 'Desfecho avaliado (RoB 2)',
+    robOutcomePlaceholder: 'Ex.: Mortalidade em 30 dias',
+    robCategoryLabel: 'Categoria do desenho (MMAT)',
+    robSavePartialBtn: 'Salvar Rascunho',
+    robMarkCompleteBtn: 'Concluir Avaliação',
+    robSuggestedLabel: 'Sugestão do algoritmo',
+    robFinalJudgmentLabel: 'Julgamento final do pesquisador',
+    robNotesLabel: 'Notas gerais da avaliação',
+    robJustificationPlaceholder: 'Justificativa metodológica...',
+    robEvidencePlaceholder: 'Trecho literal de evidência do PDF...',
+    robPagePlaceholder: 'Pág.',
+    robBlindNotice: 'Modo Cego ativo: respostas e julgamentos de outros revisores estão ocultos.',
+    robUnmatchedTitle: 'Diferenças entre avaliadores (Unmatched Answers)',
+    robPeerAssessmentsTitle: 'Avaliações dos pares',
+    robConsolidationTitle: 'Consolidação Manual (Owner / Review Admin)',
+    robSaveConsensusBtn: 'Salvar Consolidação Manual',
+    robExportCsv: 'Exportar RoB (CSV)',
+    robExportJson: 'Exportar RoB (JSON)',
+    robNoArticles: 'Nenhum artigo ativo encontrado nesta revisão.',
+    robSelectArticle: 'Selecione um artigo na lista para iniciar ou revisar a avaliação de risco de viés.',
+    robLicenseLabel: 'Referência & Licença',
   },
   en: {
     appName: 'Crivo',
@@ -774,6 +824,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     tabImport: 'Import, Snowballing & Duplicates',
     tabWorkbench: 'Workbench (Screening)',
     tabExtraction: 'Extraction & Quality',
+    tabRiskOfBias: 'Risk of Bias',
     tabConflicts: 'Conflicts & Kappa',
     tabPrisma: 'PRISMA 2020 & Export',
     tabAudit: 'Audit Log',
@@ -1070,5 +1121,29 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     extSaveSchemaBtn: 'Save New Form Version',
     extConsensusOnlyCheck: 'Consensus only',
     extProgressLabel: 'Extraction Progress',
+    robTitle: 'Independent Risk of Bias Assessment (RoB)',
+    robSubtitle: 'Methodologically faithful instruments (RoB 2, MMAT 2018, Newcastle-Ottawa), separated from data extraction.',
+    robInstrumentLabel: 'Instrument',
+    robOutcomeLabel: 'Outcome assessed (RoB 2)',
+    robOutcomePlaceholder: 'e.g. 30-day mortality',
+    robCategoryLabel: 'Study category (MMAT)',
+    robSavePartialBtn: 'Save Draft',
+    robMarkCompleteBtn: 'Mark Complete',
+    robSuggestedLabel: 'Algorithm suggestion',
+    robFinalJudgmentLabel: 'Researcher final judgment',
+    robNotesLabel: 'Overall assessment notes',
+    robJustificationPlaceholder: 'Methodological justification...',
+    robEvidencePlaceholder: 'Literal evidence quote from PDF...',
+    robPagePlaceholder: 'Page',
+    robBlindNotice: 'Blind Mode active: peer responses and judgments are hidden.',
+    robUnmatchedTitle: 'Reviewer Disagreements (Unmatched Answers)',
+    robPeerAssessmentsTitle: 'Peer Assessments',
+    robConsolidationTitle: 'Manual Consolidation (Owner / Review Admin)',
+    robSaveConsensusBtn: 'Save Manual Consolidation',
+    robExportCsv: 'Export RoB (CSV)',
+    robExportJson: 'Export RoB (JSON)',
+    robNoArticles: 'No active articles found in this review.',
+    robSelectArticle: 'Select an article from the list to start or review its Risk of Bias assessment.',
+    robLicenseLabel: 'Reference & License',
   },
 };

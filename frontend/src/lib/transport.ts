@@ -8,6 +8,7 @@ import type {
   ArticleAttachmentInfo,
   ArticleExtractionsView,
   ArticleFullTextResponse,
+  ArticleRobView,
   ArticleLifecycleResult,
   ArticlePdfInfo,
   ArticleRecord,
@@ -67,6 +68,12 @@ import type {
   ReviewMemberInfo,
   ReviewRole,
   ReviewSummary,
+  RobAssessmentRecord,
+  RobExportResult,
+  RobInstrumentKey,
+  RobInstrumentSpec,
+  RobSubmitRequest,
+  RobSummaryItem,
   ScreeningDecisionRecord,
   ScreeningHistoryEntry,
   ScreeningStage,
@@ -2009,6 +2016,115 @@ class TransportClient {
       return this.mcpCall('app_delete_library_item', { item_id: itemId });
     }
     return this.http(`/api/library/items/${itemId}`, { method: 'DELETE' });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Independent Risk of Bias (Subtask 24)
+  // ---------------------------------------------------------------------------
+
+  public async listRobInstruments(): Promise<RobInstrumentSpec[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_rob_instruments', {});
+    }
+    return this.http('/api/rob/instruments');
+  }
+
+  public async listReviewRobSummary(
+    reviewId: string,
+    instrumentKey?: RobInstrumentKey
+  ): Promise<RobSummaryItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_review_rob_summary', {
+        review_id: reviewId,
+        instrument_key: instrumentKey ?? null,
+      });
+    }
+    const qs = instrumentKey ? `?instrument_key=${encodeURIComponent(instrumentKey)}` : '';
+    return this.http(`/api/reviews/${reviewId}/rob/summary${qs}`);
+  }
+
+  public async getArticleRob(
+    reviewId: string,
+    articleId: string,
+    instrumentKey: RobInstrumentKey,
+    outcomeLabel = ''
+  ): Promise<ArticleRobView> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_article_rob', {
+        review_id: reviewId,
+        article_id: articleId,
+        instrument_key: instrumentKey,
+        outcome_label: outcomeLabel,
+      });
+    }
+    const qs = new URLSearchParams({
+      instrument_key: instrumentKey,
+      outcome_label: outcomeLabel,
+    }).toString();
+    return this.http(`/api/reviews/${reviewId}/articles/${articleId}/rob?${qs}`);
+  }
+
+  public async submitRobAssessment(
+    reviewId: string,
+    articleId: string,
+    payload: RobSubmitRequest
+  ): Promise<RobAssessmentRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_submit_rob_assessment', {
+        review_id: reviewId,
+        article_id: articleId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/${articleId}/rob`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async saveRobConsolidation(
+    reviewId: string,
+    articleId: string,
+    payload: RobSubmitRequest
+  ): Promise<RobAssessmentRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_save_rob_consolidation', {
+        review_id: reviewId,
+        article_id: articleId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/${articleId}/rob/consensus`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async exportRobAssessments(
+    reviewId: string,
+    exportFormat: 'csv' | 'json' = 'csv',
+    instrumentKey?: RobInstrumentKey,
+    consensusOnly = false
+  ): Promise<RobExportResult | string> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_export_rob_assessments', {
+        review_id: reviewId,
+        export_format: exportFormat,
+        instrument_key: instrumentKey ?? null,
+        consensus_only: consensusOnly,
+      });
+    }
+    const qs = new URLSearchParams({
+      export_format: exportFormat,
+      consensus_only: String(consensusOnly),
+      ...(instrumentKey ? { instrument_key: instrumentKey } : {}),
+    }).toString();
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(`/api/reviews/${reviewId}/rob/export?${qs}`, { headers });
+    if (!resp.ok) throw new Error(`RoB export failed (HTTP ${resp.status}).`);
+    return await resp.text();
   }
 }
 

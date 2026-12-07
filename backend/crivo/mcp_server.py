@@ -29,6 +29,7 @@ from crivo.models import (
     ReviewCreateRequest,
     ReviewMetadataUpdateRequest,
     ReviewRole,
+    RobInstrumentKey,
     ScreeningStage,
     SnowballDirection,
     StageMembershipRequest,
@@ -1393,6 +1394,98 @@ def create_mcp_server(
                 review_id, owner.id, assignments=assignments
             )
         ]
+
+    # -------------------------------------------------------------------------
+    # Independent Risk of Bias (Subtask 24 / Issue #26)
+    # -------------------------------------------------------------------------
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_rob_instruments() -> list[dict[str, Any]]:
+        return [spec.model_dump() for spec in service.list_rob_instruments()]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_review_rob_summary(
+        review_id: str, instrument_key: RobInstrumentKey | None = None
+    ) -> list[dict[str, Any]]:
+        return [
+            item.model_dump()
+            for item in service.list_review_rob_summary(
+                review_id, owner.id, instrument_key=instrument_key
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_article_rob(
+        review_id: str,
+        article_id: str,
+        instrument_key: RobInstrumentKey = "rob2",
+        outcome_label: str = "",
+    ) -> dict[str, Any]:
+        return service.get_article_rob(
+            review_id,
+            owner.id,
+            article_id=article_id,
+            instrument_key=instrument_key,
+            outcome_label=outcome_label,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_submit_rob_assessment(
+        review_id: str, article_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return service.submit_rob_assessment(
+            review_id, owner.id, article_id=article_id, payload=payload
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_save_rob_consolidation(
+        review_id: str, article_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return service.save_rob_consolidation(
+            review_id, owner.id, article_id=article_id, payload=payload
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_rob_assessments(
+        review_id: str,
+        export_format: Literal["csv", "json"] = "csv",
+        instrument_key: RobInstrumentKey | None = None,
+        consensus_only: bool = False,
+    ) -> dict[str, Any]:
+        return service.export_rob_assessments(
+            review_id,
+            owner.id,
+            fmt=export_format,
+            instrument_key=instrument_key,
+            consensus_only=consensus_only,
+        ).model_dump()
+
+    @mcp.tool()
+    def submit_rob_assessment(
+        review_id: str, article_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Submit blind-isolated Risk of Bias assessment (RoB 2, MMAT, NOS) as agent:antigravity."""
+        auth.ensure_agent_reviewer(review_id, actor_user_id=owner.id)
+        return service.submit_rob_assessment(
+            review_id, agent.id, article_id=article_id, payload=payload
+        ).model_dump()
+
+    @mcp.tool()
+    def get_article_rob(
+        review_id: str,
+        article_id: str,
+        instrument_key: RobInstrumentKey = "rob2",
+        outcome_label: str = "",
+    ) -> dict[str, Any]:
+        """Inspect Risk of Bias assessment for an article (strictly honors Blind Mode)."""
+        auth.ensure_agent_reviewer(review_id, actor_user_id=owner.id)
+        return service.get_article_rob(
+            review_id,
+            agent.id,
+            article_id=article_id,
+            instrument_key=instrument_key,
+            outcome_label=outcome_label,
+        ).model_dump()
 
     return mcp
 

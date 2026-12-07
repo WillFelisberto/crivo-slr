@@ -19,6 +19,7 @@ import { LibraryView } from './components/LibraryView';
 import { PrismaExportTab } from './components/PrismaExportTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
+import { RiskOfBiasTab } from './components/RiskOfBiasTab';
 import { WorkbenchTab } from './components/WorkbenchTab';
 import { DICTIONARIES, type Locale } from './i18n';
 import { transport, type SurfaceMode } from './lib/transport';
@@ -31,6 +32,7 @@ type ActiveTab =
   | 'import'
   | 'workbench'
   | 'extraction'
+  | 'rob'
   | 'conflicts'
   | 'prisma'
   | 'audit';
@@ -40,6 +42,7 @@ const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
   'import',
   'workbench',
   'extraction',
+  'rob',
   'conflicts',
   'prisma',
   'audit',
@@ -251,6 +254,7 @@ export const App: React.FC = () => {
     { id: 'import', label: t.tabImport },
     { id: 'workbench', label: t.tabWorkbench },
     { id: 'extraction', label: t.tabExtraction },
+    { id: 'rob', label: t.tabRiskOfBias },
     { id: 'conflicts', label: t.tabConflicts },
     { id: 'prisma', label: t.tabPrisma },
     { id: 'audit', label: t.tabAudit },
@@ -431,7 +435,7 @@ export const App: React.FC = () => {
 
           <main
             className={`flex-1 w-full mx-auto px-4 ${
-              activeTab === 'workbench' || activeTab === 'extraction'
+              activeTab === 'workbench' || activeTab === 'extraction' || activeTab === 'rob'
                 ? 'py-4'
                 : 'max-w-6xl py-6'
             }`}
@@ -461,6 +465,14 @@ export const App: React.FC = () => {
             {activeTab === 'extraction' && (
               <ExtractionTab
                 t={t}
+                review={activeReview}
+                surfaceMode={surfaceMode}
+              />
+            )}
+            {activeTab === 'rob' && (
+              <RiskOfBiasTab
+                t={t}
+                locale={locale}
                 review={activeReview}
                 surfaceMode={surfaceMode}
               />
