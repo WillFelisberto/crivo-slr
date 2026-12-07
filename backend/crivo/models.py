@@ -1599,6 +1599,12 @@ class ExtractionTemplateId(StrEnum):
     NEWCASTLE_OTTAWA = "newcastle_ottawa"
 
 
+class ExtractionStatus(StrEnum):
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+
+
 class ExtractionFieldDef(BaseModel):
     """Single field definition in a review's dynamic Extraction & Quality form."""
 
@@ -1609,11 +1615,15 @@ class ExtractionFieldDef(BaseModel):
     section: ExtractionSectionType = ExtractionSectionType.EXTRACTION
     field_type: ExtractionFieldType = ExtractionFieldType.TEXTAREA
     description: str = Field(default="", max_length=1000)
+    group: str = Field(default="General", max_length=120)
+    order: int = Field(default=0, ge=0)
+    active: bool = True
     required: bool = False
+    evidence_required: bool = False
     options: list[str] = Field(default_factory=list)
     option_scores: dict[str, float] = Field(default_factory=dict)
 
-    @field_validator("id", "label", "description")
+    @field_validator("id", "label", "description", "group")
     @classmethod
     def _clean_str(cls, value: str) -> str:
         return value.strip()
@@ -1662,6 +1672,9 @@ class ExtractionRecord(BaseModel):
     display_name: str
     is_system_agent: bool
     is_consensus: bool
+    schema_version: int = 1
+    status: ExtractionStatus = ExtractionStatus.IN_PROGRESS
+    completed_at: str | None = None
     values: dict[str, ExtractionFieldValue]
     quality_total_score: float | None = None
     updated_at: str
@@ -1679,9 +1692,89 @@ class ArticleExtractionsView(BaseModel):
     review_id: str
     blind_mode: bool
     schema_def: ExtractionSchemaRecord | None = None
+    saved_schema_def: ExtractionSchemaRecord | None = None
     my_extraction: ExtractionRecord | None = None
     peer_extractions: list[ExtractionRecord] = Field(default_factory=list)
     consensus_extraction: ExtractionRecord | None = None
+
+
+class ExtractionEnrollRequest(BaseModel):
+    source_stage: Literal["tiab", "fulltext"] = "tiab"
+    selection: Literal["included", "maybe", "label", "explicit"] = "included"
+    label: str | None = None
+    article_ids: list[str] | None = None
+    preview_only: bool = False
+
+
+class ExtractionEnrollmentItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    review_id: str
+    article_id: str
+    source_stage: str
+    source_filter: str
+    source_label: str = ""
+    added_by: str
+    added_by_username: str = ""
+    added_at: str
+    status: Literal["active", "removed"] = "active"
+
+
+class ExtractionEnrollResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    eligible_count: int
+    already_enrolled_count: int
+    enrolled_count: int
+    preview_only: bool = False
+    eligible_articles: list[ArticleRecord] = Field(default_factory=list)
+    enrollments: list[ExtractionEnrollmentItem] = Field(default_factory=list)
+
+
+class ExtractionQueueItem(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    article: ArticleRecord
+    enrollment: ExtractionEnrollmentItem
+    my_status: ExtractionStatus = ExtractionStatus.NOT_STARTED
+    my_schema_version: int | None = None
+    completed_reviewers_count: int = 0
+    has_consensus: bool = False
+
+
+class PaginatedExtractionQueue(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    items: list[ExtractionQueueItem]
+    total_count: int
+    limit: int
+    offset: int
+    has_more: bool
+
+
+class ReviewerExtractionProgress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    user_id: str
+    username: str
+    display_name: str
+    in_progress_count: int
+    completed_count: int
+
+
+class ExtractionProgressReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    blind_mode: bool
+    total_enrolled: int
+    my_not_started: int
+    my_in_progress: int
+    my_completed: int
+    consensus_completed: int = 0
+    by_reviewer: list[ReviewerExtractionProgress] = Field(default_factory=list)
 
 
 # -----------------------------------------------------------------------------

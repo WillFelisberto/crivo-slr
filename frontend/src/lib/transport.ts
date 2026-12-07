@@ -35,9 +35,13 @@ import type {
   DuplicatePairItem,
   DuplicateResolutionHistoryItem,
   EvidenceLocationMatch,
+  ExtractionEnrollResult,
+  ExtractionFieldDef,
+  ExtractionProgressReport,
   ExtractionRecord,
   ExtractionSchemaRecord,
   ExtractionTemplateId,
+  PaginatedExtractionQueue,
   ImportBatchResult,
   InterRaterStatsResponse,
   InviteMemberResult,
@@ -1520,6 +1524,101 @@ class TransportClient {
     });
   }
 
+  public async saveExtractionSchema(
+    reviewId: string,
+    fields: ExtractionFieldDef[],
+    allowBreakingRemoval = false
+  ): Promise<ExtractionSchemaRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_save_extraction_schema', {
+        review_id: reviewId,
+        fields,
+        allow_breaking_removal: allowBreakingRemoval,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/extraction/schema`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        fields,
+        allow_breaking_removal: allowBreakingRemoval,
+      }),
+    });
+  }
+
+  public async enrollExtractionArticles(
+    reviewId: string,
+    payload: {
+      source_stage: 'tiab' | 'fulltext';
+      selection: 'included' | 'maybe' | 'label' | 'explicit';
+      label?: string | null;
+      article_ids?: string[] | null;
+      preview_only?: boolean;
+    }
+  ): Promise<ExtractionEnrollResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_enroll_extraction_articles', {
+        review_id: reviewId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/extraction/enroll`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async removeExtractionEnrollment(
+    reviewId: string,
+    articleId: string
+  ): Promise<void> {
+    if (this.mode === 'mcp') {
+      await this.mcpCall('app_remove_extraction_enrollment', {
+        review_id: reviewId,
+        article_id: articleId,
+      });
+      return;
+    }
+    await this.http(`/api/reviews/${reviewId}/extraction/enroll/${articleId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async listExtractionQueue(
+    reviewId: string,
+    params: {
+      status?: 'all' | 'not_started' | 'in_progress' | 'completed';
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<PaginatedExtractionQueue> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_extraction_queue', {
+        review_id: reviewId,
+        status_filter: params.status ?? 'all',
+        search: params.search ?? '',
+        limit: params.limit ?? 50,
+        offset: params.offset ?? 0,
+      });
+    }
+    const qs = new URLSearchParams({
+      status: params.status ?? 'all',
+      search: params.search ?? '',
+      limit: String(params.limit ?? 50),
+      offset: String(params.offset ?? 0),
+    }).toString();
+    return this.http(`/api/reviews/${reviewId}/extraction/queue?${qs}`);
+  }
+
+  public async getExtractionProgress(
+    reviewId: string
+  ): Promise<ExtractionProgressReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_extraction_progress', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/extraction/progress`);
+  }
+
   public async getArticleExtractions(
     reviewId: string,
     articleId: string
@@ -1538,20 +1637,22 @@ class TransportClient {
   public async submitExtraction(
     reviewId: string,
     articleId: string,
-    values: Record<string, unknown>
+    values: Record<string, unknown>,
+    markCompleted = false
   ): Promise<ExtractionRecord> {
     if (this.mode === 'mcp') {
       return this.mcpCall('app_submit_extraction', {
         review_id: reviewId,
         article_id: articleId,
         values,
+        mark_completed: markCompleted,
       });
     }
     return this.http(
       `/api/reviews/${reviewId}/articles/${articleId}/extractions`,
       {
         method: 'POST',
-        body: JSON.stringify({ values }),
+        body: JSON.stringify({ values, mark_completed: markCompleted }),
       }
     );
   }
@@ -1559,20 +1660,22 @@ class TransportClient {
   public async saveConsensusExtraction(
     reviewId: string,
     articleId: string,
-    values: Record<string, unknown>
+    values: Record<string, unknown>,
+    markCompleted = true
   ): Promise<ExtractionRecord> {
     if (this.mode === 'mcp') {
       return this.mcpCall('app_save_consensus_extraction', {
         review_id: reviewId,
         article_id: articleId,
         values,
+        mark_completed: markCompleted,
       });
     }
     return this.http(
       `/api/reviews/${reviewId}/articles/${articleId}/extractions/consensus`,
       {
         method: 'POST',
-        body: JSON.stringify({ values }),
+        body: JSON.stringify({ values, mark_completed: markCompleted }),
       }
     );
   }

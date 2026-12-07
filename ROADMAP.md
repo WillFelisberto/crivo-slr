@@ -61,7 +61,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 22 (Issue #24) — Gestão avançada de PDFs: upload como referência, auto-match, OCR e recuperação** (P1)
   - Upload de PDF como referência, auto-match DOI/PMID/título, OCR, jobs de recuperação.
 
-- [ ] **Subtask 23 (Issue #25) — Data Extraction: seleção explícita de artigos, formulários completos e progresso** (P1)
+- [x] **Subtask 23 (Issue #25) — Data Extraction: seleção explícita de artigos, formulários completos e progresso** (P1)
   - Seleção explícita de artigos para extração, formulários completos com validação de campos obrigatórios, progresso de extração.
 
 - [ ] **Subtask 24 (Issue #26) — Risk of Bias independente, com instrumentos metodologicamente fiáveis** (P1)

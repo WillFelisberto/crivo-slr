@@ -57,10 +57,15 @@ from crivo.models import (
     DeduplicationReport,
     DuplicatePairItem,
     EvidenceLocationMatch,
+    ExtractionEnrollRequest,
+    ExtractionEnrollmentItem,
+    ExtractionEnrollResult,
     ExtractionFieldDef,
+    ExtractionProgressReport,
     ExtractionRecord,
     ExtractionSchemaRecord,
     ExtractionTemplateId,
+    PaginatedExtractionQueue,
     HighlightConfig,
     ImportBatchResult,
     InterRaterStatsResponse,
@@ -213,6 +218,7 @@ class PdfStatusUpdatePayload(BaseModel):
 
 class ExtractionSchemaSavePayload(BaseModel):
     fields: list[ExtractionFieldDef | dict[str, Any]]
+    allow_breaking_removal: bool = True
 
 
 class ApplyExtractionTemplatesPayload(BaseModel):
@@ -222,6 +228,7 @@ class ApplyExtractionTemplatesPayload(BaseModel):
 
 class ExtractionSubmitPayload(BaseModel):
     values: dict[str, Any]
+    mark_completed: bool = False
 
 
 def _extract_bearer_token(authorization: str | None) -> str:
@@ -1399,7 +1406,77 @@ def create_app(
         payload: ExtractionSchemaSavePayload,
         user: UserPublic = Depends(get_current_user),
     ) -> ExtractionSchemaRecord:
-        return service.save_extraction_schema(review_id, user.id, fields=payload.fields)
+        return service.save_extraction_schema(
+            review_id,
+            user.id,
+            fields=payload.fields,
+            allow_breaking_removal=payload.allow_breaking_removal,
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/extraction/schemas",
+        response_model=list[ExtractionSchemaRecord],
+    )
+    def list_extraction_schemas_history(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ExtractionSchemaRecord]:
+        return service.list_extraction_schema_history(review_id, user.id)
+
+    @app.post(
+        "/api/reviews/{review_id}/extraction/enroll",
+        response_model=ExtractionEnrollResult,
+    )
+    def enroll_extraction_articles_route(
+        review_id: str,
+        payload: ExtractionEnrollRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ExtractionEnrollResult:
+        return service.enroll_extraction_articles(review_id, user.id, payload)
+
+    @app.delete(
+        "/api/reviews/{review_id}/extraction/enroll/{article_id}",
+        response_model=ExtractionEnrollmentItem,
+    )
+    def remove_extraction_enrollment_route(
+        review_id: str,
+        article_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ExtractionEnrollmentItem:
+        return service.remove_extraction_enrollment(
+            review_id, user.id, article_id=article_id
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/extraction/queue",
+        response_model=PaginatedExtractionQueue,
+    )
+    def list_extraction_queue_route(
+        review_id: str,
+        status: Literal["all", "not_started", "in_progress", "completed"] = Query("all"),
+        search: str = Query(""),
+        limit: int = Query(50, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        user: UserPublic = Depends(get_current_user),
+    ) -> PaginatedExtractionQueue:
+        return service.list_extraction_queue(
+            review_id,
+            user.id,
+            status_filter=status,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/extraction/progress",
+        response_model=ExtractionProgressReport,
+    )
+    def get_extraction_progress_route(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ExtractionProgressReport:
+        return service.get_extraction_progress(review_id, user.id)
 
     @app.post(
         "/api/reviews/{review_id}/extraction/templates",
@@ -1439,7 +1516,11 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> ExtractionRecord:
         return service.submit_extraction(
-            review_id, user.id, article_id=article_id, values=payload.values
+            review_id,
+            user.id,
+            article_id=article_id,
+            values=payload.values,
+            mark_completed=payload.mark_completed,
         )
 
     @app.post(
@@ -1453,7 +1534,11 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> ExtractionRecord:
         return service.save_consensus_extraction(
-            review_id, user.id, article_id=article_id, values=payload.values
+            review_id,
+            user.id,
+            article_id=article_id,
+            values=payload.values,
+            mark_completed=payload.mark_completed,
         )
 
     @app.get("/api/reviews/{review_id}/extraction/export")

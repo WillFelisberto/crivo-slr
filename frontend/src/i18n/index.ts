@@ -350,6 +350,24 @@ export interface Dictionary {
   wbNextPage: string;
   wbShowingRange: string;
   prismaReconciliationWarning: string;
+  // Subtask 23: Data Extraction explicit enrollment, builder, status & progress
+  extAddArticlesBtn: string;
+  extEnrollTitle: string;
+  extEnrollSourceStage: string;
+  extEnrollSelection: string;
+  extEnrollPreviewBtn: string;
+  extEnrollConfirmBtn: string;
+  extStatusAll: string;
+  extStatusNotStarted: string;
+  extStatusInProgress: string;
+  extStatusCompleted: string;
+  extSaveProgressBtn: string;
+  extCompleteBtn: string;
+  extSchemaBuilderBtn: string;
+  extAddFieldBtn: string;
+  extSaveSchemaBtn: string;
+  extConsensusOnlyCheck: string;
+  extProgressLabel: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -685,6 +703,23 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbNextPage: 'Próxima',
     wbShowingRange: 'Mostrando',
     prismaReconciliationWarning: 'Alertas de reconciliação PRISMA 2020:',
+    extAddArticlesBtn: 'Adicionar artigos',
+    extEnrollTitle: 'Selecionar artigos para Extração de Dados',
+    extEnrollSourceStage: 'Etapa de origem',
+    extEnrollSelection: 'Critério de seleção',
+    extEnrollPreviewBtn: 'Pré-visualizar elegíveis',
+    extEnrollConfirmBtn: 'Confirmar inclusão na Extração',
+    extStatusAll: 'Todos',
+    extStatusNotStarted: 'Não iniciado',
+    extStatusInProgress: 'Em progresso',
+    extStatusCompleted: 'Concluído',
+    extSaveProgressBtn: 'Salvar Progresso',
+    extCompleteBtn: 'Concluir Extração',
+    extSchemaBuilderBtn: 'Configurar Campos da Matriz',
+    extAddFieldBtn: '+ Novo Campo',
+    extSaveSchemaBtn: 'Salvar Nova Versão do Formulário',
+    extConsensusOnlyCheck: 'Apenas Consenso',
+    extProgressLabel: 'Progresso da Extração',
   },
   en: {
     appName: 'Crivo',
@@ -1018,5 +1053,22 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbNextPage: 'Next',
     wbShowingRange: 'Showing',
     prismaReconciliationWarning: 'PRISMA 2020 reconciliation alerts:',
+    extAddArticlesBtn: 'Add articles',
+    extEnrollTitle: 'Select articles for Data Extraction',
+    extEnrollSourceStage: 'Source stage',
+    extEnrollSelection: 'Selection rule',
+    extEnrollPreviewBtn: 'Preview eligible',
+    extEnrollConfirmBtn: 'Confirm enrollment',
+    extStatusAll: 'All',
+    extStatusNotStarted: 'Not started',
+    extStatusInProgress: 'In progress',
+    extStatusCompleted: 'Completed',
+    extSaveProgressBtn: 'Save Progress',
+    extCompleteBtn: 'Complete Extraction',
+    extSchemaBuilderBtn: 'Configure Matrix Fields',
+    extAddFieldBtn: '+ New Field',
+    extSaveSchemaBtn: 'Save New Form Version',
+    extConsensusOnlyCheck: 'Consensus only',
+    extProgressLabel: 'Extraction Progress',
   },
 };

@@ -84,10 +84,15 @@ from crivo.models import (
     DedupStatus,
     DuplicatePairItem,
     EvidenceLocationMatch,
+    ExtractionEnrollRequest,
+    ExtractionEnrollmentItem,
+    ExtractionEnrollResult,
     ExtractionFieldDef,
+    ExtractionProgressReport,
     ExtractionRecord,
     ExtractionSchemaRecord,
     ExtractionTemplateId,
+    PaginatedExtractionQueue,
     FrameworkDimension,
     HighlightConfig,
     HighlightDimensionGroup,
@@ -144,7 +149,12 @@ from crivo import library as library_mod
 from crivo.extraction import (
     apply_templates_to_review,
     build_article_extractions_view,
+    enroll_articles_for_extraction,
+    get_extraction_progress,
     get_review_extraction_schema,
+    list_extraction_queue,
+    list_extraction_schema_snapshots,
+    remove_extraction_enrollment,
     render_extraction_matrix_export,
     save_review_extraction_schema,
     upsert_extraction_record,
@@ -5300,6 +5310,7 @@ class CrivoService:
         caller_user_id: str,
         *,
         fields: list[ExtractionFieldDef | dict[str, Any]],
+        allow_breaking_removal: bool = True,
     ) -> ExtractionSchemaRecord:
         self.auth.require_permission(
             review_id, caller_user_id, Permission.EDIT_PROTOCOL
@@ -5309,6 +5320,86 @@ class CrivoService:
             review_id,
             fields=fields,
             actor_user_id=caller_user_id,
+            allow_breaking_removal=allow_breaking_removal,
+        )
+
+    def list_extraction_schema_history(
+        self, review_id: str, caller_user_id: str
+    ) -> list[ExtractionSchemaRecord]:
+        self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        return list_extraction_schema_snapshots(self.db, review_id)
+
+    def enroll_extraction_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: ExtractionEnrollRequest | dict[str, Any],
+    ) -> ExtractionEnrollResult:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        parsed = (
+            req
+            if isinstance(req, ExtractionEnrollRequest)
+            else ExtractionEnrollRequest.model_validate(req)
+        )
+        review = self.get_review(review_id, caller_user_id)
+        return enroll_articles_for_extraction(
+            self.db,
+            review_id=review_id,
+            caller_user_id=caller_user_id,
+            req=parsed,
+            blind_mode=review.blind_mode,
+        )
+
+    def remove_extraction_enrollment(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        article_id: str,
+    ) -> ExtractionEnrollmentItem:
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.SCREEN_AND_EXTRACT
+        )
+        return remove_extraction_enrollment(
+            self.db,
+            review_id=review_id,
+            article_id=article_id,
+            caller_user_id=caller_user_id,
+        )
+
+    def list_extraction_queue(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        status_filter: Literal["all", "not_started", "in_progress", "completed"] = "all",
+        search: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> PaginatedExtractionQueue:
+        review = self.get_review(review_id, caller_user_id)
+        return list_extraction_queue(
+            self.db,
+            review_id=review_id,
+            caller_user_id=caller_user_id,
+            blind_mode=review.blind_mode,
+            status_filter=status_filter,
+            search=search,
+            limit=limit,
+            offset=offset,
+        )
+
+    def get_extraction_progress(
+        self, review_id: str, caller_user_id: str
+    ) -> ExtractionProgressReport:
+        review = self.get_review(review_id, caller_user_id)
+        return get_extraction_progress(
+            self.db,
+            review_id=review_id,
+            caller_user_id=caller_user_id,
+            blind_mode=review.blind_mode,
         )
 
     def apply_extraction_templates(
@@ -5338,6 +5429,7 @@ class CrivoService:
         *,
         article_id: str,
         values: dict[str, Any],
+        mark_completed: bool = False,
     ) -> ExtractionRecord:
         """Submit blind-isolated structured data extraction + quality scores for `caller_user_id`."""
         self.auth.require_permission(
@@ -5350,6 +5442,7 @@ class CrivoService:
             user_id=caller_user_id,
             values=values,
             is_consensus=False,
+            mark_completed=mark_completed,
         )
 
     def save_consensus_extraction(
@@ -5359,6 +5452,7 @@ class CrivoService:
         *,
         article_id: str,
         values: dict[str, Any],
+        mark_completed: bool = False,
     ) -> ExtractionRecord:
         """Save final consolidated consensus extraction (requires `owner` role and `blind_mode == False`)."""
         self.auth.require_permission(
@@ -5377,6 +5471,7 @@ class CrivoService:
             user_id=caller_user_id,
             values=values,
             is_consensus=True,
+            mark_completed=mark_completed,
         )
 
     def get_article_extractions(

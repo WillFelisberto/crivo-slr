@@ -450,10 +450,15 @@ def create_mcp_server(
         review_id: str,
         article_id: str,
         values: dict[str, Any],
+        mark_completed: bool = False,
     ) -> dict[str, Any]:
         auth.ensure_agent_reviewer(review_id, actor_user_id=owner.id)
         return service.submit_extraction(
-            review_id, agent.id, article_id=article_id, values=values
+            review_id,
+            agent.id,
+            article_id=article_id,
+            values=values,
+            mark_completed=mark_completed,
         ).model_dump()
 
     @mcp.tool(
@@ -1010,11 +1015,61 @@ def create_mcp_server(
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_save_extraction_schema(
-        review_id: str, fields: list[dict[str, Any]]
+        review_id: str,
+        fields: list[dict[str, Any]],
+        allow_breaking_removal: bool = True,
     ) -> dict[str, Any]:
         return service.save_extraction_schema(
-            review_id, owner.id, fields=fields
+            review_id,
+            owner.id,
+            fields=fields,
+            allow_breaking_removal=allow_breaking_removal,
         ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_extraction_schemas(review_id: str) -> list[dict[str, Any]]:
+        return [
+            s.model_dump()
+            for s in service.list_extraction_schema_history(review_id, owner.id)
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_enroll_extraction_articles(
+        review_id: str,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        return service.enroll_extraction_articles(
+            review_id, owner.id, payload
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_remove_extraction_enrollment(
+        review_id: str, article_id: str
+    ) -> dict[str, Any]:
+        return service.remove_extraction_enrollment(
+            review_id, owner.id, article_id=article_id
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_extraction_queue(
+        review_id: str,
+        status_filter: Literal["all", "not_started", "in_progress", "completed"] = "all",
+        search: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return service.list_extraction_queue(
+            review_id,
+            owner.id,
+            status_filter=status_filter,
+            search=search,
+            limit=limit,
+            offset=offset,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_extraction_progress(review_id: str) -> dict[str, Any]:
+        return service.get_extraction_progress(review_id, owner.id).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_apply_extraction_templates(
@@ -1039,18 +1094,32 @@ def create_mcp_server(
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_submit_extraction(
-        review_id: str, article_id: str, values: dict[str, Any]
+        review_id: str,
+        article_id: str,
+        values: dict[str, Any],
+        mark_completed: bool = False,
     ) -> dict[str, Any]:
         return service.submit_extraction(
-            review_id, owner.id, article_id=article_id, values=values
+            review_id,
+            owner.id,
+            article_id=article_id,
+            values=values,
+            mark_completed=mark_completed,
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_save_consensus_extraction(
-        review_id: str, article_id: str, values: dict[str, Any]
+        review_id: str,
+        article_id: str,
+        values: dict[str, Any],
+        mark_completed: bool = True,
     ) -> dict[str, Any]:
         return service.save_consensus_extraction(
-            review_id, owner.id, article_id=article_id, values=values
+            review_id,
+            owner.id,
+            article_id=article_id,
+            values=values,
+            mark_completed=mark_completed,
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)

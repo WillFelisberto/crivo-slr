@@ -705,13 +705,19 @@ export type ExtractionTemplateId =
   | 'cochrane_rob2'
   | 'newcastle_ottawa';
 
+export type ExtractionStatus = 'not_started' | 'in_progress' | 'completed';
+
 export interface ExtractionFieldDef {
   id: string;
   label: string;
   section: ExtractionSectionType;
   field_type: ExtractionFieldType;
   description: string;
+  group?: string;
+  order?: number;
+  active?: boolean;
   required: boolean;
+  evidence_required?: boolean;
   options: string[];
   option_scores: Record<string, number>;
 }
@@ -741,6 +747,9 @@ export interface ExtractionRecord {
   display_name: string;
   is_system_agent: boolean;
   is_consensus: boolean;
+  schema_version?: number;
+  status?: ExtractionStatus;
+  completed_at?: string | null;
   values: Record<string, ExtractionFieldValue>;
   quality_total_score: number | null;
   updated_at: string;
@@ -751,9 +760,69 @@ export interface ArticleExtractionsView {
   review_id: string;
   blind_mode: boolean;
   schema_def: ExtractionSchemaRecord | null;
+  saved_schema_def?: ExtractionSchemaRecord | null;
   my_extraction: ExtractionRecord | null;
   peer_extractions: ExtractionRecord[];
   consensus_extraction: ExtractionRecord | null;
+}
+
+export interface ExtractionEnrollmentItem {
+  id: string;
+  review_id: string;
+  article_id: string;
+  source_stage: string;
+  source_filter: string;
+  source_label: string;
+  added_by: string;
+  added_by_username: string;
+  added_at: string;
+  status: 'active' | 'removed';
+}
+
+export interface ExtractionEnrollResult {
+  review_id: string;
+  eligible_count: number;
+  already_enrolled_count: number;
+  enrolled_count: number;
+  preview_only: boolean;
+  eligible_articles: ArticleRecord[];
+  enrollments: ExtractionEnrollmentItem[];
+}
+
+export interface ExtractionQueueItem {
+  article: ArticleRecord;
+  enrollment: ExtractionEnrollmentItem;
+  my_status: ExtractionStatus;
+  my_schema_version: number | null;
+  completed_reviewers_count: number;
+  has_consensus: boolean;
+}
+
+export interface PaginatedExtractionQueue {
+  items: ExtractionQueueItem[];
+  total_count: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export interface ReviewerExtractionProgress {
+  user_id: string;
+  username: string;
+  display_name: string;
+  in_progress_count: number;
+  completed_count: number;
+}
+
+export interface ExtractionProgressReport {
+  review_id: string;
+  blind_mode: boolean;
+  total_enrolled: number;
+  my_not_started: number;
+  my_in_progress: number;
+  my_completed: number;
+  consensus_completed: number;
+  by_reviewer: ReviewerExtractionProgress[];
 }
 
 export interface ConflictItem {

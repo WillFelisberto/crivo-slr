@@ -294,12 +294,43 @@ CREATE TABLE IF NOT EXISTS extraction_schemas (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS extraction_schema_snapshots (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL CHECK (version >= 1),
+    fields_json TEXT NOT NULL DEFAULT '[]',
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (review_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS extraction_article_enrollments (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    source_stage TEXT NOT NULL DEFAULT 'tiab'
+        CHECK (source_stage IN ('tiab', 'fulltext', 'manual')),
+    source_filter TEXT NOT NULL DEFAULT 'included'
+        CHECK (source_filter IN ('included', 'maybe', 'label', 'manual')),
+    source_label TEXT NOT NULL DEFAULT '',
+    added_by TEXT NOT NULL REFERENCES users(id),
+    added_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'removed')),
+    removed_at TEXT,
+    removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    UNIQUE (review_id, article_id)
+);
+
 CREATE TABLE IF NOT EXISTS extractions (
     id TEXT PRIMARY KEY,
     article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
     review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     is_consensus INTEGER NOT NULL DEFAULT 0 CHECK (is_consensus IN (0, 1)),
+    schema_version INTEGER NOT NULL DEFAULT 1 CHECK (schema_version >= 1),
+    status TEXT NOT NULL DEFAULT 'in_progress'
+        CHECK (status IN ('not_started', 'in_progress', 'completed')),
+    completed_at TEXT,
     values_json TEXT NOT NULL DEFAULT '{}',
     quality_total_score REAL,
     updated_at TEXT NOT NULL,
@@ -432,6 +463,8 @@ CREATE INDEX IF NOT EXISTS idx_library_review_links_review ON library_review_lin
 CREATE INDEX IF NOT EXISTS idx_article_attachments_article ON article_attachments(article_id, status);
 CREATE INDEX IF NOT EXISTS idx_article_attachments_review ON article_attachments(review_id, status);
 CREATE INDEX IF NOT EXISTS idx_article_attachments_sha ON article_attachments(article_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_extraction_enrollments_review ON extraction_article_enrollments(review_id, status, added_at);
+CREATE INDEX IF NOT EXISTS idx_extraction_snapshots_review ON extraction_schema_snapshots(review_id, version);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -447,6 +480,8 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "article_pdfs",
         "article_attachments",
         "extraction_schemas",
+        "extraction_schema_snapshots",
+        "extraction_article_enrollments",
         "extractions",
         "audit_log",
         "article_stage_memberships",
@@ -576,6 +611,9 @@ class Database:
                 ("articles", "copied_from_article_id", "TEXT"),
                 ("article_pdfs", "library_file_id", "TEXT REFERENCES library_files(id) ON DELETE SET NULL"),
                 ("screening_decisions", "version", "INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)"),
+                ("extractions", "schema_version", "INTEGER NOT NULL DEFAULT 1 CHECK (schema_version >= 1)"),
+                ("extractions", "status", "TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('not_started', 'in_progress', 'completed'))"),
+                ("extractions", "completed_at", "TEXT"),
             ]
             for table_name, col_name, col_def in migrations:
                 cols = {
@@ -720,6 +758,17 @@ class Database:
                         str(row["created_at"]),
                     ),
                 )
+
+            # Idempotent backfill for extraction_schema_snapshots
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO extraction_schema_snapshots (
+                    id, review_id, version, fields_json, created_at
+                )
+                SELECT lower(hex(randomblob(16))), es.review_id, es.version, es.fields_json, es.updated_at
+                FROM extraction_schemas es
+                """
+            )
 
     def get_pragmas(self) -> dict[str, Any]:
         """Inspect active SQLite connection pragmas (used in health checks and tests)."""

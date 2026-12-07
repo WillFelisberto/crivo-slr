@@ -774,6 +774,29 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS extraction_schema_snapshots (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            fields_json TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (review_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS extraction_article_enrollments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            source_stage TEXT NOT NULL DEFAULT 'tiab',
+            source_filter TEXT NOT NULL DEFAULT 'included',
+            source_label TEXT NOT NULL DEFAULT '',
+            added_by TEXT NOT NULL REFERENCES users(id),
+            added_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            UNIQUE (review_id, article_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -1106,6 +1129,29 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             removed_at TEXT,
             removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS extraction_schema_snapshots (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            fields_json TEXT NOT NULL DEFAULT '[]',
+            created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE (review_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS extraction_article_enrollments (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            source_stage TEXT NOT NULL DEFAULT 'tiab',
+            source_filter TEXT NOT NULL DEFAULT 'included',
+            source_label TEXT NOT NULL DEFAULT '',
+            added_by TEXT NOT NULL REFERENCES users(id),
+            added_at TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            removed_at TEXT,
+            removed_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+            UNIQUE (review_id, article_id)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
