@@ -95,6 +95,7 @@ from crivo.models import (
     ReviewDetail,
     ReviewInvitationInfo,
     ReviewMemberInfo,
+    ReviewProgressReport,
     ReviewMetadataUpdateRequest,
     ReviewProtocol,
     ReviewSummary,
@@ -1584,6 +1585,13 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> PrismaFlowReport:
         return service.get_prisma_report(review_id, user.id)
+
+    @app.get("/api/reviews/{review_id}/overview", response_model=ReviewProgressReport)
+    def get_review_overview(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewProgressReport:
+        return service.get_review_progress(review_id, user.id)
 
     @app.get("/api/reviews/{review_id}/prisma-s", response_model=PrismaSAppendix)
     def get_prisma_s(

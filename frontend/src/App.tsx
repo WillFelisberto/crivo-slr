@@ -16,6 +16,7 @@ import { ConflictsTab } from './components/ConflictsTab';
 import { ExtractionTab } from './components/ExtractionTab';
 import { ImportDedupTab } from './components/ImportDedupTab';
 import { LibraryView } from './components/LibraryView';
+import { OverviewTab } from './components/OverviewTab';
 import { PrismaExportTab } from './components/PrismaExportTab';
 import { ProtocolTab } from './components/ProtocolTab';
 import { ReviewDashboard } from './components/ReviewDashboard';
@@ -28,6 +29,7 @@ import type { ReviewDetail, ReviewSummary, UserPublic } from './types/crivo';
 type ReviewStatusFilter = 'active' | 'archived' | 'deleted';
 
 type ActiveTab =
+  | 'overview'
   | 'protocol'
   | 'import'
   | 'workbench'
@@ -38,6 +40,7 @@ type ActiveTab =
   | 'audit';
 
 const VALID_TABS: ReadonlySet<ActiveTab> = new Set([
+  'overview',
   'protocol',
   'import',
   'workbench',
@@ -250,6 +253,7 @@ export const App: React.FC = () => {
   }
 
   const tabs: Array<{ id: ActiveTab; label: string }> = [
+    { id: 'overview', label: t.tabOverview },
     { id: 'protocol', label: t.tabProtocol },
     { id: 'import', label: t.tabImport },
     { id: 'workbench', label: t.tabWorkbench },
@@ -440,6 +444,19 @@ export const App: React.FC = () => {
                 : 'max-w-6xl py-6'
             }`}
           >
+            {activeTab === 'overview' && (
+              <OverviewTab
+                t={t}
+                locale={locale}
+                review={activeReview}
+                onNavigateTab={(target) => {
+                  setActiveTab(target);
+                  if (surfaceMode === 'web') {
+                    syncUrlParams(activeReview.id, target);
+                  }
+                }}
+              />
+            )}
             {activeTab === 'protocol' && (
               <ProtocolTab
                 t={t}

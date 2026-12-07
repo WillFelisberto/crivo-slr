@@ -73,7 +73,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 26 (Issue #28) — PRISMA-S completo e reprodutibilidade da estratégia de busca** (P1)
   - Checklist de 16 itens PRISMA-S, data de busca real da execução, estratégia reproduzível.
 
-- [ ] **Subtask 27 (Issue #29) — Overview e métricas de progresso por revisão, revisor e etapa** (P1)
+- [x] **Subtask 27 (Issue #29) — Overview e métricas de progresso por revisão, revisor e etapa** (P1)
   - Dashboard de overview com métricas de progresso por revisão, revisor e etapa.
 
 - [ ] **Subtask 28 (Issue #30) — Papel Review Admin e matriz de permissões completa** (P2)

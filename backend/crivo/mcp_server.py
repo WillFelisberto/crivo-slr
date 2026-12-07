@@ -1579,6 +1579,10 @@ def create_mcp_server(
             )
         ]
 
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_get_review_progress(review_id: str) -> dict[str, Any]:
+        return service.get_review_progress(review_id, owner.id).model_dump()
+
     return mcp
 
 

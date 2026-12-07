@@ -70,6 +70,7 @@ import type {
   ReviewInvitationInfo,
   ReviewLifecycleFilter,
   ReviewMemberInfo,
+  ReviewProgressReport,
   ReviewRole,
   ReviewSummary,
   RobAssessmentRecord,
@@ -2258,6 +2259,13 @@ class TransportClient {
       method: 'PUT',
       body: JSON.stringify({ items }),
     });
+  }
+
+  public async getReviewProgress(reviewId: string): Promise<ReviewProgressReport> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_get_review_progress', { review_id: reviewId });
+    }
+    return this.http(`/api/reviews/${reviewId}/overview`);
   }
 
   public async exportScientificZipBlob(

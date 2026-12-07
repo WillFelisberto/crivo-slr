@@ -54,6 +54,7 @@ export interface Dictionary {
   createFieldAgent: string;
   // Navigation tabs inside a review
   tabProtocol: string;
+  tabOverview: string;
   tabImport: string;
   tabWorkbench: string;
   tabExtraction: string;
@@ -446,6 +447,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     createFieldBlind: 'Iniciar com Modo Cego (True Blind Mode) ativado',
     createFieldAgent: 'Vincular agente Antigravity como 2º Revisor Cego',
     tabProtocol: 'Protocolo & Equipe',
+    tabOverview: 'Visão Geral',
     tabImport: 'Importação, Snowballing & Duplicatas',
     tabWorkbench: 'Workbench (Triagem)',
     tabExtraction: 'Extração & Qualidade',
@@ -821,6 +823,7 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     createFieldBlind: 'Start with True Blind Mode enabled',
     createFieldAgent: 'Attach Antigravity agent as Blind 2nd Reviewer',
     tabProtocol: 'Protocol & Team',
+    tabOverview: 'Overview',
     tabImport: 'Import, Snowballing & Duplicates',
     tabWorkbench: 'Workbench (Screening)',
     tabExtraction: 'Extraction & Quality',

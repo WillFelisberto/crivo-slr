@@ -2364,3 +2364,96 @@ class RobExportResult(BaseModel):
     content: str
     record_count: int
     blind_mode_active: bool
+
+
+# -----------------------------------------------------------------------------
+# Overview & Review Progress Models (Subtask 27 / Issue #29)
+# -----------------------------------------------------------------------------
+
+
+class StageProgressCounts(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    total_articles: int
+    pending: int
+    include: int
+    exclude: int
+    maybe: int = 0
+    conflicts: int = 0
+
+
+class FullTextRetrievalSummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    sought: int
+    retrieved: int
+    not_retrieved: int
+    assessed: int
+    missing_pdfs: int
+
+
+class ExtractionOverviewSummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    enrolled: int
+    not_started: int
+    in_progress: int
+    completed: int
+    consensus_completed: int
+
+
+class RobOverviewSummary(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    total_assessments: int
+    in_progress: int
+    completed: int
+    consensus_completed: int
+
+
+class ReviewerOverviewProgress(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    user_id: str
+    username: str
+    display_name: str
+    role: ReviewRole
+    tiab_voted: int
+    tiab_remaining: int
+    fulltext_voted: int
+    fulltext_remaining: int
+    extraction_completed: int
+    rob_completed: int
+    estimated_active_minutes: float
+    is_self: bool = False
+
+
+class OverviewAlert(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    severity: Literal["warning", "info"]
+    target_tab: str
+    count: int
+    message: str
+    message_pt: str
+
+
+class ReviewProgressReport(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    blind_mode: bool
+    total_active_articles: int
+    pending_duplicates: int
+    included_count: int
+    excluded_count: int
+    tiab: StageProgressCounts
+    fulltext: StageProgressCounts
+    fulltext_retrieval: FullTextRetrievalSummary
+    extraction: ExtractionOverviewSummary
+    risk_of_bias: RobOverviewSummary
+    prisma_s_missing_count: int
+    reviewers: list[ReviewerOverviewProgress] = Field(default_factory=list)
+    alerts: list[OverviewAlert] = Field(default_factory=list)
+    session_time_rule: str

@@ -1259,3 +1259,77 @@ export interface ExportScopePreview {
   rob_count: number;
   audit_count: number;
 }
+
+export interface StageProgressCounts {
+  total_articles: number;
+  pending: number;
+  include: number;
+  exclude: number;
+  maybe: number;
+  conflicts: number;
+}
+
+export interface FullTextRetrievalSummary {
+  sought: number;
+  retrieved: number;
+  not_retrieved: number;
+  assessed: number;
+  missing_pdfs: number;
+}
+
+export interface ExtractionOverviewSummary {
+  enrolled: number;
+  not_started: number;
+  in_progress: number;
+  completed: number;
+  consensus_completed: number;
+}
+
+export interface RobOverviewSummary {
+  total_assessments: number;
+  in_progress: number;
+  completed: number;
+  consensus_completed: number;
+}
+
+export interface ReviewerOverviewProgress {
+  user_id: string;
+  username: string;
+  display_name: string;
+  role: ReviewRole;
+  tiab_voted: number;
+  tiab_remaining: number;
+  fulltext_voted: number;
+  fulltext_remaining: number;
+  extraction_completed: number;
+  rob_completed: number;
+  estimated_active_minutes: number;
+  is_self: boolean;
+}
+
+export interface OverviewAlert {
+  code: string;
+  severity: 'warning' | 'info';
+  target_tab: 'import' | 'workbench' | 'conflicts' | 'extraction' | 'rob' | 'prisma';
+  count: number;
+  message: string;
+  message_pt: string;
+}
+
+export interface ReviewProgressReport {
+  review_id: string;
+  blind_mode: boolean;
+  total_active_articles: number;
+  pending_duplicates: number;
+  included_count: number;
+  excluded_count: number;
+  tiab: StageProgressCounts;
+  fulltext: StageProgressCounts;
+  fulltext_retrieval: FullTextRetrievalSummary;
+  extraction: ExtractionOverviewSummary;
+  risk_of_bias: RobOverviewSummary;
+  prisma_s_missing_count: number;
+  reviewers: ReviewerOverviewProgress[];
+  alerts: OverviewAlert[];
+  session_time_rule: string;
+}

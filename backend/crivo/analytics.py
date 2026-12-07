@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 import csv
 import io
+from datetime import datetime
 from itertools import combinations
 import sqlite3
 from typing import Literal
@@ -17,7 +18,10 @@ from crivo.models import (
     BatchSourceType,
     ConflictItem,
     DecisionValue,
+    ExtractionOverviewSummary,
+    FullTextRetrievalSummary,
     InterRaterStatsResponse,
+    OverviewAlert,
     PrismaFlowReport,
     PrismaSAppendix,
     PrismaSChecklistItem,
@@ -25,12 +29,17 @@ from crivo.models import (
     PrismaSourceCount,
     PrismaSRow,
     ReferenceFormat,
+    ReviewerOverviewProgress,
     ReviewerPairAgreement,
     ReviewerProgressFacet,
+    ReviewProgressReport,
     ReviewProtocol,
+    ReviewRole,
+    RobOverviewSummary,
     ScreeningDecisionRecord,
     ScreeningHistoryEntry,
     ScreeningStage,
+    StageProgressCounts,
     WorkbenchFacets,
 )
 
@@ -1318,4 +1327,353 @@ def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
         checklist=checklist,
         markdown="\n".join(md_lines),
         csv_text=buf.getvalue(),
+    )
+
+
+_SESSION_INACTIVITY_GAP_MINUTES = 30.0
+_SESSION_BASELINE_MINUTES = 2.0
+_SESSION_TIME_RULE = (
+    "Estimate based on chronological action intervals (screening & audit events); "
+    "gaps > 30 min end a session and each session starts with a 2 min baseline."
+)
+
+
+def _estimate_active_minutes(timestamps: list[str]) -> float:
+    if not timestamps:
+        return 0.0
+    parsed: list[datetime] = []
+    for raw in timestamps:
+        try:
+            parsed.append(datetime.fromisoformat(raw.replace("Z", "+00:00")))
+        except ValueError:
+            continue
+    if not parsed:
+        return 0.0
+    parsed.sort()
+    total = _SESSION_BASELINE_MINUTES
+    for prev, curr in zip(parsed, parsed[1:]):
+        delta_min = (curr - prev).total_seconds() / 60.0
+        if 0.0 <= delta_min <= _SESSION_INACTIVITY_GAP_MINUTES:
+            total += delta_min
+        elif delta_min > _SESSION_INACTIVITY_GAP_MINUTES:
+            total += _SESSION_BASELINE_MINUTES
+    return round(total, 1)
+
+
+def build_review_progress_report(
+    db: Database,
+    review_id: str,
+    caller_user_id: str,
+    caller_role: ReviewRole,
+) -> ReviewProgressReport:
+    """Build consolidated review/stage/reviewer progress metrics without N+1 queries."""
+    with db.connect() as conn:
+        rev_row = conn.execute(
+            "SELECT blind_mode FROM reviews WHERE id = ?",
+            (review_id,),
+        ).fetchone()
+        blind_mode = bool(rev_row["blind_mode"]) if rev_row else True
+
+        # 1. Aggregate active non-duplicate article counts
+        art_stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_active,
+                SUM(CASE WHEN dedup_status = 'pending_duplicate' THEN 1 ELSE 0 END) AS pending_dups,
+                SUM(CASE WHEN consensus_tiab = 'undecided' THEN 1 ELSE 0 END) AS tiab_pending,
+                SUM(CASE WHEN consensus_tiab = 'include' THEN 1 ELSE 0 END) AS tiab_include,
+                SUM(CASE WHEN consensus_tiab = 'exclude' THEN 1 ELSE 0 END) AS tiab_exclude,
+                SUM(CASE WHEN consensus_tiab = 'maybe' THEN 1 ELSE 0 END) AS tiab_maybe,
+                SUM(CASE WHEN stage = 'included' THEN 1 ELSE 0 END) AS included_cnt,
+                SUM(CASE WHEN stage = 'excluded' THEN 1 ELSE 0 END) AS excluded_cnt
+            FROM articles
+            WHERE review_id = ? AND record_status = 'active' AND dedup_status != 'resolved_duplicate'
+            """,
+            (review_id,),
+        ).fetchone()
+
+        total_active = int(art_stats["total_active"] or 0)
+        pending_dups = int(art_stats["pending_dups"] or 0)
+
+        # 2. Full-text stage counts (using article_stage_memberships OR stage/consensus_tiab='include')
+        ft_stats = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS ft_total,
+                SUM(CASE WHEN a.consensus_fulltext = 'undecided' THEN 1 ELSE 0 END) AS ft_pending,
+                SUM(CASE WHEN a.consensus_fulltext = 'include' THEN 1 ELSE 0 END) AS ft_include,
+                SUM(CASE WHEN a.consensus_fulltext = 'exclude' THEN 1 ELSE 0 END) AS ft_exclude,
+                SUM(CASE WHEN a.pdf_status = 'available' OR EXISTS (
+                    SELECT 1 FROM article_attachments att
+                    WHERE att.article_id = a.id AND att.status = 'active'
+                ) THEN 1 ELSE 0 END) AS retrieved_cnt,
+                SUM(CASE WHEN a.pdf_status = 'unavailable' THEN 1 ELSE 0 END) AS not_retrieved_cnt,
+                SUM(CASE WHEN a.consensus_fulltext IN ('include', 'exclude') THEN 1 ELSE 0 END) AS assessed_cnt
+            FROM articles a
+            WHERE a.review_id = ? AND a.record_status = 'active' AND a.dedup_status != 'resolved_duplicate'
+              AND (
+                  a.stage IN ('fulltext', 'included')
+                  OR a.consensus_tiab = 'include'
+                  OR EXISTS (
+                      SELECT 1 FROM article_stage_memberships asm
+                      WHERE asm.article_id = a.id AND asm.stage = 'fulltext' AND asm.status = 'active'
+                  )
+              )
+            """,
+            (review_id,),
+        ).fetchone()
+
+        ft_total = int(ft_stats["ft_total"] or 0)
+        ft_retrieved = int(ft_stats["retrieved_cnt"] or 0)
+        ft_not_retrieved = int(ft_stats["not_retrieved_cnt"] or 0)
+        ft_missing_pdfs = max(0, ft_total - ft_retrieved)
+
+        # 3. Conflicts count (reusing existing aggregate detector, masked to 0 only? Actually conflict count is aggregate)
+        tiab_conflicts = len(find_stage_conflicts(db, review_id, ScreeningStage.TIAB)) if not blind_mode else 0
+        ft_conflicts = len(find_stage_conflicts(db, review_id, ScreeningStage.FULLTEXT)) if not blind_mode else 0
+
+        # 4. Extraction counts (single SQL query)
+        ext_enrolled_row = conn.execute(
+            """
+            SELECT COUNT(*) AS enrolled
+            FROM extraction_article_enrollments e
+            JOIN articles a ON a.id = e.article_id
+            WHERE e.review_id = ? AND e.status = 'active' AND a.record_status = 'active'
+            """,
+            (review_id,),
+        ).fetchone()
+        ext_enrolled = int(ext_enrolled_row["enrolled"] or 0)
+
+        ext_agg = conn.execute(
+            """
+            SELECT
+                SUM(CASE WHEN is_consensus = 0 AND status = 'in_progress' THEN 1 ELSE 0 END) AS in_prog,
+                SUM(CASE WHEN is_consensus = 0 AND status = 'completed' THEN 1 ELSE 0 END) AS comp,
+                SUM(CASE WHEN is_consensus = 1 AND status = 'completed' THEN 1 ELSE 0 END) AS cons_comp
+            FROM extractions
+            WHERE review_id = ?
+            """,
+            (review_id,),
+        ).fetchone()
+        ext_in_prog = int(ext_agg["in_prog"] or 0)
+        ext_comp = int(ext_agg["comp"] or 0)
+        ext_cons_comp = int(ext_agg["cons_comp"] or 0)
+        ext_not_started = max(0, ext_enrolled - min(ext_enrolled, ext_in_prog + ext_comp))
+
+        # 5. Risk of Bias counts (single SQL query)
+        rob_agg = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_rob,
+                SUM(CASE WHEN is_consensus = 0 AND status = 'in_progress' THEN 1 ELSE 0 END) AS in_prog,
+                SUM(CASE WHEN is_consensus = 0 AND status = 'complete' THEN 1 ELSE 0 END) AS comp,
+                SUM(CASE WHEN is_consensus = 1 AND status = 'complete' THEN 1 ELSE 0 END) AS cons_comp
+            FROM rob_assessments
+            WHERE review_id = ?
+            """,
+            (review_id,),
+        ).fetchone()
+
+        # 6. PRISMA-S missing checklist items & batches without searched_at
+        checklist = get_prisma_s_checklist(db, review_id)
+        prisma_s_missing = sum(1 for c in checklist if c.status == "missing")
+        batches_no_date = int(
+            conn.execute(
+                """
+                SELECT COUNT(*) FROM search_batches
+                WHERE review_id = ? AND COALESCE(status, 'active') = 'active' AND searched_at IS NULL
+                """,
+                (review_id,),
+            ).fetchone()[0]
+        )
+
+        # 7. Per-reviewer progress (single grouped query per table, ZERO N+1!)
+        member_rows = conn.execute(
+            """
+            SELECT rm.user_id, rm.role, u.username, u.display_name
+            FROM review_members rm
+            JOIN users u ON u.id = rm.user_id
+            WHERE rm.review_id = ?
+            ORDER BY u.username ASC
+            """,
+            (review_id,),
+        ).fetchall()
+
+        dec_counts: dict[tuple[str, str], int] = {}
+        for r in conn.execute(
+            """
+            SELECT user_id, stage, COUNT(*) AS cnt
+            FROM screening_decisions
+            WHERE review_id = ?
+            GROUP BY user_id, stage
+            """,
+            (review_id,),
+        ).fetchall():
+            dec_counts[(str(r["user_id"]), str(r["stage"]))] = int(r["cnt"])
+
+        ext_by_user = {
+            str(r["user_id"]): int(r["cnt"])
+            for r in conn.execute(
+                """
+                SELECT user_id, COUNT(*) AS cnt
+                FROM extractions
+                WHERE review_id = ? AND is_consensus = 0 AND status = 'completed'
+                GROUP BY user_id
+                """,
+                (review_id,),
+            ).fetchall()
+        }
+
+        rob_by_user = {
+            str(r["assessor_id"]): int(r["cnt"])
+            for r in conn.execute(
+                """
+                SELECT assessor_id, COUNT(*) AS cnt
+                FROM rob_assessments
+                WHERE review_id = ? AND is_consensus = 0 AND status = 'complete'
+                GROUP BY assessor_id
+                """,
+                (review_id,),
+            ).fetchall()
+        }
+
+        # Collect action timestamps for session-time estimation in 2 bulk queries
+        ts_by_user: dict[str, list[str]] = {}
+        for r in conn.execute(
+            "SELECT user_id, created_at FROM screening_decision_history WHERE review_id = ?",
+            (review_id,),
+        ).fetchall():
+            ts_by_user.setdefault(str(r["user_id"]), []).append(str(r["created_at"]))
+        for r in conn.execute(
+            "SELECT user_id, created_at FROM audit_log WHERE review_id = ? AND user_id IS NOT NULL",
+            (review_id,),
+        ).fetchall():
+            ts_by_user.setdefault(str(r["user_id"]), []).append(str(r["created_at"]))
+
+    restrict_to_self = blind_mode or caller_role in {ReviewRole.REVIEWER, ReviewRole.VIEWER}
+    reviewers: list[ReviewerOverviewProgress] = []
+    for m in member_rows:
+        uid = str(m["user_id"])
+        is_self = uid == caller_user_id
+        if restrict_to_self and not is_self:
+            continue
+        tiab_voted = dec_counts.get((uid, "tiab"), 0)
+        ft_voted = dec_counts.get((uid, "fulltext"), 0)
+        reviewers.append(
+            ReviewerOverviewProgress(
+                user_id=uid,
+                username=str(m["username"]),
+                display_name=str(m["display_name"]),
+                role=ReviewRole(m["role"]),
+                tiab_voted=tiab_voted,
+                tiab_remaining=max(0, total_active - tiab_voted),
+                fulltext_voted=ft_voted,
+                fulltext_remaining=max(0, ft_total - ft_voted),
+                extraction_completed=ext_by_user.get(uid, 0),
+                rob_completed=rob_by_user.get(uid, 0),
+                estimated_active_minutes=_estimate_active_minutes(ts_by_user.get(uid, [])),
+                is_self=is_self,
+            )
+        )
+
+    alerts: list[OverviewAlert] = []
+    if pending_dups > 0:
+        alerts.append(
+            OverviewAlert(
+                code="pending_duplicates",
+                severity="warning",
+                target_tab="import",
+                count=pending_dups,
+                message=f"{pending_dups} pending duplicate(s) awaiting resolution.",
+                message_pt=f"{pending_dups} duplicata(s) pendente(s) aguardando resolução.",
+            )
+        )
+    if (tiab_conflicts + ft_conflicts) > 0:
+        total_conf = tiab_conflicts + ft_conflicts
+        alerts.append(
+            OverviewAlert(
+                code="pending_conflicts",
+                severity="warning",
+                target_tab="conflicts",
+                count=total_conf,
+                message=f"{total_conf} screening conflict(s) pending resolution.",
+                message_pt=f"{total_conf} conflito(s) de triagem pendente(s) de resolução.",
+            )
+        )
+    if ft_missing_pdfs > 0:
+        alerts.append(
+            OverviewAlert(
+                code="missing_pdfs",
+                severity="warning",
+                target_tab="workbench",
+                count=ft_missing_pdfs,
+                message=f"{ft_missing_pdfs} full-text article(s) missing PDF attachment.",
+                message_pt=f"{ft_missing_pdfs} artigo(s) em texto completo sem PDF anexado.",
+            )
+        )
+    if prisma_s_missing > 0 or batches_no_date > 0:
+        alerts.append(
+            OverviewAlert(
+                code="prisma_s_incomplete",
+                severity="info",
+                target_tab="prisma",
+                count=prisma_s_missing + batches_no_date,
+                message=(
+                    f"PRISMA-S: {prisma_s_missing} checklist item(s) missing, "
+                    f"{batches_no_date} batch(es) missing search execution date."
+                ),
+                message_pt=(
+                    f"PRISMA-S: {prisma_s_missing} item(ns) do checklist pendente(s), "
+                    f"{batches_no_date} lote(s) sem data de execução da busca."
+                ),
+            )
+        )
+
+    return ReviewProgressReport(
+        review_id=review_id,
+        blind_mode=blind_mode,
+        total_active_articles=total_active,
+        pending_duplicates=pending_dups,
+        included_count=int(art_stats["included_cnt"] or 0),
+        excluded_count=int(art_stats["excluded_cnt"] or 0),
+        tiab=StageProgressCounts(
+            total_articles=total_active,
+            pending=int(art_stats["tiab_pending"] or 0),
+            include=int(art_stats["tiab_include"] or 0),
+            exclude=int(art_stats["tiab_exclude"] or 0),
+            maybe=int(art_stats["tiab_maybe"] or 0),
+            conflicts=tiab_conflicts,
+        ),
+        fulltext=StageProgressCounts(
+            total_articles=ft_total,
+            pending=int(ft_stats["ft_pending"] or 0),
+            include=int(ft_stats["ft_include"] or 0),
+            exclude=int(ft_stats["ft_exclude"] or 0),
+            maybe=0,
+            conflicts=ft_conflicts,
+        ),
+        fulltext_retrieval=FullTextRetrievalSummary(
+            sought=ft_total,
+            retrieved=ft_retrieved,
+            not_retrieved=ft_not_retrieved,
+            assessed=int(ft_stats["assessed_cnt"] or 0),
+            missing_pdfs=ft_missing_pdfs,
+        ),
+        extraction=ExtractionOverviewSummary(
+            enrolled=ext_enrolled,
+            not_started=ext_not_started,
+            in_progress=ext_in_prog,
+            completed=ext_comp,
+            consensus_completed=ext_cons_comp,
+        ),
+        risk_of_bias=RobOverviewSummary(
+            total_assessments=int(rob_agg["total_rob"] or 0),
+            in_progress=int(rob_agg["in_prog"] or 0),
+            completed=int(rob_agg["comp"] or 0),
+            consensus_completed=int(rob_agg["cons_comp"] or 0),
+        ),
+        prisma_s_missing_count=prisma_s_missing,
+        reviewers=reviewers,
+        alerts=alerts,
+        session_time_rule=_SESSION_TIME_RULE,
     )

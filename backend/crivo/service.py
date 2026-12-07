@@ -16,6 +16,7 @@ from crivo.analytics import (
     build_inter_rater_stats,
     build_prisma_2020_report,
     build_prisma_s_appendix,
+    build_review_progress_report,
     compute_workbench_facets,
     find_stage_conflicts,
     get_prisma_s_checklist,
@@ -118,6 +119,7 @@ from crivo.models import (
     ReviewCreateRequest,
     ReviewDetail,
     ReviewMetadataUpdateRequest,
+    ReviewProgressReport,
     ReviewProtocol,
     ReviewRole,
     ReviewSummary,
@@ -5916,6 +5918,19 @@ class CrivoService:
         """Generate PRISMA-S Search Strategy Appendix (JSON, Markdown table, and CSV)."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
         return build_prisma_s_appendix(self.db, review_id)
+
+    def get_review_progress(
+        self, review_id: str, caller_user_id: str
+    ) -> ReviewProgressReport:
+        role = self.auth.require_permission(
+            review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        return build_review_progress_report(
+            self.db,
+            review_id,
+            caller_user_id=caller_user_id,
+            caller_role=role,
+        )
 
     def update_batch_metadata(
         self,
