@@ -35,11 +35,13 @@ from crivo.models import (
     ArticlePdfInfo,
     ArticleRecord,
     ArticleScreeningView,
+    ArticleStageMembership,
     AttachmentType,
     AuditLogEntry,
     AuthTokenResponse,
     BatchDeletionImpact,
     BatchLifecycleResult,
+    BatchStageMembershipResult,
     BulkLibraryAttachReport,
     BulkPdfConfirmRequest,
     BulkPdfPreviewReport,
@@ -74,6 +76,7 @@ from crivo.models import (
     LibraryUploadResult,
     OcrRunResult,
     OpenAccessFetchReport,
+    PaginatedWorkbench,
     PdfReferenceSuggestion,
     PdfStatus,
     PrismaFlowReport,
@@ -95,6 +98,7 @@ from crivo.models import (
     SearchBatchInfo,
     SnowballDirection,
     SnowballReport,
+    StageMembershipRequest,
     UndoActionRequest,
     UndoActionResult,
     UpdateMemberRoleRequest,
@@ -854,6 +858,62 @@ def create_app(
         user: UserPublic = Depends(get_current_user),
     ) -> list[ArticleScreeningView]:
         return service.query_workbench_articles(review_id, user.id, filters)
+
+    @app.post(
+        "/api/reviews/{review_id}/workbench/paginated",
+        response_model=PaginatedWorkbench,
+    )
+    def query_workbench_paginated_route(
+        review_id: str,
+        filters: WorkbenchFilterParams,
+        user: UserPublic = Depends(get_current_user),
+    ) -> PaginatedWorkbench:
+        return service.query_workbench_paginated(review_id, user.id, filters)
+
+    @app.get(
+        "/api/reviews/{review_id}/stages/{stage}/members",
+        response_model=list[ArticleStageMembership],
+    )
+    def list_stage_members_route(
+        review_id: str,
+        stage: ScreeningStage,
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ArticleStageMembership]:
+        return service.get_active_stage_memberships(review_id, user.id, stage=stage)
+
+    @app.post(
+        "/api/reviews/{review_id}/stages/{stage}/enroll",
+        response_model=BatchStageMembershipResult,
+    )
+    def enroll_stage_route(
+        review_id: str,
+        stage: ScreeningStage,
+        payload: StageMembershipRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BatchStageMembershipResult:
+        return service.enroll_articles_in_stage(
+            review_id,
+            user.id,
+            article_ids=payload.article_ids,
+            stage=stage,
+            source_stage=payload.source_stage,
+            source_rule=payload.source_rule,
+        )
+
+    @app.delete(
+        "/api/reviews/{review_id}/stages/{stage}/members/{article_id}",
+        response_model=ArticleStageMembership,
+    )
+    def remove_stage_member_route(
+        review_id: str,
+        stage: ScreeningStage,
+        article_id: str,
+        reason: str = Query(default="manual_removal"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleStageMembership:
+        return service.remove_article_from_stage(
+            review_id, user.id, article_id=article_id, stage=stage, reason=reason
+        )
 
     @app.get(
         "/api/reviews/{review_id}/screening/queue",

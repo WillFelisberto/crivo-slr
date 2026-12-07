@@ -27,9 +27,11 @@ from crivo.models import (
     ProtocolFramework,
     ProtocolUpdateRequest,
     ReviewCreateRequest,
+    ReviewMetadataUpdateRequest,
     ReviewRole,
     ScreeningStage,
     SnowballDirection,
+    StageMembershipRequest,
     UserProfileUpdateRequest,
     WorkbenchFilterParams,
 )
@@ -562,6 +564,13 @@ def create_mcp_server(
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
+    def app_update_review_metadata(
+        review_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        req = ReviewMetadataUpdateRequest.model_validate(payload)
+        return service.update_review_metadata(review_id, owner.id, req).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
     def app_draw_pilot(
         review_id: str, sample_size: int = 20, seed: int = 42, reset: bool = False
     ) -> dict[str, Any]:
@@ -783,6 +792,52 @@ def create_mcp_server(
             v.model_dump()
             for v in service.query_workbench_articles(review_id, owner.id, parsed)
         ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_query_workbench_paginated(
+        review_id: str, filters: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        parsed = WorkbenchFilterParams.model_validate(filters or {})
+        return service.query_workbench_paginated(review_id, owner.id, parsed).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_stage_memberships(
+        review_id: str, stage: ScreeningStage = ScreeningStage.FULLTEXT
+    ) -> list[dict[str, Any]]:
+        return [
+            m.model_dump()
+            for m in service.get_active_stage_memberships(
+                review_id, owner.id, stage=stage
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_enroll_stage(
+        review_id: str,
+        article_ids: list[str],
+        stage: ScreeningStage = ScreeningStage.FULLTEXT,
+        source_stage: str = "tiab",
+        source_rule: str = "manual_promotion",
+    ) -> dict[str, Any]:
+        return service.enroll_articles_in_stage(
+            review_id,
+            owner.id,
+            article_ids=article_ids,
+            stage=stage,
+            source_stage=source_stage,
+            source_rule=source_rule,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_remove_stage_member(
+        review_id: str,
+        article_id: str,
+        stage: ScreeningStage = ScreeningStage.FULLTEXT,
+        reason: str = "manual_removal",
+    ) -> dict[str, Any]:
+        return service.remove_article_from_stage(
+            review_id, owner.id, article_id=article_id, stage=stage, reason=reason
+        ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_article_view(article_id: str) -> dict[str, Any]:

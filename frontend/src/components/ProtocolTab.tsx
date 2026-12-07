@@ -161,6 +161,22 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
     }
   };
 
+  const handleChangeConflictMethod = async (
+    method: 'consensus' | 'majority'
+  ) => {
+    setError(null);
+    try {
+      const updated = await transport.updateReviewMetadata(review.id, {
+        conflict_resolution_method: method,
+      });
+      onUpdated(updated);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to update conflict method.'
+      );
+    }
+  };
+
   const handleDrawPilot = async (reset: boolean) => {
     setError(null);
     try {
@@ -296,7 +312,26 @@ export const ProtocolTab: React.FC<ProtocolTabProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-6 space-y-1.5">
+          <div className="lg:col-span-3 space-y-1.5">
+            <label className="block text-xs text-[var(--crivo-text-secondary)]">
+              {t.protoConflictMethodLabel}
+            </label>
+            <select
+              disabled={!isOwner}
+              value={review.conflict_resolution_method ?? 'consensus'}
+              onChange={(e) =>
+                void handleChangeConflictMethod(
+                  e.target.value as 'consensus' | 'majority'
+                )
+              }
+              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs"
+            >
+              <option value="consensus">{t.protoConflictConsensus}</option>
+              <option value="majority">{t.protoConflictMajority}</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-12 space-y-1.5">
             <span className="block text-xs text-[var(--crivo-text-secondary)]">
               {t.protoPilotTitle}
             </span>

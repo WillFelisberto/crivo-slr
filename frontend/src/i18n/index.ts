@@ -341,6 +341,15 @@ export interface Dictionary {
   pdfBulkUnmatched: string;
   pdfBulkFailed: string;
   pdfBulkSkipOption: string;
+  // Subtasks 14-18 UI Sync
+  protoConflictMethodLabel: string;
+  protoConflictConsensus: string;
+  protoConflictMajority: string;
+  wbEnrollFulltext: string;
+  wbPrevPage: string;
+  wbNextPage: string;
+  wbShowingRange: string;
+  prismaReconciliationWarning: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -668,6 +677,14 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     pdfBulkUnmatched: 'Não pareado',
     pdfBulkFailed: 'Falhou',
     pdfBulkSkipOption: '-- Ignorar arquivo --',
+    protoConflictMethodLabel: 'Resolução de Conflitos',
+    protoConflictConsensus: 'Consenso (unanimidade / 3º revisor)',
+    protoConflictMajority: 'Maioria simples (voto majoritário)',
+    wbEnrollFulltext: 'Promover para Full-Text',
+    wbPrevPage: 'Anterior',
+    wbNextPage: 'Próxima',
+    wbShowingRange: 'Mostrando',
+    prismaReconciliationWarning: 'Alertas de reconciliação PRISMA 2020:',
   },
   en: {
     appName: 'Crivo',
@@ -993,5 +1010,13 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     pdfBulkUnmatched: 'Unmatched',
     pdfBulkFailed: 'Failed',
     pdfBulkSkipOption: '-- Skip file --',
+    protoConflictMethodLabel: 'Conflict Resolution',
+    protoConflictConsensus: 'Consensus (unanimous / tie-breaker)',
+    protoConflictMajority: 'Majority vote',
+    wbEnrollFulltext: 'Promote to Full-Text',
+    wbPrevPage: 'Previous',
+    wbNextPage: 'Next',
+    wbShowingRange: 'Showing',
+    prismaReconciliationWarning: 'PRISMA 2020 reconciliation alerts:',
   },
 };

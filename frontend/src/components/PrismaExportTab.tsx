@@ -141,6 +141,14 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
       {/* PRISMA 2020 SVG Flow Diagram */}
       {prisma && (
         <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
+          {prisma.reconciliation_errors && prisma.reconciliation_errors.length > 0 && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-500 space-y-1">
+              <div className="font-semibold">{t.prismaReconciliationWarning}</div>
+              {prisma.reconciliation_errors.map((msg, idx) => (
+                <div key={idx}>• {msg}</div>
+              ))}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <GitBranch className="w-5 h-5 text-emerald-500" />
@@ -319,6 +327,10 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
               </text>
               <text x="200" y="638" textAnchor="middle" fontSize="16" fontWeight="800" fill="#047857">
                 n = {prisma.studies_included}
+                {typeof prisma.reports_included === 'number' &&
+                prisma.reports_included !== prisma.studies_included
+                  ? ` (${prisma.reports_included} reports)`
+                  : ''}
               </text>
             </svg>
           </div>

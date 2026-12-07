@@ -84,6 +84,8 @@ export interface ReviewProtocol {
 
 export type ReviewLifecycleFilter = 'active' | 'archived' | 'deleted' | 'all';
 
+export type ConflictResolutionMethod = 'consensus' | 'majority';
+
 export interface ReviewSummary {
   id: string;
   title: string;
@@ -91,6 +93,7 @@ export interface ReviewSummary {
   framework: ProtocolFramework;
   blind_mode: boolean;
   required_reviewers: number;
+  conflict_resolution_method?: ConflictResolutionMethod;
   my_role: ReviewRole;
   member_count: number;
   total_articles: number;
@@ -111,6 +114,7 @@ export interface ReviewDetail {
   description: string;
   blind_mode: boolean;
   required_reviewers: number;
+  conflict_resolution_method?: ConflictResolutionMethod;
   my_role: ReviewRole;
   protocol: ReviewProtocol;
   members: ReviewMemberInfo[];
@@ -806,8 +810,41 @@ export interface PrismaFlowReport {
   reports_excluded_fulltext_total: number;
   reports_excluded_fulltext_by_reason: Record<string, number>;
   studies_included: number;
+  reports_included?: number;
+  reports_retrieved?: number;
   records_removed_administratively?: number;
+  reconciliation_errors?: string[];
   markdown: string;
+}
+
+export interface PaginatedWorkbench {
+  items: ArticleScreeningView[];
+  total_count: number;
+  limit: number;
+  offset: number;
+  next_offset: number | null;
+  has_more: boolean;
+}
+
+export interface ArticleStageMembership {
+  id: string;
+  review_id: string;
+  article_id: string;
+  stage: ScreeningStage;
+  added_at: string;
+  added_by: string;
+  added_by_username: string;
+  source_stage: string;
+  source_rule: string;
+  status: 'active' | 'removed';
+}
+
+export interface BatchStageMembershipResult {
+  review_id: string;
+  stage: ScreeningStage;
+  enrolled_count: number;
+  already_enrolled_count: number;
+  memberships: ArticleStageMembership[];
 }
 
 export interface PrismaSRow {

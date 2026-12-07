@@ -133,6 +133,9 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
 
   const [facets, setFacets] = useState<WorkbenchFacets | null>(null);
   const [articles, setArticles] = useState<ArticleScreeningView[]>([]);
+  const [totalArticlesCount, setTotalArticlesCount] = useState(0);
+  const [pageIndex, setPageIndex] = useState(0);
+  const pageSize = 50;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -288,21 +291,30 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [f, list] = await Promise.all([
+      const [f, pageRes] = await Promise.all([
         transport.getFacets(review.id, screeningStage),
-        transport.queryWorkbench(review.id, {
+        transport.queryWorkbenchPaginated(review.id, {
           ...filters,
           screening_stage: screeningStage,
+          limit: pageSize,
+          offset: pageIndex * pageSize,
         }),
       ]);
       setFacets(f);
-      setArticles(list);
-      setSelectedIndex((prev) => (list.length === 0 ? 0 : Math.min(prev, list.length - 1)));
+      setArticles(pageRes.items);
+      setTotalArticlesCount(pageRes.total_count);
+      setSelectedIndex((prev) =>
+        pageRes.items.length === 0 ? 0 : Math.min(prev, pageRes.items.length - 1)
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load workbench.');
     } finally {
       setLoading(false);
     }
+  }, [review.id, screeningStage, filters, pageIndex]);
+
+  useEffect(() => {
+    setPageIndex(0);
   }, [review.id, screeningStage, filters]);
 
   useEffect(() => {
@@ -681,6 +693,24 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     const nextLabels = Array.from(new Set([...baseLabels, clean]));
     setPendingLabels(nextLabels);
     await persistAnnotation({ labels: nextLabels });
+  };
+
+  const handleEnrollFulltext = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await transport.enrollArticlesInStage(review.id, ids, 'fulltext');
+      setBulkIds(new Set());
+      setNotice(
+        `${t.wbEnrollFulltext}: +${res.enrolled_count} (${res.already_enrolled_count} already enrolled).`
+      );
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to enroll in Full-Text.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleBulkVote = async (decision: DecisionValue) => {
@@ -1281,6 +1311,17 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 )}
                 {canCurate && (
                   <>
+                    {screeningStage === 'tiab' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleEnrollFulltext(Array.from(bulkIds))}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/50 text-emerald-500 px-2.5 py-1 font-medium cursor-pointer"
+                      >
+                        <FileText className="w-3.5 h-3.5" />
+                        {t.wbEnrollFulltext}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void openCopyModal(Array.from(bulkIds))}
@@ -1757,6 +1798,32 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                   })}
                 </tbody>
               </table>
+            )}
+            {totalArticlesCount > pageSize && (
+              <div className="flex items-center justify-between border-t border-[var(--crivo-border)] bg-[var(--crivo-bg-tertiary)] px-3 py-1.5 text-[11px]">
+                <span className="text-[var(--crivo-text-secondary)] tabular-nums">
+                  {t.wbShowingRange} {pageIndex * pageSize + 1}–
+                  {Math.min((pageIndex + 1) * pageSize, totalArticlesCount)} / {totalArticlesCount}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={pageIndex === 0}
+                    onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
+                    className="rounded border border-[var(--crivo-border)] px-2 py-0.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    {t.wbPrevPage}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={(pageIndex + 1) * pageSize >= totalArticlesCount}
+                    onClick={() => setPageIndex((p) => p + 1)}
+                    className="rounded border border-[var(--crivo-border)] px-2 py-0.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    {t.wbNextPage}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 

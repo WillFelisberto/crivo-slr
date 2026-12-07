@@ -31,7 +31,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 12 (Issue #13) — Área do Usuário, Troca de Senha/Perfil, Convites & Templates HTML de E-mail**
   - Modal **Minha Conta** (edição de `display_name`/`username` com e-mail imutável, troca de senha via `bcrypt` e status/reenvio de confirmação), serviço `mailer.py` (SMTP opcional + fallback local `data/outbox/` com templates HTML responsivos bilíngues `PT-BR`/`EN`), verificação de e-mail (`verify_token`) e convites por e-mail para colegas sem conta (`invite_token` com auto-ingresso no cadastro).
 
-- [ ] **Subtask 13 (Issue #15) — Baseline de qualidade, contratos de domínio e sincronização do roadmap** (P0)
+- [x] **Subtask 13 (Issue #15) — Baseline de qualidade, contratos de domínio e sincronização do roadmap** (P0)
   - Fixtures reutilizáveis (revisões de 2/3/4 revisores, votos Include/Exclude/Maybe, artigos com PDF, duplicatas com decisões, caixas PRISMA), testes de migração idempotente, separação de testes (unitários / REST / MCP / contrato de payload), atualização de ROADMAP/AGENTS/SKILL para o fluxo 13–39.
 
 - [x] **Subtask 14 (Issue #16) — Motor de decisão: Consensus, Majority, quórum e semântica de Maybe** (P0)
@@ -67,8 +67,8 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 24 (Issue #26) — Risk of Bias independente, com instrumentos metodologicamente fiáveis** (P1)
   - Instrumentos RoB 2 com perguntas sinalizadoras e algoritmo oficial, separação de extração/qualidade, MMAT.
 
-- [ ] **Subtask 25 (Issue #27) — Central de exportações científicas e Screening Report** (P1)
-  - Relatório de triagem completo com votos/labels/notas por revisor, exportações por tipo bibliográfico correto, audit package.
+- [ ] **Subtask 25 (Issue #27) — Central de exportações científicas, Screening Report e fidelidade bibliográfica** (P1)
+  - Relatório de triagem completo com votos/labels/notas por revisor, exportações por tipo bibliográfico correto (RIS/BibTeX/ENW com mapeamento round-trip — consolida Subtask 30/#32), proteção contra formula injection e audit package ZIP.
 
 - [ ] **Subtask 26 (Issue #28) — PRISMA-S completo e reprodutibilidade da estratégia de busca** (P1)
   - Checklist de 16 itens PRISMA-S, data de busca real da execução, estratégia reproduzível.
@@ -76,14 +76,13 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 27 (Issue #29) — Overview e métricas de progresso por revisão, revisor e etapa** (P1)
   - Dashboard de overview com métricas de progresso por revisão, revisor e etapa.
 
-- [ ] **Subtask 28 (Issue #30) — Papel Review Admin e matriz de permissões completa** (P1)
+- [ ] **Subtask 28 (Issue #30) — Papel Review Admin e matriz de permissões completa** (P2)
   - Papel Review Admin, matriz completa de permissões RBAC.
 
 - [ ] **Subtask 29 (Issue #31) — ResearchPilot integrado ao produto: Analyzer, Reviewer, Review Articles e Auto Extraction** (P2)
   - Integração web do conjunto ResearchPilot (Analyzer, Reviewer, Review Articles, Auto Extraction).
 
-- [ ] **Subtask 30 (Issue #32) — Fidelidade de importação/exportação e mapeamento de metadados bibliográficos** (P1)
-  - Mapeamento correto de metadados bibliográficos em importação/exportação (RIS, BibTeX, etc.).
+- [x] **Subtask 30 (Issue #32) — Fidelidade de importação/exportação e mapeamento de metadados bibliográficos** *(Consolidada na Subtask 25 / Issue #27)*
 
 - [ ] **Subtask 31 (Issue #33) — Atalhos configuráveis, produtividade e navegação acessível no Workbench** (P2)
   - Atalhos de teclado configuráveis, navegação acessível, melhorias de produtividade.
@@ -94,14 +93,12 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [ ] **Subtask 33 (Issue #35) — Segurança de conta, recuperação de senha e hardening de produção** (P1)
   - Fluxo de reset de senha (`password_reset`), rate limit, fail-closed em produção, configurações de segurança.
 
-- [ ] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P1)
+- [ ] **Subtask 34 (Issue #36) — Jobs assíncronos, progresso, retries e processamento resiliente** (P2)
   - Jobs assíncronos com progresso, retries, processamento resiliente para PDFs, OCR, importação.
 
-- [ ] **Subtask 35 (Issue #37) — Experiência móvel e modo offline (PWA primeiro)** (P2)
-  - PWA offline com fila de decisões e sincronização idempotente.
+- ~~**Subtask 35 (Issue #37) — Experiência móvel e modo offline (PWA primeiro)**~~ *(Adiada / fora do escopo atual — SQLite local já opera offline)*
 
-- [ ] **Subtask 36 (Issue #38) — Escala de hospedagem e opção PostgreSQL condicionada por métricas** (P2)
-  - Suporte condicionado a PostgreSQL baseado em métricas de carga, escala de hospedagem.
+- ~~**Subtask 36 (Issue #38) — Escala de hospedagem e opção PostgreSQL condicionada por métricas**~~ *(Adiada / fora do escopo atual — YAGNI)*
 
 - [ ] **Subtask 37 (Issue #39) — Acessibilidade, responsividade, internacionalização e acabamento de produto** (P1)
   - Acessibilidade (WCAG), responsividade mobile, i18n PT-BR/EN completo, acabamento de produto.

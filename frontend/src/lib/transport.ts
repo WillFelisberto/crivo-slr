@@ -12,11 +12,13 @@ import type {
   ArticlePdfInfo,
   ArticleRecord,
   ArticleScreeningView,
+  ArticleStageMembership,
   AttachmentType,
   AuditLogEntry,
   AuthTokenResponse,
   BatchDeletionImpact,
   BatchLifecycleResult,
+  BatchStageMembershipResult,
   BulkLibraryAttachReport,
   BulkPdfConfirmAssignment,
   BulkPdfPreviewReport,
@@ -24,6 +26,7 @@ import type {
   CalibrationSampleReport,
   ComputeRatingsReport,
   ConflictItem,
+  ConflictResolutionMethod,
   ConfirmPdfReferenceResult,
   CopyArticlesRequest,
   CopyArticlesResult,
@@ -46,6 +49,7 @@ import type {
   LibraryUploadResult,
   OcrRunResult,
   OpenAccessFetchReport,
+  PaginatedWorkbench,
   PdfReferenceArticleDraft,
   PdfReferenceSuggestion,
   PrismaFlowReport,
@@ -458,6 +462,26 @@ class TransportClient {
     return this.http(`/api/reviews/${reviewId}/quorum`, {
       method: 'POST',
       body: JSON.stringify({ required_reviewers: requiredReviewers }),
+    });
+  }
+
+  public async updateReviewMetadata(
+    reviewId: string,
+    payload: {
+      title?: string;
+      description?: string;
+      conflict_resolution_method?: ConflictResolutionMethod;
+    }
+  ): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_update_review_metadata', {
+        review_id: reviewId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
     });
   }
 
@@ -925,6 +949,81 @@ class TransportClient {
       method: 'POST',
       body: JSON.stringify(filters),
     });
+  }
+
+  public async queryWorkbenchPaginated(
+    reviewId: string,
+    filters: WorkbenchFilterParams
+  ): Promise<PaginatedWorkbench> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_query_workbench_paginated', {
+        review_id: reviewId,
+        filters,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/workbench/paginated`, {
+      method: 'POST',
+      body: JSON.stringify(filters),
+    });
+  }
+
+  public async listStageMemberships(
+    reviewId: string,
+    stage: ScreeningStage = 'fulltext'
+  ): Promise<ArticleStageMembership[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_stage_memberships', {
+        review_id: reviewId,
+        stage,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/stages/${stage}/members`);
+  }
+
+  public async enrollArticlesInStage(
+    reviewId: string,
+    articleIds: string[],
+    stage: ScreeningStage = 'fulltext',
+    sourceStage = 'tiab',
+    sourceRule = 'manual_promotion'
+  ): Promise<BatchStageMembershipResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_enroll_stage', {
+        review_id: reviewId,
+        article_ids: articleIds,
+        stage,
+        source_stage: sourceStage,
+        source_rule: sourceRule,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/stages/${stage}/enroll`, {
+      method: 'POST',
+      body: JSON.stringify({
+        article_ids: articleIds,
+        source_stage: sourceStage,
+        source_rule: sourceRule,
+      }),
+    });
+  }
+
+  public async removeArticleFromStage(
+    reviewId: string,
+    articleId: string,
+    stage: ScreeningStage = 'fulltext',
+    reason = 'manual_removal'
+  ): Promise<ArticleStageMembership> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_remove_stage_member', {
+        review_id: reviewId,
+        article_id: articleId,
+        stage,
+        reason,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/stages/${stage}/members/${articleId}?reason=${encodeURIComponent(reason)}`,
+      { method: 'DELETE' }
+    );
   }
 
   public async getArticleView(
