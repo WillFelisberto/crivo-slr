@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS reviews (
     required_reviewers INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1),
     conflict_resolution_method TEXT NOT NULL DEFAULT 'consensus'
         CHECK (conflict_resolution_method IN ('consensus', 'majority')),
+    archived_at TEXT,
+    archived_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    deleted_at TEXT,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    retention_days INTEGER NOT NULL DEFAULT 30 CHECK (retention_days >= 1),
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -67,6 +72,9 @@ CREATE TABLE IF NOT EXISTS search_batches (
     filename TEXT NOT NULL DEFAULT '',
     file_format TEXT NOT NULL DEFAULT '',
     records_imported INTEGER NOT NULL DEFAULT 0 CHECK (records_imported >= 0),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted')),
+    deleted_at TEXT,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_by TEXT NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL
 );
@@ -109,6 +117,11 @@ CREATE TABLE IF NOT EXISTS articles (
     pdf_status TEXT NOT NULL DEFAULT 'none'
         CHECK (pdf_status IN ('none', 'uploaded', 'not_retrieved')),
     is_pilot INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1)),
+    record_status TEXT NOT NULL DEFAULT 'active' CHECK (record_status IN ('active', 'deleted')),
+    deleted_at TEXT,
+    deleted_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    copied_from_review_id TEXT,
+    copied_from_article_id TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -304,11 +317,27 @@ CREATE TABLE IF NOT EXISTS duplicate_resolution_history (
     action TEXT NOT NULL DEFAULT 'merge'
 );
 
+CREATE TABLE IF NOT EXISTS article_source_records (
+    id TEXT PRIMARY KEY,
+    review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    batch_id TEXT NOT NULL REFERENCES search_batches(id) ON DELETE CASCADE,
+    original_article_id TEXT,
+    source_status TEXT NOT NULL DEFAULT 'active' CHECK (source_status IN ('active', 'deleted')),
+    raw_payload TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    UNIQUE (article_id, batch_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_dup_history_review ON duplicate_resolution_history(review_id);
 CREATE INDEX IF NOT EXISTS idx_dup_history_discarded ON duplicate_resolution_history(discarded_id);
 CREATE INDEX IF NOT EXISTS idx_annotations_review_article_user ON article_user_annotations(review_id, article_id, user_id, stage);
 CREATE INDEX IF NOT EXISTS idx_decision_history_review_article ON screening_decision_history(review_id, article_id, stage, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_decision_history_user ON screening_decision_history(review_id, user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_article_source_records_article ON article_source_records(review_id, article_id);
+CREATE INDEX IF NOT EXISTS idx_article_source_records_batch ON article_source_records(review_id, batch_id);
+CREATE INDEX IF NOT EXISTS idx_articles_review_record_status ON articles(review_id, record_status);
+CREATE INDEX IF NOT EXISTS idx_reviews_lifecycle ON reviews(archived_at, deleted_at);
 """
 
 EXPECTED_TABLES: frozenset[str] = frozenset(
@@ -328,6 +357,7 @@ EXPECTED_TABLES: frozenset[str] = frozenset(
         "article_stage_memberships",
         "article_study_links",
         "duplicate_resolution_history",
+        "article_source_records",
     }
 )
 
@@ -389,8 +419,38 @@ class Database:
             conn.close()
 
     def init_schema(self) -> None:
-        """Create all 10 tables and indexes idempotently with WAL mode active."""
+        """Create all tables and indexes idempotently with WAL mode active."""
         with self.connect() as conn:
+            # Ensure lifecycle columns exist on legacy tables BEFORE SCHEMA_SQL runs indexes referencing them
+            pre_migrations = [
+                ("reviews", "archived_at", "TEXT"),
+                ("reviews", "archived_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("reviews", "deleted_at", "TEXT"),
+                ("reviews", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("reviews", "retention_days", "INTEGER NOT NULL DEFAULT 30 CHECK (retention_days >= 1)"),
+                ("search_batches", "status", "TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted'))"),
+                ("search_batches", "deleted_at", "TEXT"),
+                ("search_batches", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("articles", "record_status", "TEXT NOT NULL DEFAULT 'active' CHECK (record_status IN ('active', 'deleted'))"),
+                ("articles", "deleted_at", "TEXT"),
+                ("articles", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("articles", "copied_from_review_id", "TEXT"),
+                ("articles", "copied_from_article_id", "TEXT"),
+            ]
+            existing_tables = {
+                str(r["name"])
+                for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            for table_name, col_name, col_def in pre_migrations:
+                if table_name not in existing_tables:
+                    continue
+                cols = {
+                    str(r["name"])
+                    for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+                }
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
             conn.executescript(SCHEMA_SQL)
             # Re-assert foreign_keys after executescript (SQLite resets transaction state in scripts)
             conn.execute("PRAGMA foreign_keys = ON;")
@@ -399,10 +459,23 @@ class Database:
                 ("users", "email_verified", "INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1))"),
                 ("reviews", "required_reviewers", "INTEGER NOT NULL DEFAULT 2 CHECK (required_reviewers >= 1)"),
                 ("reviews", "conflict_resolution_method", "TEXT NOT NULL DEFAULT 'consensus' CHECK (conflict_resolution_method IN ('consensus', 'majority'))"),
+                ("reviews", "archived_at", "TEXT"),
+                ("reviews", "archived_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("reviews", "deleted_at", "TEXT"),
+                ("reviews", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("reviews", "retention_days", "INTEGER NOT NULL DEFAULT 30 CHECK (retention_days >= 1)"),
                 ("search_batches", "source_type", "TEXT NOT NULL DEFAULT 'database'"),
+                ("search_batches", "status", "TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted'))"),
+                ("search_batches", "deleted_at", "TEXT"),
+                ("search_batches", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
                 ("articles", "is_pilot", "INTEGER NOT NULL DEFAULT 0 CHECK (is_pilot IN (0, 1))"),
                 ("articles", "fulltext_status", "TEXT NOT NULL DEFAULT 'not_sought' CHECK (fulltext_status IN ('not_sought', 'sought', 'retrieved', 'not_retrieved', 'assessed', 'excluded', 'included'))"),
                 ("articles", "duplicate_group_id", "TEXT"),
+                ("articles", "record_status", "TEXT NOT NULL DEFAULT 'active' CHECK (record_status IN ('active', 'deleted'))"),
+                ("articles", "deleted_at", "TEXT"),
+                ("articles", "deleted_by", "TEXT REFERENCES users(id) ON DELETE SET NULL"),
+                ("articles", "copied_from_review_id", "TEXT"),
+                ("articles", "copied_from_article_id", "TEXT"),
                 ("screening_decisions", "version", "INTEGER NOT NULL DEFAULT 1 CHECK (version >= 1)"),
             ]
             for table_name, col_name, col_def in migrations:
@@ -461,6 +534,39 @@ class Database:
                         r["updated_at"],
                     ),
                 )
+
+            # Idempotent backfill for article_source_records (own batch + merged duplicates' batches)
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO article_source_records (
+                    id, review_id, article_id, batch_id, original_article_id,
+                    source_status, raw_payload, created_at
+                )
+                SELECT lower(hex(randomblob(16))), a.review_id, a.id, a.batch_id, a.id,
+                       CASE WHEN COALESCE(sb.status, 'active') = 'deleted' THEN 'deleted' ELSE 'active' END,
+                       a.raw_payload, a.created_at
+                FROM articles a
+                JOIN search_batches sb ON sb.id = a.batch_id
+                WHERE a.batch_id IS NOT NULL
+                """
+            )
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO article_source_records (
+                    id, review_id, article_id, batch_id, original_article_id,
+                    source_status, raw_payload, created_at
+                )
+                SELECT lower(hex(randomblob(16))), a.review_id, a.duplicate_of_id, a.batch_id, a.id,
+                       CASE WHEN COALESCE(sb.status, 'active') = 'deleted' THEN 'deleted' ELSE 'active' END,
+                       a.raw_payload, a.created_at
+                FROM articles a
+                JOIN articles surv ON surv.id = a.duplicate_of_id
+                JOIN search_batches sb ON sb.id = a.batch_id
+                WHERE a.dedup_status = 'resolved_duplicate'
+                  AND a.duplicate_of_id IS NOT NULL
+                  AND a.batch_id IS NOT NULL
+                """
+            )
 
     def get_pragmas(self) -> dict[str, Any]:
         """Inspect active SQLite connection pragmas (used in health checks and tests)."""

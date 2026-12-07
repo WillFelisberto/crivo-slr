@@ -54,7 +54,9 @@ def compute_review_ratings(
             """
             SELECT id, title, abstract, keywords, consensus_tiab
             FROM articles
-            WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+            WHERE review_id = ?
+              AND dedup_status != 'resolved_duplicate'
+              AND COALESCE(record_status, 'active') = 'active'
             ORDER BY created_at ASC, id ASC
             """,
             (review_id,),

@@ -82,6 +82,8 @@ export interface ReviewProtocol {
   keywords_exclude: string[];
 }
 
+export type ReviewLifecycleFilter = 'active' | 'archived' | 'deleted' | 'all';
+
 export interface ReviewSummary {
   id: string;
   title: string;
@@ -92,6 +94,12 @@ export interface ReviewSummary {
   my_role: ReviewRole;
   member_count: number;
   total_articles: number;
+  lifecycle_status?: 'active' | 'archived' | 'deleted';
+  archived_at?: string | null;
+  archived_by?: string | null;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  retention_days?: number;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -107,6 +115,12 @@ export interface ReviewDetail {
   protocol: ReviewProtocol;
   members: ReviewMemberInfo[];
   total_articles: number;
+  lifecycle_status?: 'active' | 'archived' | 'deleted';
+  archived_at?: string | null;
+  archived_by?: string | null;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  retention_days?: number;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -121,8 +135,29 @@ export interface SearchBatchInfo {
   filename: string;
   file_format: string;
   records_imported: number;
+  status?: 'active' | 'deleted';
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  active_articles_count?: number;
   created_by: string;
   created_at: string;
+}
+
+export interface BatchDeletionImpact {
+  batch_id: string;
+  source_name: string;
+  total_linked_articles: number;
+  exclusive_articles_count: number;
+  shared_preserved_count: number;
+  exclusive_with_decisions_count: number;
+  exclusive_article_ids: string[];
+  shared_article_ids: string[];
+}
+
+export interface BatchLifecycleResult {
+  batch: SearchBatchInfo;
+  affected_articles_count: number;
+  shared_preserved_count: number;
 }
 
 export interface ArticleRecord {
@@ -156,7 +191,54 @@ export interface ArticleRecord {
   labels: string[];
   pdf_status: PdfStatus;
   is_pilot: boolean;
+  record_status?: 'active' | 'deleted';
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  copied_from_review_id?: string | null;
+  copied_from_article_id?: string | null;
   created_at: string;
+}
+
+export interface ArticleLifecycleResult {
+  review_id: string;
+  action: 'soft_delete' | 'restore' | 'purge';
+  affected_count: number;
+  article_ids: string[];
+}
+
+export interface CopyArticlesRequest {
+  target_review_id: string;
+  article_ids: string[];
+  fields?: string[] | null;
+  copy_pdfs?: boolean;
+  copy_labels?: boolean;
+  copy_decisions?: boolean;
+  skip_duplicates?: boolean;
+}
+
+export interface CopyArticlesResult {
+  source_review_id: string;
+  target_review_id: string;
+  target_batch_id: string;
+  copied_count: number;
+  skipped_duplicate_count: number;
+  pdfs_copied_count: number;
+  copied_article_ids: string[];
+  skipped_article_ids: string[];
+}
+
+export interface DuplicateResolutionHistoryItem {
+  id: string;
+  review_id: string;
+  survivor_id: string;
+  discarded_id: string;
+  involved_ids_json: string;
+  similarity: number | null;
+  match_reason: string;
+  user_id: string | null;
+  timestamp: string;
+  snapshot_json: string;
+  action: string;
 }
 
 export interface DeduplicationReport {
@@ -324,6 +406,7 @@ export interface ArticleScreeningView {
 export interface WorkbenchFilterParams {
   stage?: ArticleStage | null;
   screening_stage?: ScreeningStage;
+  record_status?: 'active' | 'deleted' | 'all';
   my_decision?: 'undecided' | 'include' | 'exclude' | 'maybe' | null;
   consensus_filter?: 'undecided' | 'include' | 'exclude' | 'maybe' | 'conflict' | null;
   reviewer_id?: string | null;
@@ -398,6 +481,7 @@ export interface WorkbenchFacets {
   languages: Record<string, number>;
   publication_types: Record<string, number>;
   pilot: Record<string, number>;
+  deleted_articles_count?: number;
 }
 
 export interface ComputeRatingsReport {
@@ -573,6 +657,7 @@ export interface PrismaFlowReport {
   reports_excluded_fulltext_total: number;
   reports_excluded_fulltext_by_reason: Record<string, number>;
   studies_included: number;
+  records_removed_administratively?: number;
   markdown: string;
 }
 

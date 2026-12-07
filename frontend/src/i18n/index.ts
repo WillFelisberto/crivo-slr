@@ -249,6 +249,48 @@ export interface Dictionary {
   wbHistoryTitle: string;
   wbHistoryEmpty: string;
   wbExportHistoryCsv: string;
+  // Subtask 20: Lifecycle, Trash, Batch Impact & Cross-Review Copy
+  dashFilterActive: string;
+  dashFilterArchived: string;
+  dashFilterDeleted: string;
+  dashArchive: string;
+  dashUnarchive: string;
+  dashMoveToTrash: string;
+  dashRestoreReview: string;
+  dashPermanentDelete: string;
+  dashPermanentDeletePrompt: string;
+  dashPermanentDeleteMismatch: string;
+  dashPermanentDeleteHint: string;
+  dashBackupBeforeDelete: string;
+  impShowDeletedBatches: string;
+  impBatchDeleteBtn: string;
+  impBatchRestoreBtn: string;
+  impBatchImpactTitle: string;
+  impBatchImpactExclusive: string;
+  impBatchImpactShared: string;
+  impBatchImpactDecisions: string;
+  impBatchDeletedBadge: string;
+  impDupHistoryTitle: string;
+  impDupHistoryEmpty: string;
+  impDupRestoreBtn: string;
+  wbTrashView: string;
+  wbActiveView: string;
+  wbMoveToTrash: string;
+  wbRestoreArticles: string;
+  wbPurgeArticles: string;
+  wbExportTrashCsv: string;
+  wbCopyToReview: string;
+  copyModalTitle: string;
+  copyTargetReview: string;
+  copyNoOtherReview: string;
+  copyFieldsLabel: string;
+  copyPdfsOption: string;
+  copyLabelsOption: string;
+  copySkipDupOption: string;
+  copyDecisionsOption: string;
+  copyDecisionsBlindNotice: string;
+  copySubmitBtn: string;
+  copyResultNotice: string;
 }
 
 export const DICTIONARIES: Record<Locale, Dictionary> = {
@@ -487,6 +529,47 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbHistoryTitle: 'Histórico de Decisões & Anotações',
     wbHistoryEmpty: 'Nenhum evento registrado para este artigo.',
     wbExportHistoryCsv: 'Exportar Histórico (.CSV)',
+    dashFilterActive: 'Ativas',
+    dashFilterArchived: 'Arquivadas',
+    dashFilterDeleted: 'Lixeira',
+    dashArchive: 'Arquivar',
+    dashUnarchive: 'Desarquivar',
+    dashMoveToTrash: 'Mover para Lixeira',
+    dashRestoreReview: 'Restaurar',
+    dashPermanentDelete: 'Excluir Permanentemente',
+    dashPermanentDeletePrompt: 'Digite o título exato da revisão para confirmar a exclusão permanente:',
+    dashPermanentDeleteMismatch: 'O título digitado não confere.',
+    dashPermanentDeleteHint: 'Esta ação remove definitivamente revisão, artigos, PDFs e decisões. Baixe um backup antes de prosseguir.',
+    dashBackupBeforeDelete: 'Baixar Backup (.ZIP) antes',
+    impShowDeletedBatches: 'Mostrar lotes excluídos',
+    impBatchDeleteBtn: 'Excluir Lote',
+    impBatchRestoreBtn: 'Restaurar Lote',
+    impBatchImpactTitle: 'Prévia de Impacto da Exclusão do Lote',
+    impBatchImpactExclusive: 'Exclusivos deste lote (serão movidos para Lixeira)',
+    impBatchImpactShared: 'Compartilhados com outros lotes (serão preservados)',
+    impBatchImpactDecisions: 'Exclusivos que já possuem decisões de triagem',
+    impBatchDeletedBadge: 'Excluído',
+    impDupHistoryTitle: 'Histórico & Recuperação de Duplicatas Resolvidas',
+    impDupHistoryEmpty: 'Nenhuma mesclagem/restauração registrada.',
+    impDupRestoreBtn: 'Restaurar como independente',
+    wbTrashView: 'Lixeira',
+    wbActiveView: 'Corpus Ativo',
+    wbMoveToTrash: 'Mover para Lixeira',
+    wbRestoreArticles: 'Restaurar',
+    wbPurgeArticles: 'Purgar definitivamente',
+    wbExportTrashCsv: 'Exportar Lixeira (.CSV)',
+    wbCopyToReview: 'Copiar para Revisão...',
+    copyModalTitle: 'Copiar Referências para Outra Revisão',
+    copyTargetReview: 'Revisão de destino',
+    copyNoOtherReview: 'Nenhuma outra revisão ativa disponível.',
+    copyFieldsLabel: 'Campos de metadados a copiar',
+    copyPdfsOption: 'Copiar PDFs anexados também',
+    copyLabelsOption: 'Copiar labels visíveis',
+    copySkipDupOption: 'Prevenir duplicatas no destino (DOI/PMID/arXiv/título)',
+    copyDecisionsOption: 'Copiar votos/decisões de triagem (desmarcado por padrão)',
+    copyDecisionsBlindNotice: 'Indisponível enquanto o Modo Cego estiver ativo na revisão de origem.',
+    copySubmitBtn: 'Copiar Referências',
+    copyResultNotice: 'Cópia concluída',
   },
   en: {
     appName: 'Crivo',
@@ -723,5 +806,46 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     wbHistoryTitle: 'Decision & Annotation History',
     wbHistoryEmpty: 'No history events recorded for this article yet.',
     wbExportHistoryCsv: 'Export History (.CSV)',
+    dashFilterActive: 'Active',
+    dashFilterArchived: 'Archived',
+    dashFilterDeleted: 'Deleted',
+    dashArchive: 'Archive',
+    dashUnarchive: 'Unarchive',
+    dashMoveToTrash: 'Move to Trash',
+    dashRestoreReview: 'Restore',
+    dashPermanentDelete: 'Delete Permanently',
+    dashPermanentDeletePrompt: 'Type the exact review title to confirm permanent deletion:',
+    dashPermanentDeleteMismatch: 'Title does not match.',
+    dashPermanentDeleteHint: 'This permanently erases the review, articles, PDFs, and decisions. Download a backup first.',
+    dashBackupBeforeDelete: 'Download Backup (.ZIP) first',
+    impShowDeletedBatches: 'Show deleted batches',
+    impBatchDeleteBtn: 'Delete Batch',
+    impBatchRestoreBtn: 'Restore Batch',
+    impBatchImpactTitle: 'Batch Deletion Impact Preview',
+    impBatchImpactExclusive: 'Exclusive to this batch (moved to Trash)',
+    impBatchImpactShared: 'Shared with other active batches (preserved)',
+    impBatchImpactDecisions: 'Exclusive references already with screening decisions',
+    impBatchDeletedBadge: 'Deleted',
+    impDupHistoryTitle: 'Resolved Duplicates History & Recovery',
+    impDupHistoryEmpty: 'No duplicate merge or restore events recorded yet.',
+    impDupRestoreBtn: 'Restore independent',
+    wbTrashView: 'Trash',
+    wbActiveView: 'Active Corpus',
+    wbMoveToTrash: 'Move to Trash',
+    wbRestoreArticles: 'Restore',
+    wbPurgeArticles: 'Purge Permanently',
+    wbExportTrashCsv: 'Export Trash (.CSV)',
+    wbCopyToReview: 'Copy to Review...',
+    copyModalTitle: 'Copy References to Another Review',
+    copyTargetReview: 'Target review',
+    copyNoOtherReview: 'No other active review available.',
+    copyFieldsLabel: 'Metadata fields to copy',
+    copyPdfsOption: 'Copy attached PDFs as well',
+    copyLabelsOption: 'Copy visible labels',
+    copySkipDupOption: 'Prevent duplicates in target (DOI/PMID/arXiv/title)',
+    copyDecisionsOption: 'Copy screening votes/decisions (unchecked by default)',
+    copyDecisionsBlindNotice: 'Unavailable while Blind Mode is active in the source review.',
+    copySubmitBtn: 'Copy References',
+    copyResultNotice: 'Copy complete',
   },
 };

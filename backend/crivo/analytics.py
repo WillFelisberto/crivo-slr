@@ -232,6 +232,7 @@ def find_stage_conflicts(
             f"""
             SELECT * FROM articles
             WHERE id IN ({placeholders})
+              AND COALESCE(record_status, 'active') = 'active'
             ORDER BY ai_rating DESC NULLS LAST, created_at ASC
             """,
             conflict_article_ids,
@@ -375,12 +376,31 @@ def compute_workbench_facets(
     """
     with db.connect() as conn:
         all_art_rows = conn.execute(
-            "SELECT * FROM articles WHERE review_id = ?",
+            "SELECT * FROM articles WHERE review_id = ? AND COALESCE(record_status, 'active') = 'active'",
             (review_id,),
         ).fetchall()
 
+        deleted_articles_count = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM articles WHERE review_id = ? AND record_status = 'deleted'",
+                (review_id,),
+            ).fetchone()[0]
+        )
+
         batch_rows = conn.execute(
-            "SELECT id, source_name FROM search_batches WHERE review_id = ? ORDER BY created_at ASC",
+            "SELECT id, source_name FROM search_batches WHERE review_id = ? AND COALESCE(status, 'active') = 'active' ORDER BY created_at ASC",
+            (review_id,),
+        ).fetchall()
+
+        src_link_rows = conn.execute(
+            """
+            SELECT asr.article_id, asr.batch_id
+            FROM article_source_records asr
+            JOIN search_batches sb ON sb.id = asr.batch_id
+            WHERE asr.review_id = ?
+              AND COALESCE(asr.source_status, 'active') = 'active'
+              AND COALESCE(sb.status, 'active') = 'active'
+            """,
             (review_id,),
         ).fetchall()
 
@@ -449,6 +469,9 @@ def compute_workbench_facets(
     votes_by_user: dict[str, dict[str, str]] = {}
     votes_by_article: dict[str, list[sqlite3.Row]] = {}
     ann_labels_by_article: dict[str, set[str]] = {}
+    src_batches_by_article: dict[str, set[str]] = {}
+    for sl in src_link_rows:
+        src_batches_by_article.setdefault(str(sl["article_id"]), set()).add(str(sl["batch_id"]))
 
     for ar in ann_rows:
         aid = str(ar["article_id"])
@@ -585,7 +608,11 @@ def compute_workbench_facets(
             pilot_counter["pilot"] += 1
         else:
             pilot_counter["non_pilot"] += 1
-        if row["batch_id"]:
+        linked_batches = src_batches_by_article.get(aid)
+        if linked_batches:
+            for bid in linked_batches:
+                batch_counter[bid] += 1
+        elif row["batch_id"]:
             batch_counter[str(row["batch_id"])] += 1
         if row["year"] is not None:
             year_counter[str(row["year"])] += 1
@@ -661,6 +688,7 @@ def compute_workbench_facets(
         languages=dict(language_counter.most_common(20)),
         publication_types=dict(pubtype_counter.most_common(20)),
         pilot=pilot_counter,
+        deleted_articles_count=deleted_articles_count,
     )
 
 
@@ -690,17 +718,21 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
                 COUNT(*) AS batches_count,
                 COALESCE(SUM(records_imported), 0) AS records_identified
             FROM search_batches
-            WHERE review_id = ?
+            WHERE review_id = ? AND COALESCE(status, 'active') = 'active'
             GROUP BY source_name, source_type
             ORDER BY records_identified DESC, source_name ASC
             """,
             (review_id,),
         ).fetchall()
 
-        art_rows = conn.execute(
+        all_art_rows = conn.execute(
             "SELECT * FROM articles WHERE review_id = ?",
             (review_id,),
         ).fetchall()
+        art_rows = [r for r in all_art_rows if _row_record_status(r) == "active"]
+        records_removed_administratively = sum(
+            1 for r in all_art_rows if _row_record_status(r) != "active"
+        )
 
         # Full Text membership ativa (sought)
         sought_rows = conn.execute(
@@ -710,6 +742,7 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
             WHERE a.review_id = ?
               AND asm.stage = 'fulltext' AND asm.status = 'active'
               AND a.dedup_status != 'resolved_duplicate'
+              AND COALESCE(a.record_status, 'active') = 'active'
             """,
             (review_id,),
         ).fetchall()
@@ -721,7 +754,7 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
             for r in conn.execute(
                 """
                 SELECT article_id FROM article_pdfs WHERE article_id IN (
-                    SELECT id FROM articles WHERE review_id = ?
+                    SELECT id FROM articles WHERE review_id = ? AND COALESCE(record_status, 'active') = 'active'
                 )
                 """,
                 (review_id,),
@@ -734,7 +767,7 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
             SELECT article_id, user_id, decision, exclusion_reason
             FROM screening_decisions
             WHERE review_id = ? AND stage = 'fulltext'
-              AND article_id IN (SELECT id FROM articles WHERE review_id = ?)
+              AND article_id IN (SELECT id FROM articles WHERE review_id = ? AND COALESCE(record_status, 'active') = 'active')
             """,
             (review_id, review_id),
         ).fetchall()
@@ -894,6 +927,11 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         f"- **Reports included: {reports_included}**\n"
         f"- **Studies included in review: {studies_included}**\n"
     )
+    if records_removed_administratively > 0:
+        markdown += (
+            f"\n*(Administrative exclusions / Trash outside active PRISMA flow: "
+            f"**{records_removed_administratively}**)*\n"
+        )
 
     return PrismaFlowReport(
         review_id=review_id,
@@ -914,9 +952,19 @@ def build_prisma_2020_report(db: Database, review_id: str) -> PrismaFlowReport:
         studies_included=studies_included,
         reports_included=reports_included,
         reports_retrieved=reports_retrieved,
+        records_removed_administratively=records_removed_administratively,
         reconciliation_errors=reconciliation_errors,
         markdown=markdown,
     )
+
+
+def _row_record_status(row: sqlite3.Row) -> str:
+    """Safely read record_status from a sqlite3.Row."""
+    try:
+        val = row["record_status"]
+        return str(val) if val else "active"
+    except (KeyError, IndexError):
+        return "active"
 
 
 def _row_fulltext_status(row: sqlite3.Row) -> str:
@@ -1005,7 +1053,7 @@ def build_prisma_s_appendix(db: Database, review_id: str) -> PrismaSAppendix:
         ).fetchone()
         review_title = str(rev_row["title"]) if rev_row else review_id
         batch_rows = conn.execute(
-            "SELECT * FROM search_batches WHERE review_id = ? ORDER BY created_at ASC, rowid ASC",
+            "SELECT * FROM search_batches WHERE review_id = ? AND COALESCE(status, 'active') = 'active' ORDER BY created_at ASC, rowid ASC",
             (review_id,),
         ).fetchall()
 

@@ -6,6 +6,7 @@ import csv
 import io
 from pathlib import Path
 import random
+import shutil
 import sqlite3
 from typing import Any, Literal
 
@@ -38,6 +39,7 @@ from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
 from crivo.dedup import (
     execute_deduplication,
     fetch_duplicate_pairs,
+    merge_article_provenance_into_survivor,
     merge_missing_metadata_into_survivor,
     _record_duplicate_history,
     normalize_arxiv_id,
@@ -54,17 +56,23 @@ from crivo.models import (
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
+    ArticleLifecycleRequest,
+    ArticleLifecycleResult,
     ArticlePdfInfo,
     ArticleRecord,
     ArticleScreeningView,
     ArticleStage,
     AuditLogEntry,
+    BatchDeletionImpact,
+    BatchLifecycleResult,
     BatchSourceType,
     BulkPdfUploadReport,
     CalibrationSampleReport,
     ComputeRatingsReport,
     ConflictItem,
     ConsensusValue,
+    CopyArticlesRequest,
+    CopyArticlesResult,
     CriterionItem,
     DecisionValue,
     DeduplicationReport,
@@ -390,12 +398,34 @@ class CrivoService:
 
         return self.get_review(review_id, creator.id)
 
-    def list_reviews(self, caller_user_id: str) -> list[ReviewSummary]:
-        """Return all reviews accessible to `caller_user_id`, ordered by most recently updated."""
+    @staticmethod
+    def _review_lifecycle_status(row: sqlite3.Row) -> Literal["active", "archived", "deleted"]:
+        keys = row.keys()
+        if "deleted_at" in keys and row["deleted_at"]:
+            return "deleted"
+        if "archived_at" in keys and row["archived_at"]:
+            return "archived"
+        return "active"
+
+    def list_reviews(
+        self,
+        caller_user_id: str,
+        *,
+        status_filter: Literal["active", "archived", "deleted", "all"] = "active",
+    ) -> list[ReviewSummary]:
+        """Return reviews accessible to `caller_user_id`, filtered by lifecycle status."""
         self.auth.get_user_by_id(caller_user_id)
+        lifecycle_clause = ""
+        if status_filter == "active":
+            lifecycle_clause = "AND r.archived_at IS NULL AND r.deleted_at IS NULL"
+        elif status_filter == "archived":
+            lifecycle_clause = "AND r.archived_at IS NOT NULL AND r.deleted_at IS NULL"
+        elif status_filter == "deleted":
+            lifecycle_clause = "AND r.deleted_at IS NOT NULL"
+
         with self.db.connect() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     r.id,
                     r.title,
@@ -404,6 +434,11 @@ class CrivoService:
                     r.blind_mode,
                     r.required_reviewers,
                     r.conflict_resolution_method,
+                    r.archived_at,
+                    r.archived_by,
+                    r.deleted_at,
+                    r.deleted_by,
+                    r.retention_days,
                     r.created_by,
                     r.created_at,
                     r.updated_at,
@@ -411,11 +446,14 @@ class CrivoService:
                     (SELECT COUNT(*) FROM review_members m WHERE m.review_id = r.id) AS member_count,
                     (
                         SELECT COUNT(*) FROM articles a
-                        WHERE a.review_id = r.id AND a.dedup_status != 'resolved_duplicate'
+                        WHERE a.review_id = r.id
+                          AND a.dedup_status != 'resolved_duplicate'
+                          AND COALESCE(a.record_status, 'active') = 'active'
                     ) AS total_articles
                 FROM reviews r
                 JOIN review_members rm
                     ON rm.review_id = r.id AND rm.user_id = ?
+                WHERE 1=1 {lifecycle_clause}
                 ORDER BY r.updated_at DESC, r.created_at DESC
                 """,
                 (caller_user_id,),
@@ -433,6 +471,12 @@ class CrivoService:
                 my_role=ReviewRole(row["my_role"]),
                 member_count=int(row["member_count"]),
                 total_articles=int(row["total_articles"]),
+                lifecycle_status=self._review_lifecycle_status(row),
+                archived_at=row["archived_at"],
+                archived_by=row["archived_by"],
+                deleted_at=row["deleted_at"],
+                deleted_by=row["deleted_by"],
+                retention_days=int(row["retention_days"] or 30),
                 created_by=row["created_by"],
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
@@ -453,7 +497,9 @@ class CrivoService:
                     r.*,
                     (
                         SELECT COUNT(*) FROM articles a
-                        WHERE a.review_id = r.id AND a.dedup_status != 'resolved_duplicate'
+                        WHERE a.review_id = r.id
+                          AND a.dedup_status != 'resolved_duplicate'
+                          AND COALESCE(a.record_status, 'active') = 'active'
                     ) AS total_articles
                 FROM reviews r
                 WHERE r.id = ?
@@ -463,6 +509,7 @@ class CrivoService:
             assert row is not None
 
         protocol = _row_to_protocol(row)
+        keys = row.keys()
         return ReviewDetail(
             id=row["id"],
             title=row["title"],
@@ -474,6 +521,12 @@ class CrivoService:
             protocol=protocol,
             members=members,
             total_articles=int(row["total_articles"]),
+            lifecycle_status=self._review_lifecycle_status(row),
+            archived_at=row["archived_at"] if "archived_at" in keys else None,
+            archived_by=row["archived_by"] if "archived_by" in keys else None,
+            deleted_at=row["deleted_at"] if "deleted_at" in keys else None,
+            deleted_by=row["deleted_by"] if "deleted_by" in keys else None,
+            retention_days=int(row["retention_days"]) if "retention_days" in keys and row["retention_days"] else 30,
             created_by=row["created_by"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -558,7 +611,135 @@ class CrivoService:
             )
         return self.get_review(review_id, caller_user_id)
 
-    def delete_review(self, review_id: str, caller_user_id: str) -> None:
+    def archive_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
+        """Archive a review without deleting data (Owner-only)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT deleted_at FROM reviews WHERE id = ?", (review_id,)
+            ).fetchone()
+            assert row is not None
+            if row["deleted_at"] is not None:
+                raise ConflictError("Restore the deleted review before archiving it.")
+            conn.execute(
+                "UPDATE reviews SET archived_at = ?, archived_by = ?, updated_at = ? WHERE id = ?",
+                (now, caller_user_id, now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="review.archived",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def unarchive_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
+        """Restore an archived review back to active status (Owner-only)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE reviews SET archived_at = NULL, archived_by = NULL, updated_at = ? WHERE id = ?",
+                (now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="review.unarchived",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def soft_delete_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
+        """Move a review to recoverable Trash (`deleted_at`) without erasing data (Owner-only)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE reviews SET deleted_at = ?, deleted_by = ?, updated_at = ? WHERE id = ?",
+                (now, caller_user_id, now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="review.soft_deleted",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def restore_review(self, review_id: str, caller_user_id: str) -> ReviewDetail:
+        """Restore a soft-deleted or archived review back to active status (Owner-only)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                """
+                UPDATE reviews
+                SET deleted_at = NULL, deleted_by = NULL,
+                    archived_at = NULL, archived_by = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="review.restored",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def update_review_retention(
+        self, review_id: str, caller_user_id: str, retention_days: int
+    ) -> ReviewDetail:
+        """Configure Trash retention policy in days for a review (Owner-only)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        if retention_days < 1 or retention_days > 3650:
+            raise ValidationError("retention_days must be between 1 and 3650.")
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE reviews SET retention_days = ?, updated_at = ? WHERE id = ?",
+                (retention_days, now, review_id),
+            )
+            self.db.record_audit(
+                conn,
+                action="review.retention_updated",
+                target_type="review",
+                target_id=review_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={"retention_days": retention_days},
+            )
+        return self.get_review(review_id, caller_user_id)
+
+    def delete_review(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        confirm_title: str | None = None,
+    ) -> None:
         """Permanently delete a review and all child records (restricted strictly to `owner`)."""
         self.auth.require_permission(
             review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
@@ -568,7 +749,11 @@ class CrivoService:
                 "SELECT title FROM reviews WHERE id = ?", (review_id,)
             ).fetchone()
             assert row is not None
-            title = row["title"]
+            title = str(row["title"])
+            if confirm_title is not None and confirm_title.strip() != title.strip():
+                raise ValidationError(
+                    "Confirmation title does not match review title for permanent deletion."
+                )
             conn.execute("DELETE FROM reviews WHERE id = ?", (review_id,))
             # Record tombstone with review_id=None so CASCADE delete preserves audit trail
             self.db.record_audit(
@@ -978,6 +1163,23 @@ class CrivoService:
                         now,
                     ),
                 )
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO article_source_records (
+                        id, review_id, article_id, batch_id, original_article_id,
+                        source_status, raw_payload, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                    """,
+                    (
+                        new_id(),
+                        review_id,
+                        art_id,
+                        batch_id,
+                        art_id,
+                        json_dumps(item.raw_payload),
+                        now,
+                    ),
+                )
 
             conn.execute(
                 "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
@@ -1135,34 +1337,336 @@ class CrivoService:
         )
 
     def list_search_batches(
-        self, review_id: str, caller_user_id: str
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        include_deleted: bool = False,
     ) -> list[SearchBatchInfo]:
-        """List all Search Batches imported into a review."""
+        """List Search Batches imported into a review with provenance-backed active article counts."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
+        status_clause = "" if include_deleted else "AND COALESCE(sb.status, 'active') = 'active'"
         with self.db.connect() as conn:
             rows = conn.execute(
-                """
-                SELECT * FROM search_batches
-                WHERE review_id = ?
-                ORDER BY created_at DESC, rowid DESC
+                f"""
+                SELECT sb.*,
+                       (
+                           SELECT COUNT(DISTINCT a.id)
+                           FROM articles a
+                           LEFT JOIN article_source_records asr
+                             ON asr.article_id = a.id AND asr.review_id = a.review_id AND COALESCE(asr.source_status, 'active') = 'active'
+                           WHERE a.review_id = sb.review_id
+                             AND a.dedup_status != 'resolved_duplicate'
+                             AND COALESCE(a.record_status, 'active') = 'active'
+                             AND (a.batch_id = sb.id OR asr.batch_id = sb.id)
+                       ) AS active_articles_count
+                FROM search_batches sb
+                WHERE sb.review_id = ? {status_clause}
+                ORDER BY sb.created_at DESC, sb.rowid DESC
                 """,
                 (review_id,),
             ).fetchall()
-        return [
-            SearchBatchInfo(
-                id=row["id"],
-                review_id=row["review_id"],
-                source_name=row["source_name"],
-                source_type=BatchSourceType(row["source_type"]),
-                search_query=row["search_query"],
-                filename=row["filename"],
-                file_format=ReferenceFormat(row["file_format"]),
-                records_imported=int(row["records_imported"]),
-                created_by=row["created_by"],
-                created_at=row["created_at"],
+        results: list[SearchBatchInfo] = []
+        for row in rows:
+            keys = row.keys()
+            results.append(
+                SearchBatchInfo(
+                    id=row["id"],
+                    review_id=row["review_id"],
+                    source_name=row["source_name"],
+                    source_type=BatchSourceType(row["source_type"]),
+                    search_query=row["search_query"],
+                    filename=row["filename"],
+                    file_format=ReferenceFormat(row["file_format"]),
+                    records_imported=int(row["records_imported"]),
+                    status=row["status"] if "status" in keys and row["status"] else "active",
+                    deleted_at=row["deleted_at"] if "deleted_at" in keys else None,
+                    deleted_by=row["deleted_by"] if "deleted_by" in keys else None,
+                    active_articles_count=int(row["active_articles_count"] or 0),
+                    created_by=row["created_by"],
+                    created_at=row["created_at"],
+                )
             )
-            for row in rows
-        ]
+        return results
+
+    def _compute_batch_impact_in_tx(
+        self, conn: sqlite3.Connection, review_id: str, batch_id: str
+    ) -> tuple[sqlite3.Row, list[str], list[str], int]:
+        batch_row = conn.execute(
+            "SELECT * FROM search_batches WHERE id = ? AND review_id = ?",
+            (batch_id, review_id),
+        ).fetchone()
+        if batch_row is None:
+            raise NotFoundError(f"Search batch '{batch_id}' not found in review '{review_id}'.")
+
+        linked_rows = conn.execute(
+            """
+            SELECT DISTINCT a.id
+            FROM articles a
+            LEFT JOIN article_source_records asr
+              ON asr.article_id = a.id AND asr.review_id = a.review_id
+            WHERE a.review_id = ?
+              AND a.dedup_status != 'resolved_duplicate'
+              AND COALESCE(a.record_status, 'active') = 'active'
+              AND (a.batch_id = ? OR (asr.batch_id = ? AND COALESCE(asr.source_status, 'active') = 'active'))
+            ORDER BY a.created_at ASC, a.id ASC
+            """,
+            (review_id, batch_id, batch_id),
+        ).fetchall()
+        linked_ids = [str(r["id"]) for r in linked_rows]
+
+        exclusive_ids: list[str] = []
+        shared_ids: list[str] = []
+        for aid in linked_ids:
+            other_src = conn.execute(
+                """
+                SELECT 1
+                FROM article_source_records asr
+                JOIN search_batches sb ON sb.id = asr.batch_id
+                WHERE asr.review_id = ?
+                  AND asr.article_id = ?
+                  AND asr.batch_id != ?
+                  AND COALESCE(asr.source_status, 'active') = 'active'
+                  AND COALESCE(sb.status, 'active') = 'active'
+                LIMIT 1
+                """,
+                (review_id, aid, batch_id),
+            ).fetchone()
+            if other_src is None:
+                other_dup = conn.execute(
+                    """
+                    SELECT 1
+                    FROM articles d
+                    JOIN search_batches sb ON sb.id = d.batch_id
+                    WHERE d.review_id = ?
+                      AND d.duplicate_of_id = ?
+                      AND d.dedup_status = 'resolved_duplicate'
+                      AND d.batch_id IS NOT NULL
+                      AND d.batch_id != ?
+                      AND COALESCE(sb.status, 'active') = 'active'
+                    LIMIT 1
+                    """,
+                    (review_id, aid, batch_id),
+                ).fetchone()
+                has_other = other_dup is not None
+            else:
+                has_other = True
+
+            if has_other:
+                shared_ids.append(aid)
+            else:
+                exclusive_ids.append(aid)
+
+        exclusive_with_dec = 0
+        if exclusive_ids:
+            placeholders = ",".join("?" for _ in exclusive_ids)
+            exclusive_with_dec = int(
+                conn.execute(
+                    f"SELECT COUNT(DISTINCT article_id) FROM screening_decisions WHERE review_id = ? AND article_id IN ({placeholders})",
+                    [review_id, *exclusive_ids],
+                ).fetchone()[0]
+            )
+        return batch_row, exclusive_ids, shared_ids, exclusive_with_dec
+
+    def preview_batch_deletion(
+        self, review_id: str, caller_user_id: str, batch_id: str
+    ) -> BatchDeletionImpact:
+        """Preview exclusive vs shared-preserved impact before logically deleting a Search Batch."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        with self.db.connect() as conn:
+            batch_row, exclusive_ids, shared_ids, exclusive_with_dec = (
+                self._compute_batch_impact_in_tx(conn, review_id, batch_id)
+            )
+        return BatchDeletionImpact(
+            batch_id=batch_id,
+            source_name=str(batch_row["source_name"]),
+            total_linked_articles=len(exclusive_ids) + len(shared_ids),
+            exclusive_articles_count=len(exclusive_ids),
+            shared_preserved_count=len(shared_ids),
+            exclusive_with_decisions_count=exclusive_with_dec,
+            exclusive_article_ids=exclusive_ids,
+            shared_article_ids=shared_ids,
+        )
+
+    def delete_search_batch(
+        self, review_id: str, caller_user_id: str, batch_id: str
+    ) -> BatchLifecycleResult:
+        """Logically delete a Search Batch while preserving canonical articles shared with other active batches."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            batch_row, exclusive_ids, shared_ids, _ = (
+                self._compute_batch_impact_in_tx(conn, review_id, batch_id)
+            )
+            if "status" in batch_row.keys() and batch_row["status"] == "deleted":
+                raise ConflictError(f"Search batch '{batch_id}' is already deleted.")
+
+            conn.execute(
+                """
+                UPDATE search_batches
+                SET status = 'deleted', deleted_at = ?, deleted_by = ?
+                WHERE id = ? AND review_id = ?
+                """,
+                (now, caller_user_id, batch_id, review_id),
+            )
+            conn.execute(
+                """
+                UPDATE article_source_records
+                SET source_status = 'deleted'
+                WHERE review_id = ? AND batch_id = ?
+                """,
+                (review_id, batch_id),
+            )
+
+            # Reassign canonical articles' primary batch_id if shared with another active batch
+            for aid in shared_ids:
+                other_row = conn.execute(
+                    """
+                    SELECT asr.batch_id
+                    FROM article_source_records asr
+                    JOIN search_batches sb ON sb.id = asr.batch_id
+                    WHERE asr.review_id = ?
+                      AND asr.article_id = ?
+                      AND asr.batch_id != ?
+                      AND COALESCE(asr.source_status, 'active') = 'active'
+                      AND COALESCE(sb.status, 'active') = 'active'
+                    ORDER BY asr.created_at ASC
+                    LIMIT 1
+                    """,
+                    (review_id, aid, batch_id),
+                ).fetchone()
+                if other_row is not None:
+                    conn.execute(
+                        "UPDATE articles SET batch_id = ? WHERE id = ? AND batch_id = ?",
+                        (other_row["batch_id"], aid, batch_id),
+                    )
+
+            # Soft-delete exclusive articles (do NOT overwrite dedup_status)
+            if exclusive_ids:
+                placeholders = ",".join("?" for _ in exclusive_ids)
+                conn.execute(
+                    f"""
+                    UPDATE articles
+                    SET record_status = 'deleted', deleted_at = ?, deleted_by = ?
+                    WHERE review_id = ? AND id IN ({placeholders})
+                    """,
+                    [now, caller_user_id, review_id, *exclusive_ids],
+                )
+            # Also soft-delete resolved duplicates owned solely by the deleted batch
+            conn.execute(
+                """
+                UPDATE articles
+                SET record_status = 'deleted', deleted_at = ?, deleted_by = ?
+                WHERE review_id = ? AND batch_id = ? AND dedup_status = 'resolved_duplicate'
+                """,
+                (now, caller_user_id, review_id, batch_id),
+            )
+
+            self.db.record_audit(
+                conn,
+                action="batch.deleted",
+                target_type="search_batch",
+                target_id=batch_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "source_name": str(batch_row["source_name"]),
+                    "exclusive_soft_deleted": len(exclusive_ids),
+                    "shared_preserved": len(shared_ids),
+                },
+            )
+            conn.execute(
+                "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
+            )
+
+        updated_batches = self.list_search_batches(
+            review_id, caller_user_id, include_deleted=True
+        )
+        updated_batch = next(b for b in updated_batches if b.id == batch_id)
+        return BatchLifecycleResult(
+            batch=updated_batch,
+            affected_articles_count=len(exclusive_ids),
+            shared_preserved_count=len(shared_ids),
+        )
+
+    def restore_search_batch(
+        self, review_id: str, caller_user_id: str, batch_id: str
+    ) -> BatchLifecycleResult:
+        """Restore a logically deleted Search Batch and its exclusive articles/provenance."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        now = utc_now_iso()
+        with self.db.connect() as conn:
+            batch_row = conn.execute(
+                "SELECT * FROM search_batches WHERE id = ? AND review_id = ?",
+                (batch_id, review_id),
+            ).fetchone()
+            if batch_row is None:
+                raise NotFoundError(f"Search batch '{batch_id}' not found in review '{review_id}'.")
+
+            conn.execute(
+                """
+                UPDATE search_batches
+                SET status = 'active', deleted_at = NULL, deleted_by = NULL
+                WHERE id = ? AND review_id = ?
+                """,
+                (batch_id, review_id),
+            )
+            conn.execute(
+                """
+                UPDATE article_source_records
+                SET source_status = 'active'
+                WHERE review_id = ? AND batch_id = ?
+                """,
+                (review_id, batch_id),
+            )
+            restored_cur = conn.execute(
+                """
+                UPDATE articles
+                SET record_status = 'active', deleted_at = NULL, deleted_by = NULL
+                WHERE review_id = ?
+                  AND COALESCE(record_status, 'active') = 'deleted'
+                  AND (
+                      batch_id = ?
+                      OR id IN (
+                          SELECT article_id FROM article_source_records
+                          WHERE review_id = ? AND batch_id = ?
+                      )
+                  )
+                """,
+                (review_id, batch_id, review_id, batch_id),
+            )
+            restored_count = int(restored_cur.rowcount or 0)
+            self.db.record_audit(
+                conn,
+                action="batch.restored",
+                target_type="search_batch",
+                target_id=batch_id,
+                user_id=caller_user_id,
+                review_id=review_id,
+                details={
+                    "source_name": str(batch_row["source_name"]),
+                    "restored_articles_count": restored_count,
+                },
+            )
+            conn.execute(
+                "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
+            )
+
+        updated_batches = self.list_search_batches(
+            review_id, caller_user_id, include_deleted=True
+        )
+        updated_batch = next(b for b in updated_batches if b.id == batch_id)
+        return BatchLifecycleResult(
+            batch=updated_batch,
+            affected_articles_count=restored_count,
+            shared_preserved_count=0,
+        )
 
     def get_article(self, article_id: str, caller_user_id: str) -> ArticleRecord:
         """Fetch Blind-safe metadata for a single article (requires `VIEW_REVIEW`)."""
@@ -1190,14 +1694,20 @@ class CrivoService:
         include_resolved_duplicates: bool = False,
         dedup_status: DedupStatus | None = None,
         batch_id: str | None = None,
+        record_status: Literal["active", "deleted", "all"] = "active",
         search: str = "",
         limit: int = 200,
         offset: int = 0,
     ) -> list[ArticleRecord]:
-        """Query article records in a review with optional batch, dedup status, and text filters."""
+        """Query article records in a review with optional batch, dedup status, lifecycle, and text filters."""
         self.auth.require_permission(review_id, caller_user_id, Permission.VIEW_REVIEW)
         clauses = ["review_id = ?"]
         params: list[Any] = [review_id]
+
+        if record_status == "active":
+            clauses.append("COALESCE(record_status, 'active') = 'active'")
+        elif record_status == "deleted":
+            clauses.append("record_status = 'deleted'")
 
         if dedup_status is not None:
             clauses.append("dedup_status = ?")
@@ -1206,8 +1716,10 @@ class CrivoService:
             clauses.append("dedup_status != 'resolved_duplicate'")
 
         if batch_id is not None:
-            clauses.append("batch_id = ?")
-            params.append(batch_id)
+            clauses.append(
+                "(batch_id = ? OR EXISTS (SELECT 1 FROM article_source_records asr WHERE asr.review_id = articles.review_id AND asr.article_id = articles.id AND asr.batch_id = ? AND COALESCE(asr.source_status, 'active') = 'active'))"
+            )
+            params.extend([batch_id, batch_id])
 
         if search.strip():
             q = f"%{search.strip()}%"
@@ -1372,6 +1884,7 @@ class CrivoService:
             surv_dict = row_to_article_dict(surv_row)
             disc_dict = row_to_article_dict(disc_row)
             merge_missing_metadata_into_survivor(conn, surv_dict, disc_dict)
+            merge_article_provenance_into_survivor(conn, review_id, survivor_id, discarded_id)
 
             sim_val = dup_row["duplicate_similarity"] or 1.0
             conn.execute(
@@ -1509,6 +2022,7 @@ class CrivoService:
                     f"Article '{discarded_article_id}' not found in review '{review_id}'."
                 )
             previous_status = str(row["dedup_status"])
+            survivor_id_prev = row["duplicate_of_id"]
             new_status = "unique" if restore_as == "independent" else "not_duplicate"
             conn.execute(
                 """
@@ -1518,6 +2032,33 @@ class CrivoService:
                 """,
                 (new_status, discarded_article_id),
             )
+            # Restore discarded record's own provenance link and remove synthetic merged link from previous survivor
+            if row["batch_id"]:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO article_source_records (
+                        id, review_id, article_id, batch_id, original_article_id,
+                        source_status, raw_payload, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                    """,
+                    (
+                        new_id(),
+                        review_id,
+                        discarded_article_id,
+                        row["batch_id"],
+                        discarded_article_id,
+                        row["raw_payload"] or "{}",
+                        row["created_at"],
+                    ),
+                )
+            if survivor_id_prev:
+                conn.execute(
+                    """
+                    DELETE FROM article_source_records
+                    WHERE review_id = ? AND article_id = ? AND original_article_id = ? AND article_id != original_article_id
+                    """,
+                    (review_id, survivor_id_prev, discarded_article_id),
+                )
             self.db.record_audit(
                 conn,
                 action="dedup.restored",
@@ -1576,12 +2117,14 @@ class CrivoService:
         *,
         export_format: Literal["ris", "bib", "csv"],
         include_resolved_duplicates: bool = False,
+        record_status: Literal["active", "deleted", "all"] = "active",
     ) -> str:
-        """Export non-duplicate (or all) articles in `.ris`, `.bib`, or `.csv` format."""
+        """Export non-duplicate (or all/trashed) articles in `.ris`, `.bib`, or `.csv` format."""
         articles = self.list_articles(
             review_id,
             caller_user_id,
             include_resolved_duplicates=include_resolved_duplicates,
+            record_status=record_status,
             limit=100_000,
         )
         if export_format == "ris":
@@ -1591,6 +2134,578 @@ class CrivoService:
         if export_format == "csv":
             return export_csv(articles)
         raise ValidationError(f"Unsupported export format '{export_format}'.")
+
+    def soft_delete_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: ArticleLifecycleRequest | dict[str, Any],
+    ) -> ArticleLifecycleResult:
+        """Move selected references to Trash (`record_status='deleted'`) without modifying `dedup_status`."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        parsed = (
+            req
+            if isinstance(req, ArticleLifecycleRequest)
+            else ArticleLifecycleRequest.model_validate(req)
+        )
+        unique_ids = deduplicate_clean_strings(parsed.article_ids)
+        if not unique_ids:
+            raise ValidationError("At least one article_id must be provided.")
+        now = utc_now_iso()
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self.db.connect() as conn:
+            existing = conn.execute(
+                f"""
+                SELECT id FROM articles
+                WHERE review_id = ? AND id IN ({placeholders})
+                  AND COALESCE(record_status, 'active') = 'active'
+                """,
+                [review_id, *unique_ids],
+            ).fetchall()
+            target_ids = [str(r["id"]) for r in existing]
+            if target_ids:
+                t_placeholders = ",".join("?" for _ in target_ids)
+                conn.execute(
+                    f"""
+                    UPDATE articles
+                    SET record_status = 'deleted', deleted_at = ?, deleted_by = ?
+                    WHERE review_id = ? AND id IN ({t_placeholders})
+                    """,
+                    [now, caller_user_id, review_id, *target_ids],
+                )
+                self.db.record_audit(
+                    conn,
+                    action="articles.soft_deleted",
+                    target_type="review",
+                    target_id=review_id,
+                    user_id=caller_user_id,
+                    review_id=review_id,
+                    details={
+                        "count": len(target_ids),
+                        "article_ids": target_ids,
+                        "reason": parsed.reason.strip(),
+                    },
+                )
+                conn.execute(
+                    "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
+                )
+        return ArticleLifecycleResult(
+            review_id=review_id,
+            action="soft_delete",
+            affected_count=len(target_ids),
+            article_ids=target_ids,
+        )
+
+    def restore_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: ArticleLifecycleRequest | dict[str, Any],
+    ) -> ArticleLifecycleResult:
+        """Restore trashed references (`record_status='deleted'`) back to active state."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+        parsed = (
+            req
+            if isinstance(req, ArticleLifecycleRequest)
+            else ArticleLifecycleRequest.model_validate(req)
+        )
+        unique_ids = deduplicate_clean_strings(parsed.article_ids)
+        if not unique_ids:
+            raise ValidationError("At least one article_id must be provided.")
+        now = utc_now_iso()
+        placeholders = ",".join("?" for _ in unique_ids)
+        with self.db.connect() as conn:
+            existing = conn.execute(
+                f"""
+                SELECT id FROM articles
+                WHERE review_id = ? AND id IN ({placeholders})
+                  AND record_status = 'deleted'
+                """,
+                [review_id, *unique_ids],
+            ).fetchall()
+            target_ids = [str(r["id"]) for r in existing]
+            if target_ids:
+                t_placeholders = ",".join("?" for _ in target_ids)
+                conn.execute(
+                    f"""
+                    UPDATE articles
+                    SET record_status = 'active', deleted_at = NULL, deleted_by = NULL
+                    WHERE review_id = ? AND id IN ({t_placeholders})
+                    """,
+                    [review_id, *target_ids],
+                )
+                self.db.record_audit(
+                    conn,
+                    action="articles.restored",
+                    target_type="review",
+                    target_id=review_id,
+                    user_id=caller_user_id,
+                    review_id=review_id,
+                    details={
+                        "count": len(target_ids),
+                        "article_ids": target_ids,
+                    },
+                )
+                conn.execute(
+                    "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
+                )
+        return ArticleLifecycleResult(
+            review_id=review_id,
+            action="restore",
+            affected_count=len(target_ids),
+            article_ids=target_ids,
+        )
+
+    def purge_deleted_articles(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: ArticleLifecycleRequest | dict[str, Any],
+    ) -> ArticleLifecycleResult:
+        """Permanently purge already-trashed (`record_status='deleted'`) articles (Owner-only + confirm=True)."""
+        self.auth.require_permission(
+            review_id, caller_user_id, Permission.MANAGE_TEAM_AND_REVIEW
+        )
+        parsed = (
+            req
+            if isinstance(req, ArticleLifecycleRequest)
+            else ArticleLifecycleRequest.model_validate(req)
+        )
+        if not parsed.confirm:
+            raise ValidationError(
+                "Permanent article purge requires explicit confirmation (`confirm=true`)."
+            )
+        unique_ids = deduplicate_clean_strings(parsed.article_ids)
+        if not unique_ids:
+            raise ValidationError("At least one article_id must be provided.")
+        now = utc_now_iso()
+        placeholders = ",".join("?" for _ in unique_ids)
+        pdf_paths_to_unlink: list[Path] = []
+        with self.db.connect() as conn:
+            target_rows = conn.execute(
+                f"""
+                SELECT id, title FROM articles
+                WHERE review_id = ? AND id IN ({placeholders})
+                  AND record_status = 'deleted'
+                """,
+                [review_id, *unique_ids],
+            ).fetchall()
+            target_ids = [str(r["id"]) for r in target_rows]
+            if target_ids:
+                t_placeholders = ",".join("?" for _ in target_ids)
+                pdf_rows = conn.execute(
+                    f"SELECT file_path FROM article_pdfs WHERE article_id IN ({t_placeholders})",
+                    target_ids,
+                ).fetchall()
+                for pr in pdf_rows:
+                    if pr["file_path"]:
+                        pdf_paths_to_unlink.append(Path(str(pr["file_path"])))
+                conn.execute(
+                    f"DELETE FROM articles WHERE review_id = ? AND id IN ({t_placeholders})",
+                    [review_id, *target_ids],
+                )
+                self.db.record_audit(
+                    conn,
+                    action="articles.purged",
+                    target_type="review",
+                    target_id=review_id,
+                    user_id=caller_user_id,
+                    review_id=review_id,
+                    details={
+                        "count": len(target_ids),
+                        "article_ids": target_ids,
+                    },
+                )
+                conn.execute(
+                    "UPDATE reviews SET updated_at = ? WHERE id = ?", (now, review_id)
+                )
+
+        review_pdf_root = (self.settings.pdfs_dir / review_id).resolve()
+        for p in pdf_paths_to_unlink:
+            try:
+                resolved = p.resolve()
+                if resolved.is_relative_to(review_pdf_root):
+                    resolved.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        return ArticleLifecycleResult(
+            review_id=review_id,
+            action="purge",
+            affected_count=len(target_ids),
+            article_ids=target_ids,
+        )
+
+    def copy_articles_between_reviews(
+        self,
+        source_review_id: str,
+        caller_user_id: str,
+        req: CopyArticlesRequest | dict[str, Any],
+    ) -> CopyArticlesResult:
+        """Copy selected references from `source_review_id` to `target_review_id` with field & Blind safeguards."""
+        parsed = (
+            req
+            if isinstance(req, CopyArticlesRequest)
+            else CopyArticlesRequest.model_validate(req)
+        )
+        target_review_id = parsed.target_review_id
+        if target_review_id == source_review_id:
+            raise ValidationError("Target review must be different from source review.")
+
+        self.auth.require_permission(
+            source_review_id, caller_user_id, Permission.VIEW_REVIEW
+        )
+        self.auth.require_permission(
+            target_review_id, caller_user_id, Permission.IMPORT_AND_CURATE
+        )
+
+        requested_ids = deduplicate_clean_strings(parsed.article_ids)
+        if not requested_ids:
+            raise ValidationError("At least one article_id must be provided to copy.")
+
+        copyable_fields = {
+            "abstract",
+            "authors",
+            "year",
+            "journal",
+            "volume",
+            "issue",
+            "pages",
+            "doi",
+            "pmid",
+            "arxiv_id",
+            "url",
+            "language",
+            "publication_type",
+            "keywords",
+        }
+        selected_fields = (
+            copyable_fields
+            if parsed.fields is None
+            else (set(parsed.fields) & copyable_fields)
+        )
+
+        now = utc_now_iso()
+        target_batch_id = new_id()
+        copied_article_ids: list[str] = []
+        skipped_article_ids: list[str] = []
+        pdf_copy_pairs: list[tuple[Path, Path]] = []
+
+        with self.db.connect() as conn:
+            src_rev = conn.execute(
+                "SELECT id, title, blind_mode FROM reviews WHERE id = ?",
+                (source_review_id,),
+            ).fetchone()
+            tgt_rev = conn.execute(
+                "SELECT id, title, blind_mode FROM reviews WHERE id = ?",
+                (target_review_id,),
+            ).fetchone()
+            if src_rev is None:
+                raise NotFoundError(f"Source review '{source_review_id}' not found.")
+            if tgt_rev is None:
+                raise NotFoundError(f"Target review '{target_review_id}' not found.")
+
+            src_blind = bool(src_rev["blind_mode"])
+            if parsed.copy_decisions and src_blind:
+                raise PermissionDeniedError(
+                    "Cannot copy peer screening decisions while Blind Mode is ON in source review.",
+                    code="blind_mode_active",
+                )
+
+            placeholders = ",".join("?" for _ in requested_ids)
+            src_rows = conn.execute(
+                f"""
+                SELECT * FROM articles
+                WHERE review_id = ? AND id IN ({placeholders})
+                  AND COALESCE(record_status, 'active') = 'active'
+                ORDER BY created_at ASC, id ASC
+                """,
+                [source_review_id, *requested_ids],
+            ).fetchall()
+            if not src_rows:
+                raise NotFoundError("No matching active articles found in source review.")
+
+            # Preload existing active identifiers in target for duplicate prevention
+            tgt_existing = conn.execute(
+                """
+                SELECT doi, pmid, arxiv_id, normalized_title
+                FROM articles
+                WHERE review_id = ?
+                  AND dedup_status != 'resolved_duplicate'
+                  AND COALESCE(record_status, 'active') = 'active'
+                """,
+                (target_review_id,),
+            ).fetchall()
+            seen_doi = {str(r["doi"]).lower() for r in tgt_existing if r["doi"]}
+            seen_pmid = {str(r["pmid"]) for r in tgt_existing if r["pmid"]}
+            seen_arxiv = {str(r["arxiv_id"]).lower() for r in tgt_existing if r["arxiv_id"]}
+            seen_titles = {str(r["normalized_title"]) for r in tgt_existing if r["normalized_title"]}
+
+            # Ensure batch exists before inserting copied articles
+            batch_source_name = f"Copied from: {src_rev['title']}"
+            conn.execute(
+                """
+                INSERT INTO search_batches (
+                    id, review_id, source_name, source_type, search_query, filename,
+                    file_format, records_imported, status, created_by, created_at
+                ) VALUES (?, ?, ?, 'other', ?, '', 'mcp', 0, 'active', ?, ?)
+                """,
+                (
+                    target_batch_id,
+                    target_review_id,
+                    batch_source_name,
+                    f"source_review:{source_review_id}",
+                    caller_user_id,
+                    now,
+                ),
+            )
+
+            target_pdf_dir = (self.settings.pdfs_dir / target_review_id).resolve()
+
+            for sr in src_rows:
+                src_id = str(sr["id"])
+                doi_val = normalize_doi(sr["doi"]) if "doi" in selected_fields else None
+                pmid_val = normalize_pmid(sr["pmid"]) if "pmid" in selected_fields else None
+                arxiv_val = normalize_arxiv_id(sr["arxiv_id"]) if "arxiv_id" in selected_fields else None
+                norm_title = str(sr["normalized_title"] or normalize_title(sr["title"]))
+
+                if parsed.skip_duplicates:
+                    is_dup = (
+                        (doi_val and doi_val in seen_doi)
+                        or (pmid_val and pmid_val in seen_pmid)
+                        or (arxiv_val and arxiv_val in seen_arxiv)
+                        or (norm_title and norm_title in seen_titles)
+                    )
+                    if is_dup:
+                        skipped_article_ids.append(src_id)
+                        continue
+
+                if doi_val:
+                    seen_doi.add(doi_val)
+                if pmid_val:
+                    seen_pmid.add(pmid_val)
+                if arxiv_val:
+                    seen_arxiv.add(arxiv_val)
+                if norm_title:
+                    seen_titles.add(norm_title)
+
+                new_art_id = new_id()
+                labels_to_copy: list[str] = []
+                if parsed.copy_labels:
+                    labels_set: set[str] = set(json_loads(sr["labels"], default=[]))
+                    if not src_blind:
+                        for row_l in conn.execute(
+                            "SELECT labels FROM screening_decisions WHERE article_id = ? AND review_id = ?",
+                            (src_id, source_review_id),
+                        ).fetchall():
+                            labels_set.update(str(x) for x in json_loads(row_l["labels"], default=[]))
+                        for row_l in conn.execute(
+                            "SELECT labels FROM article_user_annotations WHERE article_id = ? AND review_id = ?",
+                            (src_id, source_review_id),
+                        ).fetchall():
+                            labels_set.update(str(x) for x in json_loads(row_l["labels"], default=[]))
+                    else:
+                        for row_l in conn.execute(
+                            "SELECT labels FROM screening_decisions WHERE article_id = ? AND review_id = ? AND user_id = ?",
+                            (src_id, source_review_id, caller_user_id),
+                        ).fetchall():
+                            labels_set.update(str(x) for x in json_loads(row_l["labels"], default=[]))
+                        for row_l in conn.execute(
+                            "SELECT labels FROM article_user_annotations WHERE article_id = ? AND review_id = ? AND user_id = ?",
+                            (src_id, source_review_id, caller_user_id),
+                        ).fetchall():
+                            labels_set.update(str(x) for x in json_loads(row_l["labels"], default=[]))
+                    labels_to_copy = sorted(labels_set)
+
+                pdf_row = (
+                    conn.execute(
+                        "SELECT * FROM article_pdfs WHERE article_id = ?", (src_id,)
+                    ).fetchone()
+                    if parsed.copy_pdfs
+                    else None
+                )
+                has_copyable_pdf = (
+                    pdf_row is not None and pdf_row["file_path"] and Path(str(pdf_row["file_path"])).exists()
+                )
+                tgt_pdf_status = "uploaded" if has_copyable_pdf else "none"
+
+                conn.execute(
+                    """
+                    INSERT INTO articles (
+                        id, review_id, batch_id, title, normalized_title, abstract,
+                        authors, year, journal, volume, issue, pages,
+                        doi, pmid, arxiv_id, url, language, publication_type,
+                        keywords, raw_payload, labels, pdf_status,
+                        copied_from_review_id, copied_from_article_id,
+                        record_status, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                    """,
+                    (
+                        new_art_id,
+                        target_review_id,
+                        target_batch_id,
+                        sr["title"],
+                        norm_title,
+                        sr["abstract"] if "abstract" in selected_fields else "",
+                        sr["authors"] if "authors" in selected_fields else "[]",
+                        sr["year"] if "year" in selected_fields else None,
+                        sr["journal"] if "journal" in selected_fields else "",
+                        sr["volume"] if "volume" in selected_fields else "",
+                        sr["issue"] if "issue" in selected_fields else "",
+                        sr["pages"] if "pages" in selected_fields else "",
+                        doi_val,
+                        pmid_val,
+                        arxiv_val,
+                        sr["url"] if "url" in selected_fields else "",
+                        sr["language"] if "language" in selected_fields else "",
+                        sr["publication_type"] if "publication_type" in selected_fields else "",
+                        sr["keywords"] if "keywords" in selected_fields else "[]",
+                        sr["raw_payload"] or "{}",
+                        json_dumps(labels_to_copy),
+                        tgt_pdf_status,
+                        source_review_id,
+                        src_id,
+                        now,
+                    ),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO article_source_records (
+                        id, review_id, article_id, batch_id, original_article_id,
+                        source_status, raw_payload, created_at
+                    ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                    """,
+                    (
+                        new_id(),
+                        target_review_id,
+                        new_art_id,
+                        target_batch_id,
+                        src_id,
+                        sr["raw_payload"] or "{}",
+                        now,
+                    ),
+                )
+
+                if has_copyable_pdf and pdf_row is not None:
+                    dest_pdf_path = target_pdf_dir / f"{new_art_id}.pdf"
+                    pdf_copy_pairs.append((Path(str(pdf_row["file_path"])), dest_pdf_path))
+                    conn.execute(
+                        """
+                        INSERT INTO article_pdfs (
+                            id, article_id, file_path, original_filename,
+                            source, page_count, extracted_pages_json, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            new_id(),
+                            new_art_id,
+                            str(dest_pdf_path),
+                            pdf_row["original_filename"],
+                            pdf_row["source"],
+                            int(pdf_row["page_count"] or 0),
+                            pdf_row["extracted_pages_json"] or "[]",
+                            now,
+                        ),
+                    )
+
+                if parsed.copy_decisions:
+                    dec_rows = conn.execute(
+                        """
+                        SELECT d.*
+                        FROM screening_decisions d
+                        JOIN review_members rm ON rm.review_id = ? AND rm.user_id = d.user_id
+                        WHERE d.article_id = ? AND d.review_id = ?
+                        """,
+                        (target_review_id, src_id, source_review_id),
+                    ).fetchall()
+                    for dr in dec_rows:
+                        conn.execute(
+                            """
+                            INSERT OR IGNORE INTO screening_decisions (
+                                id, article_id, review_id, user_id, stage, decision,
+                                exclusion_reason, criteria_checks, labels, notes,
+                                evidence_quote, evidence_page, version, updated_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                            """,
+                            (
+                                new_id(),
+                                new_art_id,
+                                target_review_id,
+                                dr["user_id"],
+                                dr["stage"],
+                                dr["decision"],
+                                dr["exclusion_reason"],
+                                dr["criteria_checks"],
+                                dr["labels"],
+                                dr["notes"],
+                                dr["evidence_quote"],
+                                dr["evidence_page"],
+                                now,
+                            ),
+                        )
+
+                copied_article_ids.append(new_art_id)
+
+            if parsed.copy_decisions and copied_article_ids:
+                self._recalculate_consensus_in_tx(conn, target_review_id)
+
+            conn.execute(
+                "UPDATE search_batches SET records_imported = ? WHERE id = ?",
+                (len(copied_article_ids), target_batch_id),
+            )
+            if copied_article_ids:
+                conn.execute(
+                    "UPDATE reviews SET updated_at = ? WHERE id = ?",
+                    (now, target_review_id),
+                )
+            self.db.record_audit(
+                conn,
+                action="articles.copied_out",
+                target_type="review",
+                target_id=source_review_id,
+                user_id=caller_user_id,
+                review_id=source_review_id,
+                details={
+                    "target_review_id": target_review_id,
+                    "copied_count": len(copied_article_ids),
+                    "skipped_duplicate_count": len(skipped_article_ids),
+                },
+            )
+            self.db.record_audit(
+                conn,
+                action="articles.copied_in",
+                target_type="review",
+                target_id=target_review_id,
+                user_id=caller_user_id,
+                review_id=target_review_id,
+                details={
+                    "source_review_id": source_review_id,
+                    "batch_id": target_batch_id,
+                    "copied_count": len(copied_article_ids),
+                    "pdfs_copied_count": len(pdf_copy_pairs),
+                    "copied_decisions": parsed.copy_decisions,
+                },
+            )
+
+        if pdf_copy_pairs:
+            target_pdf_dir.mkdir(parents=True, exist_ok=True)
+            for src_p, dst_p in pdf_copy_pairs:
+                shutil.copy2(src_p, dst_p)
+
+        return CopyArticlesResult(
+            source_review_id=source_review_id,
+            target_review_id=target_review_id,
+            target_batch_id=target_batch_id,
+            copied_count=len(copied_article_ids),
+            skipped_duplicate_count=len(skipped_article_ids),
+            pdfs_copied_count=len(pdf_copy_pairs),
+            copied_article_ids=copied_article_ids,
+            skipped_article_ids=skipped_article_ids,
+        )
 
     # -------------------------------------------------------------------------
     # Screening Engine (`Blind Mode`), `Compute Ratings`, Conflicts & Analytics (Subtask 4)
@@ -1805,12 +2920,16 @@ class CrivoService:
 
             for item in parsed_inputs:
                 art_row = conn.execute(
-                    "SELECT id, dedup_status FROM articles WHERE id = ? AND review_id = ?",
+                    "SELECT id, dedup_status, COALESCE(record_status, 'active') AS record_status FROM articles WHERE id = ? AND review_id = ?",
                     (item.article_id, review_id),
                 ).fetchone()
                 if art_row is None:
                     raise NotFoundError(
                         f"Article '{item.article_id}' not found in review '{review_id}'."
+                    )
+                if art_row["record_status"] == "deleted":
+                    raise ValidationError(
+                        f"Article '{item.article_id}' is in Trash and cannot be screened until restored."
                     )
                 if art_row["dedup_status"] == DedupStatus.RESOLVED_DUPLICATE.value:
                     raise ValidationError(
@@ -3060,6 +4179,7 @@ class CrivoService:
                         ON sd.article_id = a.id AND sd.user_id = ? AND sd.stage = ?
                     WHERE a.review_id = ?
                       AND a.dedup_status != 'resolved_duplicate'
+                      AND COALESCE(a.record_status, 'active') = 'active'
                       {stage_filter_sql}
                       AND sd.id IS NULL
                     """,
@@ -3075,6 +4195,7 @@ class CrivoService:
                     ON sd.article_id = a.id AND sd.user_id = ? AND sd.stage = ?
                 WHERE a.review_id = ?
                   AND a.dedup_status != 'resolved_duplicate'
+                  AND COALESCE(a.record_status, 'active') = 'active'
                   {stage_filter_sql}
                   AND sd.id IS NULL
                 ORDER BY a.ai_rating DESC NULLS LAST, a.created_at ASC, a.id ASC
@@ -3297,237 +4418,9 @@ class CrivoService:
                     code="blind_mode_active",
                 )
 
-            clauses = ["a.review_id = ?"]
-            params: list[Any] = [review_id]
-
-            if f.dedup_status is not None:
-                clauses.append("a.dedup_status = ?")
-                params.append(f.dedup_status.value)
-            else:
-                clauses.append("a.dedup_status != 'resolved_duplicate'")
-
-            if f.stage is not None:
-                if is_blind and f.stage in (ArticleStage.INCLUDED, ArticleStage.EXCLUDED):
-                    raise PermissionDeniedError(
-                        "Final consensus stage filters are unavailable while Blind Mode is ON.",
-                        code="blind_mode_active",
-                    )
-                clauses.append("a.stage = ?")
-                params.append(f.stage.value)
-                # Full Text screening requires explicit stage membership enrolment
-                if f.stage == ArticleStage.FULLTEXT:
-                    clauses.append(
-                        """
-                        AND EXISTS (
-                            SELECT 1 FROM article_stage_memberships asm
-                            WHERE asm.review_id = a.review_id
-                              AND asm.article_id = a.id
-                              AND asm.stage = 'fulltext'
-                              AND asm.status = 'active'
-                        )
-                        """
-                    )
-
-            if f.unrated_only:
-                clauses.append("a.ai_rating IS NULL")
-            elif f.min_rating is not None:
-                clauses.append("a.ai_rating >= ?")
-                params.append(f.min_rating)
-
-            if f.pdf_status is not None:
-                clauses.append("a.pdf_status = ?")
-                params.append(f.pdf_status.value)
-
-            if f.batch_id is not None:
-                clauses.append("a.batch_id = ?")
-                params.append(f.batch_id)
-
-            if f.pilot_only is not None:
-                clauses.append("a.is_pilot = ?")
-                params.append(1 if f.pilot_only else 0)
-
-            if f.year is not None:
-                clauses.append("a.year = ?")
-                params.append(f.year)
-            if f.year_min is not None:
-                clauses.append("a.year >= ?")
-                params.append(f.year_min)
-            if f.year_max is not None:
-                clauses.append("a.year <= ?")
-                params.append(f.year_max)
-
-            if f.journal:
-                clauses.append("a.journal = ?")
-                params.append(f.journal)
-            if f.language:
-                clauses.append("a.language = ?")
-                params.append(f.language)
-            if f.publication_type:
-                clauses.append("a.publication_type = ?")
-                params.append(f.publication_type)
-            if f.author:
-                clauses.append("a.authors LIKE ?")
-                params.append(f"%{f.author}%")
-            if f.highlight_term:
-                term_q = f"%{f.highlight_term}%"
-                clauses.append("(a.title LIKE ? OR a.abstract LIKE ?)")
-                params.extend([term_q, term_q])
-            if f.search.strip():
-                sq = f"%{f.search.strip()}%"
-                clauses.append(
-                    "(a.title LIKE ? OR a.abstract LIKE ? OR a.authors LIKE ? OR a.doi LIKE ? OR a.journal LIKE ?)"
-                )
-                params.extend([sq, sq, sq, sq, sq])
-
-            if f.my_decision is not None:
-                if f.my_decision == "undecided":
-                    clauses.append(
-                        """
-                        NOT EXISTS (
-                            SELECT 1 FROM screening_decisions msd
-                            WHERE msd.article_id = a.id AND msd.user_id = ? AND msd.stage = ?
-                        )
-                        """
-                    )
-                    params.extend([caller_user_id, f.screening_stage.value])
-                else:
-                    clauses.append(
-                        """
-                        EXISTS (
-                            SELECT 1 FROM screening_decisions msd
-                            WHERE msd.article_id = a.id
-                              AND msd.user_id = ?
-                              AND msd.stage = ?
-                              AND msd.decision = ?
-                        )
-                        """
-                    )
-                    params.extend(
-                        [caller_user_id, f.screening_stage.value, f.my_decision]
-                    )
-
-            if f.reviewer_id is not None:
-                if f.reviewer_decision is not None:
-                    clauses.append(
-                        """
-                        EXISTS (
-                            SELECT 1 FROM screening_decisions rsd
-                            WHERE rsd.article_id = a.id
-                              AND rsd.user_id = ?
-                              AND rsd.stage = ?
-                              AND rsd.decision = ?
-                        )
-                        """
-                    )
-                    params.extend(
-                        [
-                            f.reviewer_id,
-                            f.screening_stage.value,
-                            f.reviewer_decision.value,
-                        ]
-                    )
-                else:
-                    clauses.append(
-                        """
-                        EXISTS (
-                            SELECT 1 FROM screening_decisions rsd
-                            WHERE rsd.article_id = a.id
-                              AND rsd.user_id = ?
-                              AND rsd.stage = ?
-                        )
-                        """
-                    )
-                    params.extend([f.reviewer_id, f.screening_stage.value])
-
-            if f.consensus_filter is not None and not is_blind:
-                cons_col = (
-                    "a.consensus_tiab"
-                    if f.screening_stage == ScreeningStage.TIAB
-                    else "a.consensus_fulltext"
-                )
-                if f.consensus_filter == "conflict":
-                    clauses.append(
-                        f"""
-                        {cons_col} = 'undecided'
-                        AND (
-                            SELECT COUNT(DISTINCT csd.decision)
-                            FROM screening_decisions csd
-                            WHERE csd.article_id = a.id AND csd.stage = ?
-                        ) > 1
-                        """
-                    )
-                    params.append(f.screening_stage.value)
-                else:
-                    clauses.append(f"{cons_col} = ?")
-                    params.append(f.consensus_filter)
-
-            if f.exclusion_reason:
-                if is_blind:
-                    clauses.append(
-                        """
-                        EXISTS (
-                            SELECT 1 FROM screening_decisions esd
-                            WHERE esd.article_id = a.id
-                              AND esd.user_id = ?
-                              AND esd.exclusion_reason = ?
-                        )
-                        """
-                    )
-                    params.extend([caller_user_id, f.exclusion_reason])
-                else:
-                    clauses.append(
-                        """
-                        (
-                            a.consensus_exclusion_reason = ?
-                            OR EXISTS (
-                                SELECT 1 FROM screening_decisions esd
-                                WHERE esd.article_id = a.id AND esd.exclusion_reason = ?
-                            )
-                        )
-                        """
-                    )
-                    params.extend([f.exclusion_reason, f.exclusion_reason])
-
-            if f.label:
-                label_q = f'%"{f.label}"%'
-                if is_blind:
-                    clauses.append(
-                        """
-                        (
-                            a.labels LIKE ?
-                            OR EXISTS (
-                                SELECT 1 FROM screening_decisions lsd
-                                WHERE lsd.article_id = a.id
-                                  AND lsd.user_id = ?
-                                  AND lsd.labels LIKE ?
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM article_user_annotations aua
-                                WHERE aua.article_id = a.id
-                                  AND aua.user_id = ?
-                                  AND aua.labels LIKE ?
-                            )
-                        )
-                        """
-                    )
-                    params.extend([label_q, caller_user_id, label_q, caller_user_id, label_q])
-                else:
-                    clauses.append(
-                        """
-                        (
-                            a.labels LIKE ?
-                            OR EXISTS (
-                                SELECT 1 FROM screening_decisions lsd
-                                WHERE lsd.article_id = a.id AND lsd.labels LIKE ?
-                            )
-                            OR EXISTS (
-                                SELECT 1 FROM article_user_annotations aua
-                                WHERE aua.article_id = a.id AND aua.labels LIKE ?
-                            )
-                        )
-                        """
-                    )
-                    params.extend([label_q, label_q, label_q])
+            clauses, params = self._build_workbench_clauses(
+                f, review_id, caller_user_id, is_blind
+            )
 
             order_map = {
                 "rating_desc": "a.ai_rating DESC NULLS LAST, a.created_at ASC",
@@ -3663,6 +4556,11 @@ class CrivoService:
         clauses = ["a.review_id = ?"]
         params: list[Any] = [review_id]
 
+        if f.record_status == "active":
+            clauses.append("COALESCE(a.record_status, 'active') = 'active'")
+        elif f.record_status == "deleted":
+            clauses.append("a.record_status = 'deleted'")
+
         if f.dedup_status is not None:
             clauses.append("a.dedup_status = ?")
             params.append(f.dedup_status.value)
@@ -3691,8 +4589,10 @@ class CrivoService:
             clauses.append("a.pdf_status = ?")
             params.append(f.pdf_status.value)
         if f.batch_id is not None:
-            clauses.append("a.batch_id = ?")
-            params.append(f.batch_id)
+            clauses.append(
+                "(a.batch_id = ? OR EXISTS (SELECT 1 FROM article_source_records asr WHERE asr.review_id = a.review_id AND asr.article_id = a.id AND asr.batch_id = ? AND COALESCE(asr.source_status, 'active') = 'active'))"
+            )
+            params.extend([f.batch_id, f.batch_id])
         if f.pilot_only is not None:
             clauses.append("a.is_pilot = ?")
             params.append(1 if f.pilot_only else 0)
@@ -4392,7 +5292,7 @@ class CrivoService:
             existing_pilots = conn.execute(
                 """
                 SELECT id FROM articles
-                WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND is_pilot = 1
+                WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND COALESCE(record_status, 'active') = 'active' AND is_pilot = 1
                 ORDER BY created_at ASC, id ASC
                 """,
                 (review_id,),
@@ -4404,7 +5304,7 @@ class CrivoService:
                 pool_rows = conn.execute(
                     """
                     SELECT id FROM articles
-                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND COALESCE(record_status, 'active') = 'active'
                     ORDER BY id ASC
                     """,
                     (review_id,),
@@ -4461,7 +5361,7 @@ class CrivoService:
                     f"""
                     SELECT id, title, doi, pmid
                     FROM articles
-                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND id IN ({placeholders})
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND COALESCE(record_status, 'active') = 'active' AND id IN ({placeholders})
                     """,
                     [review_id, *seed_article_ids],
                 ).fetchall()
@@ -4470,7 +5370,7 @@ class CrivoService:
                     """
                     SELECT id, title, doi, pmid
                     FROM articles
-                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND stage = 'included'
+                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate' AND COALESCE(record_status, 'active') = 'active' AND stage = 'included'
                     ORDER BY created_at ASC
                     """,
                     (review_id,),

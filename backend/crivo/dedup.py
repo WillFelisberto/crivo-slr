@@ -10,7 +10,7 @@ from urllib.parse import unquote
 
 from rapidfuzz import fuzz
 
-from crivo.db import Database, json_dumps, json_loads
+from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
 from crivo.models import (
     ArticleRecord,
     ConsensusValue,
@@ -361,8 +361,73 @@ def row_to_article_record(row: sqlite3.Row) -> ArticleRecord:
         labels=json_loads(row["labels"], default=[]),
         pdf_status=PdfStatus(row["pdf_status"]),
         is_pilot=bool(row["is_pilot"]),
+        record_status=row["record_status"] if "record_status" in row.keys() and row["record_status"] else "active",
+        deleted_at=row["deleted_at"] if "deleted_at" in row.keys() else None,
+        deleted_by=row["deleted_by"] if "deleted_by" in row.keys() else None,
+        copied_from_review_id=row["copied_from_review_id"] if "copied_from_review_id" in row.keys() else None,
+        copied_from_article_id=row["copied_from_article_id"] if "copied_from_article_id" in row.keys() else None,
         created_at=row["created_at"],
     )
+
+
+def merge_article_provenance_into_survivor(
+    conn: sqlite3.Connection,
+    review_id: str,
+    survivor_id: str,
+    discarded_id: str,
+) -> None:
+    """Ensure the survivor article retains provenance links from all source batches of discarded duplicates."""
+    now = utc_now_iso()
+    for aid, orig_id in ((survivor_id, survivor_id), (discarded_id, discarded_id)):
+        art_row = conn.execute(
+            "SELECT batch_id, raw_payload, created_at FROM articles WHERE id = ? AND review_id = ?",
+            (aid, review_id),
+        ).fetchone()
+        if art_row is not None and art_row["batch_id"]:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO article_source_records (
+                    id, review_id, article_id, batch_id, original_article_id,
+                    source_status, raw_payload, created_at
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)
+                """,
+                (
+                    new_id(),
+                    review_id,
+                    survivor_id,
+                    art_row["batch_id"],
+                    orig_id,
+                    art_row["raw_payload"] or "{}",
+                    art_row["created_at"] or now,
+                ),
+            )
+    src_rows = conn.execute(
+        """
+        SELECT batch_id, original_article_id, source_status, raw_payload, created_at
+        FROM article_source_records
+        WHERE review_id = ? AND article_id = ?
+        """,
+        (review_id, discarded_id),
+    ).fetchall()
+    for sr in src_rows:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO article_source_records (
+                id, review_id, article_id, batch_id, original_article_id,
+                source_status, raw_payload, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id(),
+                review_id,
+                survivor_id,
+                sr["batch_id"],
+                sr["original_article_id"] or discarded_id,
+                sr["source_status"] or "active",
+                sr["raw_payload"] or "{}",
+                sr["created_at"] or now,
+            ),
+        )
 
 
 def _record_duplicate_history(
@@ -520,7 +585,9 @@ def execute_deduplication(
         rows = conn.execute(
             """
             SELECT * FROM articles
-            WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+            WHERE review_id = ?
+              AND dedup_status != 'resolved_duplicate'
+              AND COALESCE(record_status, 'active') = 'active'
             ORDER BY created_at ASC, id ASC
             """,
             (review_id,),
@@ -651,6 +718,7 @@ def execute_deduplication(
 
             if is_auto:
                 merge_missing_metadata_into_survivor(conn, survivor, dup)
+                merge_article_provenance_into_survivor(conn, review_id, survivor["id"], dup["id"])
                 dup["dedup_status"] = DedupStatus.RESOLVED_DUPLICATE.value
                 dup["duplicate_of_id"] = survivor["id"]
                 dup["duplicate_similarity"] = sim
@@ -697,13 +765,13 @@ def execute_deduplication(
 
         resolved_total = int(
             conn.execute(
-                "SELECT COUNT(*) FROM articles WHERE review_id = ? AND dedup_status = 'resolved_duplicate'",
+                "SELECT COUNT(*) FROM articles WHERE review_id = ? AND dedup_status = 'resolved_duplicate' AND COALESCE(record_status, 'active') = 'active'",
                 (review_id,),
             ).fetchone()[0]
         )
         unique_remaining = int(
             conn.execute(
-                "SELECT COUNT(*) FROM articles WHERE review_id = ? AND dedup_status IN ('unique', 'not_duplicate')",
+                "SELECT COUNT(*) FROM articles WHERE review_id = ? AND dedup_status IN ('unique', 'not_duplicate') AND COALESCE(record_status, 'active') = 'active'",
                 (review_id,),
             ).fetchone()[0]
         )
@@ -742,6 +810,7 @@ def fetch_duplicate_pairs(db: Database, review_id: str) -> list[DuplicatePairIte
             WHERE review_id = ?
               AND dedup_status = 'pending_duplicate'
               AND duplicate_of_id IS NOT NULL
+              AND COALESCE(record_status, 'active') = 'active'
             ORDER BY duplicate_similarity DESC, created_at ASC
             """,
             (review_id,),

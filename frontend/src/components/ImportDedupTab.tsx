@@ -3,14 +3,18 @@ import {
   CheckCircle2,
   GitMerge,
   Network,
+  RotateCcw,
   Sparkles,
+  Trash2,
   Upload,
   XCircle,
 } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
 import type {
+  BatchDeletionImpact,
   DuplicatePairItem,
+  DuplicateResolutionHistoryItem,
   ReviewDetail,
   SearchBatchInfo,
   SnowballDirection,
@@ -36,7 +40,10 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
   const [autoResolveOnImport, setAutoResolveOnImport] = useState(false);
 
   const [batches, setBatches] = useState<SearchBatchInfo[]>([]);
+  const [showDeletedBatches, setShowDeletedBatches] = useState(false);
+  const [impactPreview, setImpactPreview] = useState<BatchDeletionImpact | null>(null);
   const [candidates, setCandidates] = useState<DuplicatePairItem[]>([]);
+  const [dupHistory, setDupHistory] = useState<DuplicateResolutionHistoryItem[]>([]);
 
   const [sbDirection, setSbDirection] = useState<SnowballDirection>('both');
   const [sbReport, setSbReport] = useState<SnowballReport | null>(null);
@@ -47,12 +54,14 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
   const loadData = async () => {
     try {
-      const [b, c] = await Promise.all([
-        transport.listBatches(review.id),
+      const [b, c, h] = await Promise.all([
+        transport.listBatches(review.id, showDeletedBatches),
         transport.listDuplicateCandidates(review.id),
+        transport.listDuplicateHistory(review.id, 50),
       ]);
       setBatches(b);
       setCandidates(c);
+      setDupHistory(h);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load batches/duplicates.');
     }
@@ -60,7 +69,7 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
   useEffect(() => {
     void loadData();
-  }, [review.id]);
+  }, [review.id, showDeletedBatches]);
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +151,63 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
       await onReviewChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Resolution failed.');
+    }
+  };
+
+  const handleOpenBatchDeletePreview = async (batchId: string) => {
+    setError(null);
+    try {
+      const preview = await transport.previewBatchDeletion(review.id, batchId);
+      setImpactPreview(preview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Preview failed.');
+    }
+  };
+
+  const handleConfirmDeleteBatch = async () => {
+    if (!impactPreview) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await transport.deleteBatch(review.id, impactPreview.batch_id);
+      setImpactPreview(null);
+      setNotice(
+        `${res.batch.source_name}: ${res.affected_articles_count} moved to Trash, ${res.shared_preserved_count} shared preserved.`
+      );
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete batch failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreBatch = async (batchId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await transport.restoreBatch(review.id, batchId);
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restore batch failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreDuplicate = async (discardedId: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await transport.restoreDuplicate(review.id, discardedId, 'independent');
+      await loadData();
+      await onReviewChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restore duplicate failed.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -279,7 +345,18 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
       {/* Search Batches Table */}
       <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-3">
-        <h3 className="font-semibold text-sm">{t.impBatchesTitle}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold text-sm">{t.impBatchesTitle}</h3>
+          <label className="inline-flex items-center gap-1.5 text-xs text-[var(--crivo-text-secondary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showDeletedBatches}
+              onChange={(e) => setShowDeletedBatches(e.target.checked)}
+              className="accent-emerald-600"
+            />
+            {t.impShowDeletedBatches}
+          </label>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="border-b border-[var(--crivo-border)] text-[var(--crivo-text-secondary)]">
@@ -288,23 +365,67 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
                 <th className="py-2 pr-4">{t.impColMethod}</th>
                 <th className="py-2 pr-4">{t.impColFormat}</th>
                 <th className="py-2 pr-4">{t.impColRecords}</th>
-                <th className="py-2">{t.impColQuery}</th>
+                <th className="py-2 pr-4">{t.impColQuery}</th>
+                {canImport && <th className="py-2 text-right"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--crivo-border)]">
-              {batches.map((b) => (
-                <tr key={b.id}>
-                  <td className="py-2 pr-4 font-medium">{b.source_name}</td>
-                  <td className="py-2 pr-4 font-mono text-[11px]">{b.source_type}</td>
-                  <td className="py-2 pr-4 uppercase font-mono text-[11px]">
-                    {b.file_format}
-                  </td>
-                  <td className="py-2 pr-4 font-semibold">{b.records_imported}</td>
-                  <td className="py-2 font-mono text-[11px] text-[var(--crivo-text-tertiary)] max-w-md truncate">
-                    {b.search_query || b.filename || '-'}
-                  </td>
-                </tr>
-              ))}
+              {batches.map((b) => {
+                const isDeleted = b.status === 'deleted';
+                return (
+                  <tr key={b.id} className={isDeleted ? 'opacity-65' : ''}>
+                    <td className="py-2 pr-4 font-medium">
+                      <span>{b.source_name}</span>
+                      {isDeleted && (
+                        <span className="ml-2 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-500">
+                          {t.impBatchDeletedBadge}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-[11px]">{b.source_type}</td>
+                    <td className="py-2 pr-4 uppercase font-mono text-[11px]">
+                      {b.file_format}
+                    </td>
+                    <td className="py-2 pr-4 font-semibold tabular-nums">
+                      {b.records_imported}
+                      {typeof b.active_articles_count === 'number' && !isDeleted && (
+                        <span className="ml-1 text-[10px] font-normal text-[var(--crivo-text-tertiary)]">
+                          ({b.active_articles_count})
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-4 font-mono text-[11px] text-[var(--crivo-text-tertiary)] max-w-md truncate">
+                      {b.search_query || b.filename || '-'}
+                    </td>
+                    {canImport && (
+                      <td className="py-2 text-right whitespace-nowrap">
+                        {isDeleted ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRestoreBatch(b.id)}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/50 text-emerald-500 px-2 py-0.5 text-[11px] font-medium hover:bg-emerald-500/10 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {t.impBatchRestoreBtn}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleOpenBatchDeletePreview(b.id)}
+                            title={t.impBatchDeleteBtn}
+                            className="inline-flex items-center gap-1 rounded border border-[var(--crivo-border)] text-rose-500 px-2 py-0.5 text-[11px] hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            {t.impBatchDeleteBtn}
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -429,6 +550,100 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Resolved Duplicates History & Recovery */}
+      <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-3">
+        <h3 className="font-semibold text-sm">{t.impDupHistoryTitle}</h3>
+        {dupHistory.length === 0 ? (
+          <p className="text-xs text-[var(--crivo-text-secondary)]">{t.impDupHistoryEmpty}</p>
+        ) : (
+          <div className="space-y-2">
+            {dupHistory.map((item) => {
+              let snapshotTitle = item.discarded_id;
+              try {
+                const parsed = JSON.parse(item.snapshot_json) as { title?: string };
+                if (parsed?.title) snapshotTitle = parsed.title;
+              } catch {
+                // ignore malformed snapshot
+              }
+              return (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="font-medium truncate">{snapshotTitle}</div>
+                    <div className="text-[11px] font-mono text-[var(--crivo-text-tertiary)]">
+                      {item.action} · {item.match_reason}
+                      {item.similarity !== null ? ` (${Math.round(item.similarity * 100)}%)` : ''}
+                    </div>
+                  </div>
+                  {canImport && item.action !== 'restore' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleRestoreDuplicate(item.discarded_id)}
+                      className="inline-flex items-center gap-1 rounded border border-emerald-500/50 text-emerald-500 px-2.5 py-1 text-[11px] font-medium hover:bg-emerald-500/10 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {t.impDupRestoreBtn}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Batch Deletion Impact Preview Modal */}
+      {impactPreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4 shadow-xl text-xs">
+            <h3 className="text-sm font-bold">{t.impBatchImpactTitle}</h3>
+            <p className="font-semibold text-[var(--crivo-text-primary)]">
+              {impactPreview.source_name}
+            </p>
+            <div className="space-y-2 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] p-3">
+              <div className="flex justify-between">
+                <span className="text-[var(--crivo-text-secondary)]">{t.impBatchImpactExclusive}</span>
+                <span className="font-bold text-rose-500 tabular-nums">
+                  {impactPreview.exclusive_articles_count}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--crivo-text-secondary)]">{t.impBatchImpactShared}</span>
+                <span className="font-bold text-emerald-500 tabular-nums">
+                  {impactPreview.shared_preserved_count}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--crivo-text-secondary)]">{t.impBatchImpactDecisions}</span>
+                <span className="font-bold text-amber-500 tabular-nums">
+                  {impactPreview.exclusive_with_decisions_count}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setImpactPreview(null)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmDeleteBatch()}
+                className="rounded-lg bg-rose-600 hover:bg-rose-500 text-white px-3 py-1.5 font-semibold cursor-pointer"
+              >
+                {t.impBatchDeleteBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

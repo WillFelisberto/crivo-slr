@@ -3,6 +3,8 @@ import {
   Bot,
   Check,
   Columns3,
+  Copy,
+  Download,
   FileText,
   FileUp,
   HelpCircle,
@@ -17,6 +19,7 @@ import {
   Sparkles,
   Star,
   Tag,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -28,6 +31,7 @@ import type {
   DecisionValue,
   ReviewDetail,
   ReviewProtocol,
+  ReviewSummary,
   ScreeningHistoryEntry,
   ScreeningStage,
   WorkbenchFacets,
@@ -186,6 +190,26 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyEntries, setHistoryEntries] = useState<ScreeningHistoryEntry[]>([]);
   const saveTimerRef = useRef<number | null>(null);
+
+  // Copy to Review modal state
+  const [copyModalIds, setCopyModalIds] = useState<string[] | null>(null);
+  const [copyTargets, setCopyTargets] = useState<ReviewSummary[]>([]);
+  const [copyTargetId, setCopyTargetId] = useState('');
+  const [copyFields, setCopyFields] = useState<string[]>([
+    'abstract',
+    'authors',
+    'year',
+    'journal',
+    'doi',
+    'pmid',
+    'arxiv_id',
+    'url',
+    'keywords',
+  ]);
+  const [copyPdfs, setCopyPdfs] = useState(false);
+  const [copyLabels, setCopyLabels] = useState(false);
+  const [copySkipDup, setCopySkipDup] = useState(true);
+  const [copyDecisions, setCopyDecisions] = useState(false);
 
   // Side-by-side PDF reader state
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -745,6 +769,115 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
+  const handleSoftDeleteArticles = async (ids: string[]) => {
+    if (!canCurate || ids.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await transport.softDeleteArticles(review.id, ids);
+      setBulkIds(new Set());
+      setNotice(`${res.affected_count} -> ${t.wbTrashView}`);
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Move to trash failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRestoreArticles = async (ids: string[]) => {
+    if (!canCurate || ids.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await transport.restoreArticles(review.id, ids);
+      setBulkIds(new Set());
+      setNotice(`${res.affected_count} -> ${t.wbActiveView}`);
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Restore failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePurgeArticles = async (ids: string[]) => {
+    if (review.my_role !== 'owner' || ids.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await transport.purgeDeletedArticles(review.id, ids, true);
+      setBulkIds(new Set());
+      setNotice(`${t.wbPurgeArticles}: ${res.affected_count}`);
+      await loadWorkbench();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Purge failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportTrashCsv = async () => {
+    setError(null);
+    try {
+      const text = await transport.exportArticlesText(review.id, 'csv', 'deleted');
+      const blob = new Blob([text], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `crivo_${review.id}_trash.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Trash export failed.');
+    }
+  };
+
+  const openCopyModal = async (ids: string[]) => {
+    if (!canCurate || ids.length === 0) return;
+    setError(null);
+    setCopyDecisions(false);
+    setCopyModalIds(ids);
+    try {
+      const allActive = await transport.listReviews('active');
+      const others = allActive.filter((r) => r.id !== review.id);
+      setCopyTargets(others);
+      setCopyTargetId(others[0]?.id ?? '');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load reviews.');
+    }
+  };
+
+  const handleSubmitCopy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!copyModalIds || !copyTargetId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await transport.copyArticlesBetweenReviews(review.id, {
+        target_review_id: copyTargetId,
+        article_ids: copyModalIds,
+        fields: copyFields,
+        copy_pdfs: copyPdfs,
+        copy_labels: copyLabels,
+        skip_duplicates: copySkipDup,
+        copy_decisions: review.blind_mode ? false : copyDecisions,
+      });
+      setCopyModalIds(null);
+      setBulkIds(new Set());
+      setNotice(
+        `${t.copyResultNotice}: ${res.copied_count} copied, ${res.skipped_duplicate_count} skipped, ${res.pdfs_copied_count} PDFs.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Copy failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const clearAllFilters = () => {
     setSearchInput('');
     setFilters({ screening_stage: screeningStage, sort_by: 'created_asc', limit: 200 });
@@ -973,48 +1106,109 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
       )}
 
       {/* Bulk Action Bar */}
-      {bulkIds.size > 0 && canVote && (
+      {bulkIds.size > 0 && (canVote || canCurate) && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="font-semibold text-emerald-500 tabular-nums">
             {bulkIds.size} {t.wbBulkSelected}
           </span>
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={bulkReason}
-              onChange={(e) => setBulkReason(e.target.value)}
-              aria-label={t.wbReasonPlaceholder}
-              className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1 text-xs min-w-[200px]"
-            >
-              <option value="">{t.wbReasonPlaceholder}</option>
-              {review.protocol.exclusion_reasons.map((r, i) => (
-                <option key={r} value={r}>
-                  [{i + 1}] {r}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() => void handleBulkVote('include')}
-              className="rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
-            >
-              {t.wbInclude}
-            </button>
-            {screeningStage === 'tiab' && (
-              <button
-                type="button"
-                onClick={() => void handleBulkVote('maybe')}
-                className="rounded bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
-              >
-                {t.wbMaybe}
-              </button>
+            {filters.record_status === 'deleted' ? (
+              <>
+                {canCurate && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRestoreArticles(Array.from(bulkIds))}
+                    className="inline-flex items-center gap-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    {t.wbRestoreArticles}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleExportTrashCsv()}
+                  className="inline-flex items-center gap-1 rounded border border-[var(--crivo-border)] px-2.5 py-1 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {t.wbExportTrashCsv}
+                </button>
+                {review.my_role === 'owner' && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePurgeArticles(Array.from(bulkIds))}
+                    className="inline-flex items-center gap-1 rounded bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {t.wbPurgeArticles}
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                {canVote && (
+                  <>
+                    <select
+                      value={bulkReason}
+                      onChange={(e) => setBulkReason(e.target.value)}
+                      aria-label={t.wbReasonPlaceholder}
+                      className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1 text-xs min-w-[200px]"
+                    >
+                      <option value="">{t.wbReasonPlaceholder}</option>
+                      {review.protocol.exclusion_reasons.map((r, i) => (
+                        <option key={r} value={r}>
+                          [{i + 1}] {r}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkVote('include')}
+                      className="rounded bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                    >
+                      {t.wbInclude}
+                    </button>
+                    {screeningStage === 'tiab' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleBulkVote('maybe')}
+                        className="rounded bg-amber-600 hover:bg-amber-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                      >
+                        {t.wbMaybe}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkVote('exclude')}
+                      className="rounded bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
+                    >
+                      {t.wbExclude}
+                    </button>
+                  </>
+                )}
+                {canCurate && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void openCopyModal(Array.from(bulkIds))}
+                      className="inline-flex items-center gap-1 rounded border border-teal-500/50 text-teal-600 dark:text-teal-400 px-2.5 py-1 font-medium cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {t.wbCopyToReview}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSoftDeleteArticles(Array.from(bulkIds))}
+                      className="inline-flex items-center gap-1 rounded border border-rose-500/40 text-rose-500 px-2.5 py-1 font-medium cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      {t.wbMoveToTrash}
+                    </button>
+                  </>
+                )}
+              </>
             )}
-            <button
-              type="button"
-              onClick={() => void handleBulkVote('exclude')}
-              className="rounded bg-rose-600 hover:bg-rose-500 text-white px-2.5 py-1 font-semibold cursor-pointer"
-            >
-              {t.wbExclude}
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -1050,6 +1244,42 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                 {t.wbClearFilters}
               </button>
             </div>
+
+            {/* Corpus / Trash Switcher */}
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--crivo-border)] p-0.5 bg-[var(--crivo-bg-primary)] text-[11px]">
+              <button
+                type="button"
+                onClick={() => toggleFacet({ record_status: 'active' })}
+                className={`rounded px-2 py-1 font-medium cursor-pointer ${
+                  filters.record_status !== 'deleted'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-[var(--crivo-text-secondary)]'
+                }`}
+              >
+                {t.wbActiveView} ({facets.total_active_articles})
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFacet({ record_status: 'deleted' })}
+                className={`rounded px-2 py-1 font-medium cursor-pointer ${
+                  filters.record_status === 'deleted'
+                    ? 'bg-rose-600 text-white'
+                    : 'text-[var(--crivo-text-secondary)]'
+                }`}
+              >
+                {t.wbTrashView} ({facets.deleted_articles_count ?? 0})
+              </button>
+            </div>
+            {filters.record_status === 'deleted' && (
+              <button
+                type="button"
+                onClick={() => void handleExportTrashCsv()}
+                className="w-full inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-[11px] hover:border-emerald-500 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                {t.wbExportTrashCsv}
+              </button>
+            )}
 
             {/* 1. My Decisions */}
             <FacetGroup title={t.facetMyDecisions}>
@@ -1621,6 +1851,38 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
                           <RotateCcw className="w-3.5 h-3.5" />
                           <span>{t.wbUndo}</span>
                         </button>
+                        {canCurate && (
+                          filters.record_status === 'deleted' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleRestoreArticles([activeView.article.id])}
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/50 text-emerald-500 px-2.5 py-1.5 text-xs font-medium cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              {t.wbRestoreArticles}
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void openCopyModal([activeView.article.id])}
+                                title={t.wbCopyToReview}
+                                className="inline-flex items-center gap-1 rounded-lg border border-[var(--crivo-border)] px-2.5 py-1.5 text-xs hover:border-teal-600 cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>{t.wbCopyToReview}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleSoftDeleteArticles([activeView.article.id])}
+                                title={t.wbMoveToTrash}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 text-rose-500 px-2.5 py-1.5 text-xs hover:bg-rose-500/10 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between text-[11px]">
@@ -1968,6 +2230,158 @@ export const WorkbenchTab: React.FC<WorkbenchTabProps> = ({
               ))}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Copy References to Review Modal */}
+      {copyModalIds && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={handleSubmitCopy}
+            className="w-full max-w-lg rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4 shadow-xl text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">
+                {t.copyModalTitle} ({copyModalIds.length})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCopyModalIds(null)}
+                className="text-xs text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+
+            {copyTargets.length === 0 ? (
+              <p className="text-amber-500">{t.copyNoOtherReview}</p>
+            ) : (
+              <>
+                <div className="space-y-1">
+                  <label className="block font-medium text-[var(--crivo-text-secondary)]">
+                    {t.copyTargetReview}
+                  </label>
+                  <select
+                    required
+                    value={copyTargetId}
+                    onChange={(e) => setCopyTargetId(e.target.value)}
+                    className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs"
+                  >
+                    {copyTargets.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.title} ({r.framework})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="font-medium text-[var(--crivo-text-secondary)]">
+                    {t.copyFieldsLabel}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      'abstract',
+                      'authors',
+                      'year',
+                      'journal',
+                      'doi',
+                      'pmid',
+                      'arxiv_id',
+                      'url',
+                      'keywords',
+                    ].map((field) => {
+                      const checked = copyFields.includes(field);
+                      return (
+                        <label
+                          key={field}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--crivo-border)] px-2 py-1 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) =>
+                              setCopyFields((prev) =>
+                                e.target.checked
+                                  ? [...prev, field]
+                                  : prev.filter((f) => f !== field)
+                              )
+                            }
+                            className="accent-emerald-600"
+                          />
+                          <span>{field}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copyPdfs}
+                      onChange={(e) => setCopyPdfs(e.target.checked)}
+                      className="accent-emerald-600"
+                    />
+                    {t.copyPdfsOption}
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copyLabels}
+                      onChange={(e) => setCopyLabels(e.target.checked)}
+                      className="accent-emerald-600"
+                    />
+                    {t.copyLabelsOption}
+                  </label>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copySkipDup}
+                      onChange={(e) => setCopySkipDup(e.target.checked)}
+                      className="accent-emerald-600"
+                    />
+                    {t.copySkipDupOption}
+                  </label>
+                  <label className="flex items-start gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      disabled={review.blind_mode}
+                      checked={!review.blind_mode && copyDecisions}
+                      onChange={(e) => setCopyDecisions(e.target.checked)}
+                      className="mt-0.5 accent-emerald-600"
+                    />
+                    <span className={review.blind_mode ? 'opacity-60' : ''}>
+                      {t.copyDecisionsOption}
+                      {review.blind_mode && (
+                        <span className="block text-[11px] text-amber-500">
+                          {t.copyDecisionsBlindNotice}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                </div>
+              </>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCopyModalIds(null)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={busy || copyTargets.length === 0 || !copyTargetId}
+                className="rounded-lg bg-teal-700 hover:bg-teal-600 disabled:opacity-40 text-white px-3 py-1.5 font-semibold cursor-pointer"
+              >
+                {t.copySubmitBtn}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

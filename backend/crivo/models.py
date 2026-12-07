@@ -602,6 +602,12 @@ class ReviewSummary(BaseModel):
     my_role: ReviewRole
     member_count: int
     total_articles: int
+    lifecycle_status: Literal["active", "archived", "deleted"] = "active"
+    archived_at: str | None = None
+    archived_by: str | None = None
+    deleted_at: str | None = None
+    deleted_by: str | None = None
+    retention_days: int = 30
     created_by: str
     created_at: str
     updated_at: str
@@ -622,6 +628,12 @@ class ReviewDetail(BaseModel):
     protocol: ReviewProtocol
     members: list[ReviewMemberInfo]
     total_articles: int
+    lifecycle_status: Literal["active", "archived", "deleted"] = "active"
+    archived_at: str | None = None
+    archived_by: str | None = None
+    deleted_at: str | None = None
+    deleted_by: str | None = None
+    retention_days: int = 30
     created_by: str
     created_at: str
     updated_at: str
@@ -693,8 +705,37 @@ class SearchBatchInfo(BaseModel):
     filename: str
     file_format: ReferenceFormat
     records_imported: int
+    status: Literal["active", "deleted"] = "active"
+    deleted_at: str | None = None
+    deleted_by: str | None = None
+    active_articles_count: int = 0
     created_by: str
     created_at: str
+
+
+class BatchDeletionImpact(BaseModel):
+    """Preview of impact before logically deleting a Search Batch."""
+
+    model_config = ConfigDict(frozen=True)
+
+    batch_id: str
+    source_name: str
+    total_linked_articles: int
+    exclusive_articles_count: int
+    shared_preserved_count: int
+    exclusive_with_decisions_count: int
+    exclusive_article_ids: list[str] = Field(default_factory=list)
+    shared_article_ids: list[str] = Field(default_factory=list)
+
+
+class BatchLifecycleResult(BaseModel):
+    """Outcome of a batch delete/restore operation."""
+
+    model_config = ConfigDict(frozen=True)
+
+    batch: SearchBatchInfo
+    affected_articles_count: int
+    shared_preserved_count: int
 
 
 class ArticleRecord(BaseModel):
@@ -732,7 +773,58 @@ class ArticleRecord(BaseModel):
     labels: list[str] = Field(default_factory=list)
     pdf_status: PdfStatus = PdfStatus.NONE
     is_pilot: bool = False
+    record_status: Literal["active", "deleted"] = "active"
+    deleted_at: str | None = None
+    deleted_by: str | None = None
+    copied_from_review_id: str | None = None
+    copied_from_article_id: str | None = None
     created_at: str
+
+
+class ArticleLifecycleRequest(BaseModel):
+    """Request to soft-delete, restore, or permanently purge articles."""
+
+    article_ids: list[str] = Field(min_length=1)
+    reason: str = ""
+    confirm: bool = False
+
+
+class ArticleLifecycleResult(BaseModel):
+    """Result summary for article lifecycle actions."""
+
+    model_config = ConfigDict(frozen=True)
+
+    review_id: str
+    action: Literal["soft_delete", "restore", "purge"]
+    affected_count: int
+    article_ids: list[str] = Field(default_factory=list)
+
+
+class CopyArticlesRequest(BaseModel):
+    """Request to copy selected references between reviews."""
+
+    target_review_id: str = Field(min_length=1)
+    article_ids: list[str] = Field(min_length=1)
+    fields: list[str] | None = None
+    copy_pdfs: bool = False
+    copy_labels: bool = False
+    copy_decisions: bool = False
+    skip_duplicates: bool = True
+
+
+class CopyArticlesResult(BaseModel):
+    """Result summary for copying references between reviews."""
+
+    model_config = ConfigDict(frozen=True)
+
+    source_review_id: str
+    target_review_id: str
+    target_batch_id: str
+    copied_count: int
+    skipped_duplicate_count: int
+    pdfs_copied_count: int
+    copied_article_ids: list[str] = Field(default_factory=list)
+    skipped_article_ids: list[str] = Field(default_factory=list)
 
 
 class DeduplicationReport(BaseModel):
@@ -1019,6 +1111,7 @@ class WorkbenchFilterParams(BaseModel):
 
     stage: ArticleStage | None = None
     screening_stage: ScreeningStage = ScreeningStage.TIAB
+    record_status: Literal["active", "deleted", "all"] = "active"
     my_decision: Literal["undecided", "include", "exclude", "maybe"] | None = None
     consensus_filter: Literal[
         "undecided", "include", "exclude", "maybe", "conflict"
@@ -1179,6 +1272,7 @@ class WorkbenchFacets(BaseModel):
     languages: dict[str, int]
     publication_types: dict[str, int]
     pilot: dict[str, int] = Field(default_factory=dict)
+    deleted_articles_count: int = 0
 
 
 class PrismaSourceCount(BaseModel):
@@ -1213,6 +1307,7 @@ class PrismaFlowReport(BaseModel):
     studies_included: int
     reports_included: int = 0
     reports_retrieved: int = 0
+    records_removed_administratively: int = 0
     reconciliation_errors: list[str] = Field(default_factory=list)
     markdown: str
 

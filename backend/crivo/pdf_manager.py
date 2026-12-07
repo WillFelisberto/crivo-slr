@@ -333,7 +333,9 @@ def bulk_match_and_attach_pdfs(
             """
             SELECT id, title, normalized_title, doi, pmid, arxiv_id
             FROM articles
-            WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+            WHERE review_id = ?
+              AND dedup_status != 'resolved_duplicate'
+              AND COALESCE(record_status, 'active') = 'active'
             """,
             (review_id,),
         ).fetchall()
@@ -589,6 +591,7 @@ def fetch_open_access_pdfs_for_review(
                 FROM articles
                 WHERE review_id = ?
                   AND dedup_status != 'resolved_duplicate'
+                  AND COALESCE(record_status, 'active') = 'active'
                   AND id IN ({placeholders})
                 ORDER BY created_at ASC
                 """,
@@ -602,6 +605,7 @@ def fetch_open_access_pdfs_for_review(
                 FROM articles
                 WHERE review_id = ?
                   AND dedup_status != 'resolved_duplicate'
+                  AND COALESCE(record_status, 'active') = 'active'
                   AND stage IN ('fulltext', 'included')
                 ORDER BY created_at ASC
                 """,
@@ -612,7 +616,9 @@ def fetch_open_access_pdfs_for_review(
                     """
                     SELECT id, title, doi, pmid, arxiv_id, pdf_status
                     FROM articles
-                    WHERE review_id = ? AND dedup_status != 'resolved_duplicate'
+                    WHERE review_id = ?
+                      AND dedup_status != 'resolved_duplicate'
+                      AND COALESCE(record_status, 'active') = 'active'
                     ORDER BY created_at ASC
                     """,
                     (review_id,),

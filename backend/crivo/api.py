@@ -29,16 +29,22 @@ from crivo.models import (
     ArticleExtractionsView,
     ArticleFullTextResponse,
     ArticleInput,
+    ArticleLifecycleRequest,
+    ArticleLifecycleResult,
     ArticlePdfInfo,
     ArticleRecord,
     ArticleScreeningView,
     AuditLogEntry,
     AuthTokenResponse,
+    BatchDeletionImpact,
+    BatchLifecycleResult,
     BulkPdfUploadReport,
     CalibrationSampleReport,
     ChangePasswordRequest,
     ComputeRatingsReport,
     ConflictItem,
+    CopyArticlesRequest,
+    CopyArticlesResult,
     DeduplicationReport,
     DuplicatePairItem,
     EvidenceLocationMatch,
@@ -141,6 +147,15 @@ class DedupResolvePayload(BaseModel):
     duplicate_article_id: str = Field(min_length=1)
     action: Literal["confirm_duplicate", "not_duplicate"]
     keep_article_id: str | None = None
+
+
+class DedupRestorePayload(BaseModel):
+    discarded_article_id: str = Field(min_length=1)
+    restore_as: Literal["independent", "not_duplicate"] = "independent"
+
+
+class RetentionPayload(BaseModel):
+    retention_days: int = Field(ge=1, le=3650)
 
 
 class ScreeningDecisionsSubmitPayload(BaseModel):
@@ -315,8 +330,11 @@ def create_app(
     # -------------------------------------------------------------------------
 
     @app.get("/api/reviews", response_model=list[ReviewSummary])
-    def list_reviews(user: UserPublic = Depends(get_current_user)) -> list[ReviewSummary]:
-        return service.list_reviews(user.id)
+    def list_reviews(
+        status: Literal["active", "archived", "deleted", "all"] = Query("active"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[ReviewSummary]:
+        return service.list_reviews(user.id, status_filter=status)
 
     @app.post("/api/reviews", response_model=ReviewDetail, status_code=201)
     def create_review(
@@ -340,12 +358,49 @@ def create_app(
     ) -> ReviewDetail:
         return service.update_review_metadata(review_id, user.id, req)
 
+    @app.post("/api/reviews/{review_id}/archive", response_model=ReviewDetail)
+    def archive_review(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewDetail:
+        return service.archive_review(review_id, user.id)
+
+    @app.post("/api/reviews/{review_id}/unarchive", response_model=ReviewDetail)
+    def unarchive_review(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewDetail:
+        return service.unarchive_review(review_id, user.id)
+
+    @app.post("/api/reviews/{review_id}/soft-delete", response_model=ReviewDetail)
+    def soft_delete_review(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewDetail:
+        return service.soft_delete_review(review_id, user.id)
+
+    @app.post("/api/reviews/{review_id}/restore", response_model=ReviewDetail)
+    def restore_review(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewDetail:
+        return service.restore_review(review_id, user.id)
+
+    @app.patch("/api/reviews/{review_id}/retention", response_model=ReviewDetail)
+    def update_review_retention(
+        review_id: str,
+        payload: RetentionPayload,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ReviewDetail:
+        return service.update_review_retention(review_id, user.id, payload.retention_days)
+
     @app.delete("/api/reviews/{review_id}", status_code=204)
     def delete_review(
         review_id: str,
+        confirm_title: str | None = Query(None),
         user: UserPublic = Depends(get_current_user),
     ) -> Response:
-        service.delete_review(review_id, user.id)
+        service.delete_review(review_id, user.id, confirm_title=confirm_title)
         return Response(status_code=204)
 
     @app.post("/api/reviews/{review_id}/blind", response_model=ReviewDetail)
@@ -547,9 +602,45 @@ def create_app(
     @app.get("/api/reviews/{review_id}/batches", response_model=list[SearchBatchInfo])
     def list_batches(
         review_id: str,
+        include_deleted: bool = Query(False),
         user: UserPublic = Depends(get_current_user),
     ) -> list[SearchBatchInfo]:
-        return service.list_search_batches(review_id, user.id)
+        return service.list_search_batches(
+            review_id, user.id, include_deleted=include_deleted
+        )
+
+    @app.get(
+        "/api/reviews/{review_id}/batches/{batch_id}/delete-preview",
+        response_model=BatchDeletionImpact,
+    )
+    def preview_batch_deletion(
+        review_id: str,
+        batch_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BatchDeletionImpact:
+        return service.preview_batch_deletion(review_id, user.id, batch_id)
+
+    @app.delete(
+        "/api/reviews/{review_id}/batches/{batch_id}",
+        response_model=BatchLifecycleResult,
+    )
+    def delete_batch(
+        review_id: str,
+        batch_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BatchLifecycleResult:
+        return service.delete_search_batch(review_id, user.id, batch_id)
+
+    @app.post(
+        "/api/reviews/{review_id}/batches/{batch_id}/restore",
+        response_model=BatchLifecycleResult,
+    )
+    def restore_batch(
+        review_id: str,
+        batch_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> BatchLifecycleResult:
+        return service.restore_search_batch(review_id, user.id, batch_id)
 
     @app.post(
         "/api/reviews/{review_id}/import/file",
@@ -653,6 +744,73 @@ def create_app(
             action=payload.action,
             keep_article_id=payload.keep_article_id,
         )
+
+    @app.get("/api/reviews/{review_id}/dedup/history")
+    def list_dedup_history(
+        review_id: str,
+        limit: int = Query(100, ge=1, le=500),
+        user: UserPublic = Depends(get_current_user),
+    ) -> list[dict[str, Any]]:
+        return service.list_duplicate_resolution_history(
+            review_id, user.id, limit=limit
+        )
+
+    @app.post("/api/reviews/{review_id}/dedup/restore", response_model=ArticleRecord)
+    def restore_dedup_article(
+        review_id: str,
+        payload: DedupRestorePayload,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleRecord:
+        return service.restore_duplicate(
+            review_id,
+            user.id,
+            discarded_article_id=payload.discarded_article_id,
+            restore_as=payload.restore_as,
+        )
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/soft-delete",
+        response_model=ArticleLifecycleResult,
+    )
+    def soft_delete_articles(
+        review_id: str,
+        payload: ArticleLifecycleRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleLifecycleResult:
+        return service.soft_delete_articles(review_id, user.id, payload)
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/restore",
+        response_model=ArticleLifecycleResult,
+    )
+    def restore_articles(
+        review_id: str,
+        payload: ArticleLifecycleRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleLifecycleResult:
+        return service.restore_articles(review_id, user.id, payload)
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/purge",
+        response_model=ArticleLifecycleResult,
+    )
+    def purge_articles(
+        review_id: str,
+        payload: ArticleLifecycleRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ArticleLifecycleResult:
+        return service.purge_deleted_articles(review_id, user.id, payload)
+
+    @app.post(
+        "/api/reviews/{review_id}/articles/copy",
+        response_model=CopyArticlesResult,
+    )
+    def copy_articles(
+        review_id: str,
+        payload: CopyArticlesRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> CopyArticlesResult:
+        return service.copy_articles_between_reviews(review_id, user.id, payload)
 
     # -------------------------------------------------------------------------
     # Workbench, Screening (Blind Mode) & Compute Ratings
@@ -1087,6 +1245,7 @@ def create_app(
         review_id: str,
         export_format: Literal["ris", "bib", "csv"],
         include_resolved_duplicates: bool = Query(False),
+        record_status: Literal["active", "deleted", "all"] = Query("active"),
         user: UserPublic = Depends(get_current_user),
     ) -> PlainTextResponse:
         text = service.export_review_articles(
@@ -1094,6 +1253,7 @@ def create_app(
             user.id,
             export_format=export_format,
             include_resolved_duplicates=include_resolved_duplicates,
+            record_status=record_status,
         )
         media_map = {
             "ris": "application/x-research-info-systems",

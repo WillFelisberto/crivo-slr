@@ -687,6 +687,17 @@ def test_migration_preserves_legacy_data_and_constraints(tmp_path: Path) -> None
             undoes_history_id TEXT REFERENCES screening_decision_history(id),
             created_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS article_source_records (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            batch_id TEXT NOT NULL REFERENCES search_batches(id) ON DELETE CASCADE,
+            original_article_id TEXT,
+            source_status TEXT NOT NULL DEFAULT 'active' CHECK (source_status IN ('active', 'deleted')),
+            raw_payload TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            UNIQUE (article_id, batch_id)
+        );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);
         CREATE INDEX IF NOT EXISTS idx_articles_review_stage ON articles(review_id, stage);
@@ -932,6 +943,17 @@ def test_migration_validates_indexes_and_foreign_keys(tmp_path: Path) -> None:
             target_version INTEGER NOT NULL DEFAULT 1,
             undoes_history_id TEXT REFERENCES screening_decision_history(id),
             created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS article_source_records (
+            id TEXT PRIMARY KEY,
+            review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+            article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+            batch_id TEXT NOT NULL REFERENCES search_batches(id) ON DELETE CASCADE,
+            original_article_id TEXT,
+            source_status TEXT NOT NULL DEFAULT 'active' CHECK (source_status IN ('active', 'deleted')),
+            raw_payload TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL,
+            UNIQUE (article_id, batch_id)
         );
         CREATE INDEX IF NOT EXISTS idx_review_members_user ON review_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_search_batches_review ON search_batches(review_id);

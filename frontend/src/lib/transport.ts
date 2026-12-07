@@ -7,17 +7,23 @@ import type {
   ArticleAnnotationRecord,
   ArticleExtractionsView,
   ArticleFullTextResponse,
+  ArticleLifecycleResult,
   ArticleRecord,
   ArticleScreeningView,
   AuditLogEntry,
   AuthTokenResponse,
+  BatchDeletionImpact,
+  BatchLifecycleResult,
   BulkPdfUploadReport,
   CalibrationSampleReport,
   ComputeRatingsReport,
   ConflictItem,
+  CopyArticlesRequest,
+  CopyArticlesResult,
   DecisionValue,
   DeduplicationReport,
   DuplicatePairItem,
+  DuplicateResolutionHistoryItem,
   EvidenceLocationMatch,
   ExtractionRecord,
   ExtractionSchemaRecord,
@@ -33,6 +39,7 @@ import type {
   ReviewCreatePayload,
   ReviewDetail,
   ReviewInvitationInfo,
+  ReviewLifecycleFilter,
   ReviewMemberInfo,
   ReviewRole,
   ReviewSummary,
@@ -352,9 +359,9 @@ class TransportClient {
   // Reviews, Governance, Team & Backup
   // ---------------------------------------------------------------------------
 
-  public async listReviews(): Promise<ReviewSummary[]> {
-    if (this.mode === 'mcp') return this.mcpCall('app_list_reviews');
-    return this.http('/api/reviews');
+  public async listReviews(status: ReviewLifecycleFilter = 'active'): Promise<ReviewSummary[]> {
+    if (this.mode === 'mcp') return this.mcpCall('app_list_reviews', { status });
+    return this.http(`/api/reviews?status=${encodeURIComponent(status)}`);
   }
 
   public async createReview(payload: ReviewCreatePayload): Promise<ReviewDetail> {
@@ -367,11 +374,52 @@ class TransportClient {
     return this.http(`/api/reviews/${reviewId}`);
   }
 
-  public async deleteReview(reviewId: string): Promise<void> {
+  public async archiveReview(reviewId: string): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_archive_review', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}/archive`, { method: 'POST' });
+  }
+
+  public async unarchiveReview(reviewId: string): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_unarchive_review', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}/unarchive`, { method: 'POST' });
+  }
+
+  public async softDeleteReview(reviewId: string): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_soft_delete_review', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}/soft-delete`, { method: 'POST' });
+  }
+
+  public async restoreReview(reviewId: string): Promise<ReviewDetail> {
+    if (this.mode === 'mcp') return this.mcpCall('app_restore_review', { review_id: reviewId });
+    return this.http(`/api/reviews/${reviewId}/restore`, { method: 'POST' });
+  }
+
+  public async updateReviewRetention(
+    reviewId: string,
+    retentionDays: number
+  ): Promise<ReviewDetail> {
     if (this.mode === 'mcp') {
-      throw new Error('Review deletion is only available from the Web/Docker interface.');
+      throw new Error('Retention configuration via MCP not configured; use REST/Web.');
     }
-    await this.http<void>(`/api/reviews/${reviewId}`, { method: 'DELETE' });
+    return this.http(`/api/reviews/${reviewId}/retention`, {
+      method: 'PATCH',
+      body: JSON.stringify({ retention_days: retentionDays }),
+    });
+  }
+
+  public async deleteReview(reviewId: string, confirmTitle?: string): Promise<void> {
+    if (this.mode === 'mcp') {
+      await this.mcpCall('app_delete_review', {
+        review_id: reviewId,
+        confirm_title: confirmTitle ?? null,
+      });
+      return;
+    }
+    const qs =
+      confirmTitle !== undefined
+        ? `?confirm_title=${encodeURIComponent(confirmTitle)}`
+        : '';
+    await this.http<void>(`/api/reviews/${reviewId}${qs}`, { method: 'DELETE' });
   }
 
   public async setBlindMode(reviewId: string, blindMode: boolean): Promise<ReviewDetail> {
@@ -539,9 +587,164 @@ class TransportClient {
   // Import, Snowballing, Deduplication & Audit Log
   // ---------------------------------------------------------------------------
 
-  public async listBatches(reviewId: string): Promise<SearchBatchInfo[]> {
-    if (this.mode === 'mcp') return this.mcpCall('app_list_batches', { review_id: reviewId });
-    return this.http(`/api/reviews/${reviewId}/batches`);
+  public async listBatches(
+    reviewId: string,
+    includeDeleted = false
+  ): Promise<SearchBatchInfo[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_batches', {
+        review_id: reviewId,
+        include_deleted: includeDeleted,
+      });
+    }
+    return this.http(
+      `/api/reviews/${reviewId}/batches?include_deleted=${String(includeDeleted)}`
+    );
+  }
+
+  public async previewBatchDeletion(
+    reviewId: string,
+    batchId: string
+  ): Promise<BatchDeletionImpact> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_preview_batch_deletion', {
+        review_id: reviewId,
+        batch_id: batchId,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/batches/${batchId}/delete-preview`);
+  }
+
+  public async deleteBatch(
+    reviewId: string,
+    batchId: string
+  ): Promise<BatchLifecycleResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_delete_batch', {
+        review_id: reviewId,
+        batch_id: batchId,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/batches/${batchId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  public async restoreBatch(
+    reviewId: string,
+    batchId: string
+  ): Promise<BatchLifecycleResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_restore_batch', {
+        review_id: reviewId,
+        batch_id: batchId,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/batches/${batchId}/restore`, {
+      method: 'POST',
+    });
+  }
+
+  public async listDuplicateHistory(
+    reviewId: string,
+    limit = 100
+  ): Promise<DuplicateResolutionHistoryItem[]> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_list_duplicate_history', {
+        review_id: reviewId,
+        limit,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/dedup/history?limit=${limit}`);
+  }
+
+  public async restoreDuplicate(
+    reviewId: string,
+    discardedArticleId: string,
+    restoreAs: 'independent' | 'not_duplicate' = 'independent'
+  ): Promise<ArticleRecord> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_restore_duplicate', {
+        review_id: reviewId,
+        discarded_article_id: discardedArticleId,
+        restore_as: restoreAs,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/dedup/restore`, {
+      method: 'POST',
+      body: JSON.stringify({
+        discarded_article_id: discardedArticleId,
+        restore_as: restoreAs,
+      }),
+    });
+  }
+
+  public async softDeleteArticles(
+    reviewId: string,
+    articleIds: string[],
+    reason = ''
+  ): Promise<ArticleLifecycleResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_soft_delete_articles', {
+        review_id: reviewId,
+        article_ids: articleIds,
+        reason,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/soft-delete`, {
+      method: 'POST',
+      body: JSON.stringify({ article_ids: articleIds, reason }),
+    });
+  }
+
+  public async restoreArticles(
+    reviewId: string,
+    articleIds: string[]
+  ): Promise<ArticleLifecycleResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_restore_articles', {
+        review_id: reviewId,
+        article_ids: articleIds,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ article_ids: articleIds }),
+    });
+  }
+
+  public async purgeDeletedArticles(
+    reviewId: string,
+    articleIds: string[],
+    confirm = true
+  ): Promise<ArticleLifecycleResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_purge_deleted_articles', {
+        review_id: reviewId,
+        article_ids: articleIds,
+        confirm,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/articles/purge`, {
+      method: 'POST',
+      body: JSON.stringify({ article_ids: articleIds, confirm }),
+    });
+  }
+
+  public async copyArticlesBetweenReviews(
+    sourceReviewId: string,
+    payload: CopyArticlesRequest
+  ): Promise<CopyArticlesResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_copy_articles', {
+        review_id: sourceReviewId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${sourceReviewId}/articles/copy`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   public async importReferenceFile(
@@ -1142,21 +1345,24 @@ class TransportClient {
 
   public async exportArticlesText(
     reviewId: string,
-    exportFormat: 'ris' | 'bib' | 'csv'
+    exportFormat: 'ris' | 'bib' | 'csv',
+    recordStatus: 'active' | 'deleted' | 'all' = 'active'
   ): Promise<string> {
     if (this.mode === 'mcp') {
       const res = await this.mcpCall<{ content: string }>('app_export_articles', {
         review_id: reviewId,
         export_format: exportFormat,
+        record_status: recordStatus,
       });
       return res.content;
     }
     const headers = new Headers();
     const token = this.getToken();
     if (token) headers.set('Authorization', `Bearer ${token}`);
-    const resp = await fetch(`/api/reviews/${reviewId}/export/${exportFormat}`, {
-      headers,
-    });
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export/${exportFormat}?record_status=${encodeURIComponent(recordStatus)}`,
+      { headers }
+    );
     if (!resp.ok) throw new Error(`Export failed (HTTP ${resp.status}).`);
     return await resp.text();
   }

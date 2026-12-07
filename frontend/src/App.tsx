@@ -22,6 +22,8 @@ import { DICTIONARIES, type Locale } from './i18n';
 import { transport, type SurfaceMode } from './lib/transport';
 import type { ReviewDetail, ReviewSummary, UserPublic } from './types/crivo';
 
+type ReviewStatusFilter = 'active' | 'archived' | 'deleted';
+
 type ActiveTab =
   | 'protocol'
   | 'import'
@@ -81,6 +83,7 @@ export const App: React.FC = () => {
   const [user, setUser] = useState<UserPublic | null>(null);
 
   const [reviews, setReviews] = useState<ReviewSummary[]>([]);
+  const [reviewFilter, setReviewFilter] = useState<ReviewStatusFilter>('active');
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [activeReview, setActiveReview] = useState<ReviewDetail | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('protocol');
@@ -108,10 +111,10 @@ export const App: React.FC = () => {
     }
   }, [locale]);
 
-  const loadReviews = useCallback(async () => {
+  const loadReviews = useCallback(async (status: ReviewStatusFilter = 'active') => {
     setLoadingReviews(true);
     try {
-      const list = await transport.listReviews();
+      const list = await transport.listReviews(status);
       setReviews(list);
     } finally {
       setLoadingReviews(false);
@@ -361,8 +364,13 @@ export const App: React.FC = () => {
             t={t}
             surfaceMode={surfaceMode}
             reviews={reviews}
+            reviewFilter={reviewFilter}
+            onFilterChange={(next) => {
+              setReviewFilter(next);
+              void loadReviews(next);
+            }}
             loading={loadingReviews}
-            onRefresh={loadReviews}
+            onRefresh={() => loadReviews(reviewFilter)}
             onSelectReview={(id) => void openReview(id)}
           />
         </main>

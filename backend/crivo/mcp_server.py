@@ -504,8 +504,10 @@ def create_mcp_server(
         return {"changed": True}
 
     @mcp.tool(meta=APP_ONLY_META)
-    def app_list_reviews() -> list[dict[str, Any]]:
-        return [r.model_dump() for r in service.list_reviews(owner.id)]
+    def app_list_reviews(
+        status: Literal["active", "archived", "deleted", "all"] = "active",
+    ) -> list[dict[str, Any]]:
+        return [r.model_dump() for r in service.list_reviews(owner.id, status_filter=status)]
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_create_review(payload: dict[str, Any]) -> dict[str, Any]:
@@ -515,6 +517,27 @@ def create_mcp_server(
     @mcp.tool(meta=APP_ONLY_META)
     def app_get_review(review_id: str) -> dict[str, Any]:
         return service.get_review(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_archive_review(review_id: str) -> dict[str, Any]:
+        return service.archive_review(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_unarchive_review(review_id: str) -> dict[str, Any]:
+        return service.unarchive_review(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_soft_delete_review(review_id: str) -> dict[str, Any]:
+        return service.soft_delete_review(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_review(review_id: str) -> dict[str, Any]:
+        return service.restore_review(review_id, owner.id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_delete_review(review_id: str, confirm_title: str | None = None) -> dict[str, bool]:
+        service.delete_review(review_id, owner.id, confirm_title=confirm_title)
+        return {"deleted": True}
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_update_protocol(review_id: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -609,8 +632,82 @@ def create_mcp_server(
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
-    def app_list_batches(review_id: str) -> list[dict[str, Any]]:
-        return [b.model_dump() for b in service.list_search_batches(review_id, owner.id)]
+    def app_list_batches(
+        review_id: str, include_deleted: bool = False
+    ) -> list[dict[str, Any]]:
+        return [
+            b.model_dump()
+            for b in service.list_search_batches(
+                review_id, owner.id, include_deleted=include_deleted
+            )
+        ]
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_preview_batch_deletion(review_id: str, batch_id: str) -> dict[str, Any]:
+        return service.preview_batch_deletion(
+            review_id, owner.id, batch_id
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_delete_batch(review_id: str, batch_id: str) -> dict[str, Any]:
+        return service.delete_search_batch(review_id, owner.id, batch_id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_batch(review_id: str, batch_id: str) -> dict[str, Any]:
+        return service.restore_search_batch(review_id, owner.id, batch_id).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_soft_delete_articles(
+        review_id: str, article_ids: list[str], reason: str = ""
+    ) -> dict[str, Any]:
+        return service.soft_delete_articles(
+            review_id, owner.id, {"article_ids": article_ids, "reason": reason}
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_articles(
+        review_id: str, article_ids: list[str]
+    ) -> dict[str, Any]:
+        return service.restore_articles(
+            review_id, owner.id, {"article_ids": article_ids}
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_purge_deleted_articles(
+        review_id: str, article_ids: list[str], confirm: bool = False
+    ) -> dict[str, Any]:
+        return service.purge_deleted_articles(
+            review_id, owner.id, {"article_ids": article_ids, "confirm": confirm}
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_copy_articles(
+        review_id: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        return service.copy_articles_between_reviews(
+            review_id, owner.id, payload
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_list_duplicate_history(
+        review_id: str, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        return service.list_duplicate_resolution_history(
+            review_id, owner.id, limit=limit
+        )
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_duplicate(
+        review_id: str,
+        discarded_article_id: str,
+        restore_as: Literal["independent", "not_duplicate"] = "independent",
+    ) -> dict[str, Any]:
+        return service.restore_duplicate(
+            review_id,
+            owner.id,
+            discarded_article_id=discarded_article_id,
+            restore_as=restore_as,
+        ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_run_snowballing(
@@ -911,12 +1008,17 @@ def create_mcp_server(
 
     @mcp.tool(meta=APP_ONLY_META)
     def app_export_articles(
-        review_id: str, export_format: Literal["ris", "bib", "csv"] = "csv"
+        review_id: str,
+        export_format: Literal["ris", "bib", "csv"] = "csv",
+        record_status: Literal["active", "deleted", "all"] = "active",
     ) -> dict[str, str]:
         return {
             "format": export_format,
             "content": service.export_review_articles(
-                review_id, owner.id, export_format=export_format
+                review_id,
+                owner.id,
+                export_format=export_format,
+                record_status=record_status,
             ),
         }
 
