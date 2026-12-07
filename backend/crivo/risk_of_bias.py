@@ -20,6 +20,7 @@ import sqlite3
 from typing import Any
 
 from crivo.db import json_dumps, json_loads, new_id, utc_now_iso
+from crivo.parsers import sanitize_csv_cell
 from crivo.models import (
     ArticleRobView,
     RobAssessmentRecord,
@@ -1554,7 +1555,7 @@ def export_rob_assessments(
         ]
     )
     for row in flat_rows:
-        writer.writerow(row)
+        writer.writerow([sanitize_csv_cell(v) for v in row])
     return RobExportResult(
         format="csv",
         filename=f"crivo_rob_{review_id}.csv",

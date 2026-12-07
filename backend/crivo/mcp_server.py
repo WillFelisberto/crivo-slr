@@ -1487,6 +1487,68 @@ def create_mcp_server(
             outcome_label=outcome_label,
         ).model_dump()
 
+    # -------------------------------------------------------------------------
+    # Scientific Export Center (Subtask 25)
+    # -------------------------------------------------------------------------
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_preview_export_scope(
+        review_id: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return service.preview_export_scope(review_id, owner.id, payload).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_scoped_references(
+        review_id: str,
+        export_format: Literal["ris", "bib", "enw", "csv"],
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        content = service.export_scoped_references(
+            review_id, owner.id, fmt=export_format, req=payload
+        )
+        return {"format": export_format, "content": content}
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_screening_report(
+        review_id: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return {
+            "format": "csv",
+            "filename": f"crivo_screening_report_{review_id}.csv",
+            "content": service.export_screening_report(review_id, owner.id, payload),
+        }
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_deleted_duplicates(review_id: str) -> dict[str, Any]:
+        return {
+            "format": "csv",
+            "filename": f"crivo_deleted_duplicates_{review_id}.csv",
+            "content": service.export_deleted_duplicates(review_id, owner.id),
+        }
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_full_audit_log(
+        review_id: str, export_format: Literal["json", "csv"] = "json"
+    ) -> dict[str, Any]:
+        return {
+            "format": export_format,
+            "filename": f"crivo_audit_log_{review_id}.{export_format}",
+            "content": service.export_full_audit_log(
+                review_id, owner.id, fmt=export_format
+            ),
+        }
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_export_scientific_zip_base64(
+        review_id: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        zip_bytes = service.export_scientific_zip(review_id, owner.id, payload)
+        return {
+            "filename": f"crivo_scientific_package_{review_id}.zip",
+            "content_base64": base64.b64encode(zip_bytes).decode("ascii"),
+            "size_bytes": len(zip_bytes),
+        }
+
     return mcp
 
 

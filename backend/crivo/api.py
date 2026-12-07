@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -21,7 +21,8 @@ from crivo.auth import (
     PermissionDeniedError,
 )
 from crivo.config import CrivoSettings
-from crivo.db import Database
+from crivo.db import Database, new_id
+from crivo.export_center import ExportCenterRequest, ExportScopePreview
 from crivo.models import (
     AddMemberRequest,
     ArticleAnnotationInput,
@@ -1591,7 +1592,7 @@ def create_app(
     @app.get("/api/reviews/{review_id}/export/{export_format}")
     def export_articles(
         review_id: str,
-        export_format: Literal["ris", "bib", "csv"],
+        export_format: Literal["ris", "bib", "enw", "csv"],
         include_resolved_duplicates: bool = Query(False),
         record_status: Literal["active", "deleted", "all"] = Query("active"),
         user: UserPublic = Depends(get_current_user),
@@ -1606,6 +1607,7 @@ def create_app(
         media_map = {
             "ris": "application/x-research-info-systems",
             "bib": "application/x-bibtex",
+            "enw": "application/x-endnote-refer",
             "csv": "text/csv; charset=utf-8",
         }
         return PlainTextResponse(
@@ -1887,6 +1889,176 @@ def create_app(
             content=res.content,
             media_type=media,
             headers={"Content-Disposition": f'attachment; filename="{res.filename}"'},
+        )
+
+    # -------------------------------------------------------------------------
+    # Scientific Export Center, Screening Report & Audit ZIP (Subtask 25)
+    # -------------------------------------------------------------------------
+
+    export_jobs: dict[str, dict[str, Any]] = {}
+
+    @app.post(
+        "/api/reviews/{review_id}/export-center/preview",
+        response_model=ExportScopePreview,
+    )
+    def preview_export_center(
+        review_id: str,
+        payload: ExportCenterRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> ExportScopePreview:
+        return service.preview_export_scope(review_id, user.id, payload)
+
+    @app.post("/api/reviews/{review_id}/export-center/references/{export_format}")
+    def export_center_references(
+        review_id: str,
+        export_format: Literal["ris", "bib", "enw", "csv"],
+        payload: ExportCenterRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> PlainTextResponse:
+        text = service.export_scoped_references(
+            review_id, user.id, fmt=export_format, req=payload
+        )
+        media_map = {
+            "ris": "application/x-research-info-systems",
+            "bib": "application/x-bibtex",
+            "enw": "application/x-endnote-refer",
+            "csv": "text/csv; charset=utf-8",
+        }
+        return PlainTextResponse(
+            content=text,
+            media_type=media_map[export_format],
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_{review_id}_{payload.scope}.{export_format}"'
+            },
+        )
+
+    @app.post("/api/reviews/{review_id}/export-center/screening-report")
+    def export_center_screening_report(
+        review_id: str,
+        payload: ExportCenterRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> PlainTextResponse:
+        csv_text = service.export_screening_report(review_id, user.id, payload)
+        return PlainTextResponse(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_screening_report_{review_id}.csv"'
+            },
+        )
+
+    @app.get("/api/reviews/{review_id}/export-center/deleted-duplicates")
+    def export_center_deleted_duplicates(
+        review_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> PlainTextResponse:
+        csv_text = service.export_deleted_duplicates(review_id, user.id)
+        return PlainTextResponse(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_deleted_duplicates_{review_id}.csv"'
+            },
+        )
+
+    @app.get("/api/reviews/{review_id}/export-center/audit-log")
+    def export_center_audit_log(
+        review_id: str,
+        export_format: Literal["json", "csv"] = Query("json"),
+        user: UserPublic = Depends(get_current_user),
+    ) -> PlainTextResponse:
+        text = service.export_full_audit_log(review_id, user.id, fmt=export_format)
+        media = "application/json; charset=utf-8" if export_format == "json" else "text/csv; charset=utf-8"
+        return PlainTextResponse(
+            content=text,
+            media_type=media,
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_audit_log_{review_id}.{export_format}"'
+            },
+        )
+
+    @app.post("/api/reviews/{review_id}/export-center/package.zip")
+    def export_center_zip(
+        review_id: str,
+        payload: ExportCenterRequest,
+        user: UserPublic = Depends(get_current_user),
+    ) -> Response:
+        zip_bytes = service.export_scientific_zip(review_id, user.id, payload)
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="crivo_scientific_package_{review_id}.zip"'
+            },
+        )
+
+    def _run_export_job(
+        job_id: str,
+        review_id: str,
+        user_id: str,
+        payload: ExportCenterRequest,
+    ) -> None:
+        try:
+            data = service.export_scientific_zip(review_id, user_id, payload)
+            out_dir = settings.data_dir / "exports"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            out_path = out_dir / f"{job_id}.zip"
+            out_path.write_bytes(data)
+            export_jobs[job_id]["status"] = "completed"
+            export_jobs[job_id]["file_path"] = str(out_path)
+            export_jobs[job_id]["size_bytes"] = len(data)
+        except Exception as exc:
+            export_jobs[job_id]["status"] = "failed"
+            export_jobs[job_id]["error"] = str(exc)
+
+    @app.post("/api/reviews/{review_id}/export-center/jobs", status_code=202)
+    def create_export_job(
+        review_id: str,
+        payload: ExportCenterRequest,
+        background_tasks: BackgroundTasks,
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        service.get_review(review_id, user.id)
+        job_id = new_id()
+        export_jobs[job_id] = {
+            "job_id": job_id,
+            "review_id": review_id,
+            "user_id": user.id,
+            "status": "pending",
+            "size_bytes": 0,
+            "error": None,
+        }
+        background_tasks.add_task(_run_export_job, job_id, review_id, user.id, payload)
+        return export_jobs[job_id]
+
+    @app.get("/api/reviews/{review_id}/export-center/jobs/{job_id}")
+    def get_export_job(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> dict[str, Any]:
+        service.get_review(review_id, user.id)
+        job = export_jobs.get(job_id)
+        if not job or job["review_id"] != review_id or job["user_id"] != user.id:
+            raise HTTPException(status_code=404, detail="Export job not found.")
+        return {k: v for k, v in job.items() if k != "file_path"}
+
+    @app.get("/api/reviews/{review_id}/export-center/jobs/{job_id}/download")
+    def download_export_job(
+        review_id: str,
+        job_id: str,
+        user: UserPublic = Depends(get_current_user),
+    ) -> FileResponse:
+        service.get_review(review_id, user.id)
+        job = export_jobs.get(job_id)
+        if not job or job["review_id"] != review_id or job["user_id"] != user.id:
+            raise HTTPException(status_code=404, detail="Export job not found.")
+        if job["status"] != "completed" or not job.get("file_path"):
+            raise HTTPException(status_code=409, detail="Export job not completed yet.")
+        return FileResponse(
+            path=job["file_path"],
+            media_type="application/zip",
+            filename=f"crivo_scientific_package_{review_id}.zip",
         )
 
     # Optional static Web App serving (used in Docker & local Web mode)

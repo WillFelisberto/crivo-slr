@@ -1211,3 +1211,27 @@ export interface RobExportResult {
   record_count: number;
   blind_mode_active: boolean;
 }
+
+export type ExportScope = 'all' | 'filtered' | 'selected' | 'duplicates_removed' | 'stage';
+export type ExportDecisionMode = 'consensus_only' | 'individual';
+
+export interface ExportCenterRequest {
+  scope: ExportScope;
+  stage?: string | null;
+  article_ids?: string[] | null;
+  search?: string;
+  decision_mode?: ExportDecisionMode;
+  fields?: string[];
+}
+
+export interface ExportScopePreview {
+  review_id: string;
+  scope: ExportScope;
+  blind_mode_active: boolean;
+  total_articles: number;
+  deleted_duplicates_count: number;
+  screening_rows_count: number;
+  extraction_count: number;
+  rob_count: number;
+  audit_count: number;
+}

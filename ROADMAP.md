@@ -67,7 +67,7 @@ O desenvolvimento do **Crivo** está estruturado em **Subtasks incrementais e te
 - [x] **Subtask 24 (Issue #26) — Risk of Bias independente, com instrumentos metodologicamente fiáveis** (P1)
   - Instrumentos RoB 2 com perguntas sinalizadoras e algoritmo oficial, separação de extração/qualidade, MMAT.
 
-- [ ] **Subtask 25 (Issue #27) — Central de exportações científicas, Screening Report e fidelidade bibliográfica** (P1)
+- [x] **Subtask 25 (Issue #27) — Central de exportações científicas, Screening Report e fidelidade bibliográfica** (P1)
   - Relatório de triagem completo com votos/labels/notas por revisor, exportações por tipo bibliográfico correto (RIS/BibTeX/ENW com mapeamento round-trip — consolida Subtask 30/#32), proteção contra formula injection e audit package ZIP.
 
 - [ ] **Subtask 26 (Issue #28) — PRISMA-S completo e reprodutibilidade da estratégia de busca** (P1)

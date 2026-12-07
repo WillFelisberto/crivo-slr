@@ -799,11 +799,77 @@ def parse_references(
 # -----------------------------------------------------------------------------
 
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula injection without mutating stored source records."""
+    if value is None:
+        return ""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return value
+    text = str(value)
+    if text and (text[0] in _CSV_FORMULA_PREFIXES or text.lstrip().startswith(_CSV_FORMULA_PREFIXES)):
+        return "'" + text
+    return text
+
+
+def _map_ris_type(art: ArticleRecord) -> str:
+    raw_val = getattr(art, "raw_payload", None)
+    raw = raw_val if isinstance(raw_val, dict) else {}
+    raw_ty = str(raw.get("type_of_reference") or "").strip().upper()
+    if raw_ty in _RIS_TYPE_LABELS or raw_ty in {"ELEC", "MGZN", "NEWS", "GEN", "COMP", "DATA"}:
+        return raw_ty
+    pt = (art.publication_type or "").strip().lower()
+    if any(k in pt for k in ("conference", "proceeding", "inproceedings", "cpaper")):
+        return "CONF"
+    if any(k in pt for k in ("chapter", "incollection", "inbook")):
+        return "CHAP"
+    if "book" in pt:
+        return "BOOK"
+    if any(k in pt for k in ("thesis", "dissertation")):
+        return "THES"
+    if any(k in pt for k in ("report", "techreport")):
+        return "RPRT"
+    if any(k in pt for k in ("preprint", "unpublished", "working paper")):
+        return "UNPB"
+    return "JOUR"
+
+
+def _map_bibtex_type(art: ArticleRecord) -> str:
+    raw_val = getattr(art, "raw_payload", None)
+    raw = raw_val if isinstance(raw_val, dict) else {}
+    raw_et = str(raw.get("ENTRYTYPE") or "").strip().lower()
+    if raw_et in _BIB_TYPE_LABELS or raw_et in {"proceedings", "manual", "booklet"}:
+        return raw_et
+    pt = (art.publication_type or "").strip().lower()
+    if any(k in pt for k in ("conference", "proceeding", "inproceedings", "cpaper")):
+        return "inproceedings"
+    if any(k in pt for k in ("chapter", "incollection", "inbook")):
+        return "incollection"
+    if "book" in pt:
+        return "book"
+    if "master" in pt:
+        return "mastersthesis"
+    if any(k in pt for k in ("thesis", "dissertation", "phd")):
+        return "phdthesis"
+    if any(k in pt for k in ("report", "techreport")):
+        return "techreport"
+    if any(k in pt for k in ("preprint", "unpublished")):
+        return "unpublished"
+    if "misc" in pt:
+        return "misc"
+    return "article"
+
+
 def export_ris(articles: list[ArticleRecord]) -> str:
-    """Serialize articles into standard RIS format."""
+    """Serialize articles into standard RIS format preserving publication type and identifiers."""
     blocks: list[str] = []
     for art in articles:
-        lines = ["TY  - JOUR", f"TI  - {art.title}"]
+        raw_val = getattr(art, "raw_payload", None)
+        raw = raw_val if isinstance(raw_val, dict) else {}
+        ris_ty = _map_ris_type(art)
+        lines = [f"TY  - {ris_ty}", f"TI  - {art.title}"]
         for author in art.authors:
             lines.append(f"AU  - {author}")
         if art.abstract:
@@ -820,8 +886,18 @@ def export_ris(articles: list[ArticleRecord]) -> str:
             lines.append(f"SP  - {art.pages}")
         if art.doi:
             lines.append(f"DO  - {art.doi}")
+        if art.pmid:
+            lines.append(f"AN  - {art.pmid}")
         if art.url:
             lines.append(f"UR  - {art.url}")
+        if art.language:
+            lines.append(f"LA  - {art.language}")
+        if raw.get("issn"):
+            lines.append(f"SN  - {raw['issn']}")
+        elif raw.get("isbn"):
+            lines.append(f"SN  - {raw['isbn']}")
+        if raw.get("publisher"):
+            lines.append(f"PB  - {raw['publisher']}")
         for kw in art.keywords:
             lines.append(f"KW  - {kw}")
         lines.append("ER  - ")
@@ -830,9 +906,12 @@ def export_ris(articles: list[ArticleRecord]) -> str:
 
 
 def export_bibtex(articles: list[ArticleRecord]) -> str:
-    """Serialize articles into BibTeX format."""
+    """Serialize articles into BibTeX format preserving entry type and key metadata."""
     entries: list[str] = []
     for idx, art in enumerate(articles, start=1):
+        raw_val = getattr(art, "raw_payload", None)
+        raw = raw_val if isinstance(raw_val, dict) else {}
+        entry_type = _map_bibtex_type(art)
         first_author = re.sub(r"[^a-zA-Z0-9]", "", art.authors[0].split()[0]) if art.authors else "ref"
         cite_key = f"{first_author.lower()}{art.year or 'nd'}_{idx}"
         fields: list[tuple[str, str]] = [("title", art.title)]
@@ -841,7 +920,18 @@ def export_bibtex(articles: list[ArticleRecord]) -> str:
         if art.year is not None:
             fields.append(("year", str(art.year)))
         if art.journal:
-            fields.append(("journal", art.journal))
+            if entry_type in {"inproceedings", "incollection", "conference"}:
+                fields.append(("booktitle", str(raw.get("booktitle") or art.journal)))
+            else:
+                fields.append(("journal", art.journal))
+        elif raw.get("booktitle"):
+            fields.append(("booktitle", str(raw["booktitle"])))
+        if raw.get("publisher"):
+            fields.append(("publisher", str(raw["publisher"])))
+        if raw.get("institution"):
+            fields.append(("institution", str(raw["institution"])))
+        if raw.get("school"):
+            fields.append(("school", str(raw["school"])))
         if art.volume:
             fields.append(("volume", art.volume))
         if art.issue:
@@ -856,18 +946,52 @@ def export_bibtex(articles: list[ArticleRecord]) -> str:
             fields.append(("eprint", art.arxiv_id))
         if art.url:
             fields.append(("url", art.url))
+        if art.language:
+            fields.append(("language", art.language))
         if art.abstract:
             fields.append(("abstract", art.abstract))
         if art.keywords:
             fields.append(("keywords", ", ".join(art.keywords)))
 
         rendered_fields = ",\n".join(f"  {k} = {{{v}}}" for k, v in fields)
-        entries.append(f"@article{{{cite_key},\n{rendered_fields}\n}}")
+        entries.append(f"@{entry_type}{{{cite_key},\n{rendered_fields}\n}}")
     return "\n\n".join(entries) + ("\n" if entries else "")
 
 
+def export_enw(articles: list[ArticleRecord]) -> str:
+    """Serialize articles into EndNote Tagged (`.enw`) format."""
+    blocks: list[str] = []
+    for art in articles:
+        pub_type = art.publication_type.strip() or "Journal Article"
+        lines = [f"%0 {pub_type}", f"%T {art.title}"]
+        for author in art.authors:
+            lines.append(f"%A {author}")
+        if art.year is not None:
+            lines.append(f"%D {art.year}")
+        if art.journal:
+            lines.append(f"%J {art.journal}")
+        if art.volume:
+            lines.append(f"%V {art.volume}")
+        if art.issue:
+            lines.append(f"%N {art.issue}")
+        if art.pages:
+            lines.append(f"%P {art.pages}")
+        if art.doi:
+            lines.append(f"%R {art.doi}")
+        if art.url:
+            lines.append(f"%U {art.url}")
+        if art.language:
+            lines.append(f"%G {art.language}")
+        if art.abstract:
+            lines.append(f"%X {art.abstract}")
+        for kw in art.keywords:
+            lines.append(f"%K {kw}")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) + ("\n" if blocks else "")
+
+
 def export_csv(articles: list[ArticleRecord]) -> str:
-    """Serialize articles into UTF-8 CSV format."""
+    """Serialize articles into UTF-8 CSV format with formula-injection protection."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n")
     writer.writerow(
@@ -899,28 +1023,31 @@ def export_csv(articles: list[ArticleRecord]) -> str:
     for art in articles:
         writer.writerow(
             [
-                art.id,
-                art.title,
-                "; ".join(art.authors),
-                art.year if art.year is not None else "",
-                art.journal,
-                art.volume,
-                art.issue,
-                art.pages,
-                art.doi or "",
-                art.pmid or "",
-                art.arxiv_id or "",
-                art.url,
-                art.language,
-                art.publication_type,
-                "; ".join(art.keywords),
-                art.abstract,
-                art.stage.value,
-                art.consensus_tiab.value,
-                art.consensus_fulltext.value,
-                art.consensus_exclusion_reason or "",
-                art.ai_rating if art.ai_rating is not None else "",
-                "; ".join(art.labels),
+                sanitize_csv_cell(v)
+                for v in (
+                    art.id,
+                    art.title,
+                    "; ".join(art.authors),
+                    art.year if art.year is not None else "",
+                    art.journal,
+                    art.volume,
+                    art.issue,
+                    art.pages,
+                    art.doi or "",
+                    art.pmid or "",
+                    art.arxiv_id or "",
+                    art.url,
+                    art.language,
+                    art.publication_type,
+                    "; ".join(art.keywords),
+                    art.abstract,
+                    art.stage.value,
+                    art.consensus_tiab.value,
+                    art.consensus_fulltext.value,
+                    art.consensus_exclusion_reason or "",
+                    art.ai_rating if art.ai_rating is not None else "",
+                    "; ".join(art.labels),
+                )
             ]
         )
     return buf.getvalue()

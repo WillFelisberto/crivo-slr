@@ -36,6 +36,8 @@ import type {
   DuplicatePairItem,
   DuplicateResolutionHistoryItem,
   EvidenceLocationMatch,
+  ExportCenterRequest,
+  ExportScopePreview,
   ExtractionEnrollResult,
   ExtractionFieldDef,
   ExtractionProgressReport,
@@ -2125,6 +2127,137 @@ class TransportClient {
     const resp = await fetch(`/api/reviews/${reviewId}/rob/export?${qs}`, { headers });
     if (!resp.ok) throw new Error(`RoB export failed (HTTP ${resp.status}).`);
     return await resp.text();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scientific Export Center (Subtask 25)
+  // ---------------------------------------------------------------------------
+
+  public async previewExportScope(
+    reviewId: string,
+    payload: ExportCenterRequest
+  ): Promise<ExportScopePreview> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_preview_export_scope', {
+        review_id: reviewId,
+        payload,
+      });
+    }
+    return this.http(`/api/reviews/${reviewId}/export-center/preview`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  public async exportScopedReferences(
+    reviewId: string,
+    exportFormat: 'ris' | 'bib' | 'enw' | 'csv',
+    payload: ExportCenterRequest
+  ): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>(
+        'app_export_scoped_references',
+        { review_id: reviewId, export_format: exportFormat, payload }
+      );
+      return res.content;
+    }
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export-center/references/${exportFormat}`,
+      { method: 'POST', headers, body: JSON.stringify(payload) }
+    );
+    if (!resp.ok) throw new Error(`Reference export failed (HTTP ${resp.status}).`);
+    return await resp.text();
+  }
+
+  public async exportScreeningReport(
+    reviewId: string,
+    payload: ExportCenterRequest
+  ): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>(
+        'app_export_screening_report',
+        { review_id: reviewId, payload }
+      );
+      return res.content;
+    }
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export-center/screening-report`,
+      { method: 'POST', headers, body: JSON.stringify(payload) }
+    );
+    if (!resp.ok) throw new Error(`Screening report failed (HTTP ${resp.status}).`);
+    return await resp.text();
+  }
+
+  public async exportDeletedDuplicates(reviewId: string): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>(
+        'app_export_deleted_duplicates',
+        { review_id: reviewId }
+      );
+      return res.content;
+    }
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export-center/deleted-duplicates`,
+      { headers }
+    );
+    if (!resp.ok) throw new Error(`Deleted duplicates export failed (HTTP ${resp.status}).`);
+    return await resp.text();
+  }
+
+  public async exportFullAuditLog(
+    reviewId: string,
+    exportFormat: 'json' | 'csv' = 'json'
+  ): Promise<string> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content: string }>(
+        'app_export_full_audit_log',
+        { review_id: reviewId, export_format: exportFormat }
+      );
+      return res.content;
+    }
+    const headers = new Headers();
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export-center/audit-log?export_format=${exportFormat}`,
+      { headers }
+    );
+    if (!resp.ok) throw new Error(`Audit log export failed (HTTP ${resp.status}).`);
+    return await resp.text();
+  }
+
+  public async exportScientificZipBlob(
+    reviewId: string,
+    payload: ExportCenterRequest
+  ): Promise<Blob> {
+    if (this.mode === 'mcp') {
+      const res = await this.mcpCall<{ content_base64: string }>(
+        'app_export_scientific_zip_base64',
+        { review_id: reviewId, payload }
+      );
+      const bin = atob(res.content_base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: 'application/zip' });
+    }
+    const headers = new Headers({ 'Content-Type': 'application/json' });
+    const token = this.getToken();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    const resp = await fetch(
+      `/api/reviews/${reviewId}/export-center/package.zip`,
+      { method: 'POST', headers, body: JSON.stringify(payload) }
+    );
+    if (!resp.ok) throw new Error(`ZIP package export failed (HTTP ${resp.status}).`);
+    return await resp.blob();
   }
 }
 

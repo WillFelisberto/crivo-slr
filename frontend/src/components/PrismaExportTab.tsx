@@ -2,7 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, GitBranch, RefreshCw } from 'lucide-react';
 import type { Dictionary } from '../i18n';
 import { transport } from '../lib/transport';
-import type { PrismaFlowReport, PrismaSAppendix, ReviewDetail } from '../types/crivo';
+import type {
+  ExportDecisionMode,
+  ExportScope,
+  ExportScopePreview,
+  PrismaFlowReport,
+  PrismaSAppendix,
+  ReviewDetail,
+} from '../types/crivo';
 
 interface PrismaExportTabProps {
   t: Dictionary;
@@ -15,6 +22,10 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [exportScope, setExportScope] = useState<ExportScope>('all');
+  const [exportStage, setExportStage] = useState<string>('included');
+  const [decisionMode, setDecisionMode] = useState<ExportDecisionMode>('individual');
+  const [scopePreview, setScopePreview] = useState<ExportScopePreview | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
 
   // Live PRISMA: re-fetch on mount, review change, review.updated_at change, or manual refresh
@@ -44,6 +55,23 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
   }, [review, reloadKey]);
 
   const reload = () => setReloadKey((k) => k + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    transport
+      .previewExportScope(review.id, {
+        scope: exportScope,
+        stage: exportScope === 'stage' ? exportStage : null,
+        decision_mode: decisionMode,
+      })
+      .then((prev) => {
+        if (!cancelled) setScopePreview(prev);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [review.id, exportScope, exportStage, decisionMode, reloadKey]);
 
   const downloadText = (filename: string, content: string, mime: string) => {
     const blob = new Blob([content], { type: mime });
@@ -98,15 +126,6 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
       URL.revokeObjectURL(url);
     };
     img.src = url;
-  };
-
-  const handleExportRefs = async (fmt: 'csv' | 'ris' | 'bib') => {
-    try {
-      const content = await transport.exportArticlesText(review.id, fmt);
-      downloadText(`crivo_refs_${review.id}.${fmt}`, content, 'text/plain;charset=utf-8');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Export failed.');
-    }
   };
 
   const handleExportMatrix = async (fmt: 'csv' | 'json') => {
@@ -339,35 +358,158 @@ export const PrismaExportTab: React.FC<PrismaExportTabProps> = ({ t, review }) =
 
       {/* Scientific Exports Hub */}
       <div className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <FileSpreadsheet className="w-5 h-5 text-emerald-500" />
-          <h3 className="font-semibold text-sm">{t.prismaExportsTitle}</h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="w-5 h-5 text-emerald-500" />
+            <h3 className="font-semibold text-sm">{t.prismaExportsTitle}</h3>
+          </div>
+          {scopePreview && (
+            <div className="text-[11px] text-[var(--crivo-text-secondary)]">
+              Articles: <strong>{scopePreview.total_articles}</strong> | Screening rows:{' '}
+              <strong>{scopePreview.screening_rows_count}</strong> | Duplicates:{' '}
+              <strong>{scopePreview.deleted_duplicates_count}</strong> | Audit:{' '}
+              <strong>{scopePreview.audit_count}</strong>
+            </div>
+          )}
         </div>
+
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <select
+            value={exportScope}
+            onChange={(e) => setExportScope(e.target.value as ExportScope)}
+            className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+          >
+            <option value="all">All active articles</option>
+            <option value="stage">Specific stage</option>
+            <option value="duplicates_removed">Removed duplicates</option>
+          </select>
+
+          {exportScope === 'stage' && (
+            <select
+              value={exportStage}
+              onChange={(e) => setExportStage(e.target.value)}
+              className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+            >
+              <option value="tiab">TIAB</option>
+              <option value="fulltext">Full-Text</option>
+              <option value="included">Included</option>
+              <option value="excluded">Excluded</option>
+            </select>
+          )}
+
+          <select
+            value={decisionMode}
+            onChange={(e) => setDecisionMode(e.target.value as ExportDecisionMode)}
+            className="rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2.5 py-1.5 text-xs"
+          >
+            <option value="individual">Individual decisions</option>
+            <option value="consensus_only">Consensus only</option>
+          </select>
+
+          {review.blind_mode && (
+            <span className="text-[11px] text-amber-600 dark:text-amber-400">
+              Blind Mode active: individual exports include only your own decisions.
+            </span>
+          )}
+        </div>
+
         <div className="flex flex-wrap gap-2">
+          {(['csv', 'ris', 'bib', 'enw'] as const).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              onClick={async () => {
+                const text = await transport.exportScopedReferences(review.id, fmt, {
+                  scope: exportScope,
+                  stage: exportScope === 'stage' ? exportStage : null,
+                  decision_mode: decisionMode,
+                });
+                downloadText(
+                  `crivo_${review.id}_${exportScope}.${fmt}`,
+                  text,
+                  'text/plain;charset=utf-8'
+                );
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-500" />
+              References (.{fmt.toUpperCase()})
+            </button>
+          ))}
+
           <button
             type="button"
-            onClick={() => void handleExportRefs('csv')}
+            onClick={async () => {
+              const text = await transport.exportScreeningReport(review.id, {
+                scope: exportScope,
+                stage: exportScope === 'stage' ? exportStage : null,
+                decision_mode: decisionMode,
+              });
+              downloadText(
+                `crivo_screening_report_${review.id}.csv`,
+                text,
+                'text/csv;charset=utf-8'
+              );
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-500" />
-            References (.CSV)
+            Screening Report (.CSV)
           </button>
+
           <button
             type="button"
-            onClick={() => void handleExportRefs('ris')}
+            onClick={async () => {
+              const text = await transport.exportDeletedDuplicates(review.id);
+              downloadText(
+                `crivo_deleted_duplicates_${review.id}.csv`,
+                text,
+                'text/csv;charset=utf-8'
+              );
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-500" />
-            References (.RIS)
+            Duplicates (.CSV)
           </button>
+
           <button
             type="button"
-            onClick={() => void handleExportRefs('bib')}
+            onClick={async () => {
+              const text = await transport.exportFullAuditLog(review.id, 'json');
+              downloadText(
+                `crivo_audit_log_${review.id}.json`,
+                text,
+                'application/json;charset=utf-8'
+              );
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] px-3.5 py-2 text-xs font-medium hover:border-emerald-500 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-emerald-500" />
-            BibTeX (.BIB)
+            Full Audit Log (.JSON)
           </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              const blob = await transport.exportScientificZipBlob(review.id, {
+                scope: exportScope,
+                stage: exportScope === 'stage' ? exportStage : null,
+                decision_mode: decisionMode,
+              });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `crivo_scientific_package_${review.id}.zip`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white px-3.5 py-2 text-xs font-semibold cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Scientific Package (.ZIP)
+          </button>
+
           <button
             type="button"
             onClick={() => void handleExportMatrix('csv')}

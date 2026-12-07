@@ -13,6 +13,7 @@ from pydantic import ValidationError as PydanticValidationError
 from crivo.auth import NotFoundError, ValidationError
 from crivo.db import Database, json_dumps, json_loads, new_id, utc_now_iso
 from crivo.dedup import row_to_article_record
+from crivo.parsers import sanitize_csv_cell
 from crivo.models import (
     ArticleExtractionsView,
     ArticleRecord,
@@ -1542,6 +1543,6 @@ def render_extraction_matrix_export(
                         fv.evidence_page if fv.evidence_page is not None else "",
                     ]
                 )
-        writer.writerow(row_out)
+        writer.writerow([sanitize_csv_cell(v) for v in row_out])
 
     return buf.getvalue()

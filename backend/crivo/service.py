@@ -153,6 +153,7 @@ from crivo.models import (
     normalize_research_questions,
 )
 from crivo import library as library_mod
+from crivo import export_center as export_mod
 from crivo.extraction import (
     apply_templates_to_review,
     build_article_extractions_view,
@@ -166,7 +167,7 @@ from crivo.extraction import (
     save_review_extraction_schema,
     upsert_extraction_record,
 )
-from crivo.parsers import export_bibtex, export_csv, export_ris, parse_references
+from crivo.parsers import export_bibtex, export_csv, export_enw, export_ris, parse_references
 from crivo.pdf_manager import (
     add_article_attachment,
     attach_pdf_to_article,
@@ -2158,11 +2159,11 @@ class CrivoService:
         review_id: str,
         caller_user_id: str,
         *,
-        export_format: Literal["ris", "bib", "csv"],
+        export_format: Literal["ris", "bib", "enw", "csv"],
         include_resolved_duplicates: bool = False,
         record_status: Literal["active", "deleted", "all"] = "active",
     ) -> str:
-        """Export non-duplicate (or all/trashed) articles in `.ris`, `.bib`, or `.csv` format."""
+        """Export non-duplicate (or all/trashed) articles in `.ris`, `.bib`, `.enw`, or `.csv` format."""
         articles = self.list_articles(
             review_id,
             caller_user_id,
@@ -2174,6 +2175,8 @@ class CrivoService:
             return export_ris(articles)
         if export_format == "bib":
             return export_bibtex(articles)
+        if export_format == "enw":
+            return export_enw(articles)
         if export_format == "csv":
             return export_csv(articles)
         raise ValidationError(f"Unsupported export format '{export_format}'.")
@@ -6215,3 +6218,117 @@ class CrivoService:
                 )
         except ValueError as exc:
             raise ValidationError(str(exc), code="rob_export_error") from exc
+
+    # -------------------------------------------------------------------------
+    # Scientific Export Center, Screening Report & Audit ZIP (Subtask 25)
+    # -------------------------------------------------------------------------
+
+    def preview_export_scope(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: export_mod.ExportCenterRequest | dict[str, Any] | None = None,
+    ) -> export_mod.ExportScopePreview:
+        review = self.get_review(review_id, caller_user_id)
+        parsed = (
+            req
+            if isinstance(req, export_mod.ExportCenterRequest)
+            else export_mod.ExportCenterRequest.model_validate(req or {})
+        )
+        with self.db.connect() as conn:
+            return export_mod.preview_export_scope(
+                conn,
+                review_id=review_id,
+                requester_id=caller_user_id,
+                blind_mode=review.blind_mode,
+                req=parsed,
+            )
+
+    def export_scoped_references(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        fmt: Literal["ris", "bib", "enw", "csv"],
+        req: export_mod.ExportCenterRequest | dict[str, Any] | None = None,
+    ) -> str:
+        self.get_review(review_id, caller_user_id)
+        parsed = (
+            req
+            if isinstance(req, export_mod.ExportCenterRequest)
+            else export_mod.ExportCenterRequest.model_validate(req or {})
+        )
+        with self.db.connect() as conn:
+            return export_mod.export_filtered_references(
+                conn,
+                review_id=review_id,
+                fmt=fmt,
+                req=parsed,
+            )
+
+    def export_screening_report(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: export_mod.ExportCenterRequest | dict[str, Any] | None = None,
+    ) -> str:
+        review = self.get_review(review_id, caller_user_id)
+        parsed = (
+            req
+            if isinstance(req, export_mod.ExportCenterRequest)
+            else export_mod.ExportCenterRequest.model_validate(req or {})
+        )
+        with self.db.connect() as conn:
+            return export_mod.export_screening_report_csv(
+                conn,
+                review_id=review_id,
+                requester_id=caller_user_id,
+                blind_mode=review.blind_mode,
+                req=parsed,
+            )
+
+    def export_deleted_duplicates(
+        self,
+        review_id: str,
+        caller_user_id: str,
+    ) -> str:
+        self.get_review(review_id, caller_user_id)
+        with self.db.connect() as conn:
+            return export_mod.export_deleted_duplicates_csv(conn, review_id=review_id)
+
+    def export_full_audit_log(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        *,
+        fmt: Literal["csv", "json"] = "json",
+    ) -> str:
+        review = self.get_review(review_id, caller_user_id)
+        with self.db.connect() as conn:
+            return export_mod.export_full_audit_log(
+                conn,
+                review_id=review_id,
+                requester_id=caller_user_id,
+                blind_mode=review.blind_mode,
+                fmt=fmt,
+            )
+
+    def export_scientific_zip(
+        self,
+        review_id: str,
+        caller_user_id: str,
+        req: export_mod.ExportCenterRequest | dict[str, Any] | None = None,
+    ) -> bytes:
+        review = self.get_review(review_id, caller_user_id)
+        parsed = (
+            req
+            if isinstance(req, export_mod.ExportCenterRequest)
+            else export_mod.ExportCenterRequest.model_validate(req or {})
+        )
+        return export_mod.export_scientific_zip_bytes(
+            self.db,
+            review_id=review_id,
+            requester_id=caller_user_id,
+            blind_mode=review.blind_mode,
+            req=parsed,
+        )
