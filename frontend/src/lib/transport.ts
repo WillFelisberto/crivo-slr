@@ -157,8 +157,9 @@ class TransportClient {
   }
 
   private async _detectAndConnect(): Promise<SurfaceMode> {
+    const isMcpBuild = import.meta.env.VITE_CRIVO_MCP_BUILD === '1';
     const isIframe = typeof window !== 'undefined' && window.parent !== window;
-    if (!isIframe) {
+    if (!isIframe && !isMcpBuild) {
       this.mode = 'web';
       return 'web';
     }
@@ -190,7 +191,7 @@ class TransportClient {
       await Promise.race([
         app.connect(),
         new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('MCP host connect timeout')), 1200)
+          setTimeout(() => reject(new Error('MCP host connect timeout (15s)')), 15000)
         ),
       ]);
       this.mcpApp = app;
@@ -206,8 +207,12 @@ class TransportClient {
         applyHostStyleVariables(ctx.styles.variables);
       }
       return 'mcp';
-    } catch {
+    } catch (err) {
       this.mcpApp = null;
+      if (isMcpBuild) {
+        this.initPromise = null;
+        throw err instanceof Error ? err : new Error(String(err));
+      }
       this.mode = 'web';
       return 'web';
     }

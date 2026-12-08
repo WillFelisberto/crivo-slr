@@ -6,6 +6,9 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 const isMcpBuild = process.env.CRIVO_MCP_BUILD === '1';
 
 export default defineConfig({
+  define: {
+    'import.meta.env.VITE_CRIVO_MCP_BUILD': JSON.stringify(isMcpBuild ? '1' : '0'),
+  },
   plugins: [
     react(),
     tailwindcss(),

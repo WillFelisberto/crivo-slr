@@ -91,6 +91,7 @@ export const App: React.FC = () => {
   });
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('web');
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [user, setUser] = useState<UserPublic | null>(null);
 
   const [reviews, setReviews] = useState<ReviewSummary[]>([]);
@@ -149,75 +150,89 @@ export const App: React.FC = () => {
     []
   );
 
+  const runBoot = useCallback(async () => {
+    setBooting(true);
+    setBootError(null);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const vToken = params.get('verify_token');
+      const iToken = params.get('invite_token');
+      const iEmail = params.get('email');
+
+      if (vToken) {
+        try {
+          const verifiedUser = await transport.verifyEmail(vToken);
+          setGlobalBanner(DICTIONARIES[locale].accountVerificationSuccess);
+          setUser((prev) => (prev && prev.id === verifiedUser.id ? verifiedUser : prev));
+        } catch {
+          // ignore invalid/expired token on boot
+        }
+        try {
+          params.delete('verify_token');
+          const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+        } catch {
+          // ignore inside sandboxed iframe
+        }
+      }
+
+      const sessionUser = await transport.getSessionUser();
+      setSurfaceMode(transport.getMode());
+      if (sessionUser) {
+        if (iToken) {
+          try {
+            await transport.acceptInvitation(iToken);
+          } catch {
+            // ignore if email mismatch or already accepted
+          }
+          try {
+            params.delete('invite_token');
+            params.delete('email');
+            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          } catch {
+            // ignore inside sandboxed iframe
+          }
+        }
+        setUser(sessionUser);
+        await loadReviews();
+
+        const urlReviewId = params.get('review');
+        const urlTab = params.get('tab') as ActiveTab | null;
+        const validTab = urlTab && VALID_TABS.has(urlTab) ? urlTab : 'protocol';
+        if (urlReviewId) {
+          try {
+            const detail = await transport.getReview(urlReviewId);
+            setActiveReview(detail);
+            setActiveTab(validTab);
+          } catch {
+            syncUrlParams(null, 'protocol');
+          }
+        }
+      } else if (iToken) {
+        setInviteToken(iToken);
+        if (iEmail) setInviteEmail(iEmail);
+      }
+    } catch (err) {
+      setBootError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBooting(false);
+    }
+  }, [loadReviews]);
+
   useEffect(() => {
     const offTheme = transport.onHostThemeChange((newTheme) => setTheme(newTheme));
     const offHint = transport.onActiveReviewHint((reviewId) => {
       void openReview(reviewId);
     });
 
-    (async () => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const vToken = params.get('verify_token');
-        const iToken = params.get('invite_token');
-        const iEmail = params.get('email');
-
-        if (vToken) {
-          try {
-            const verifiedUser = await transport.verifyEmail(vToken);
-            setGlobalBanner(DICTIONARIES[locale].accountVerificationSuccess);
-            setUser((prev) => (prev && prev.id === verifiedUser.id ? verifiedUser : prev));
-          } catch {
-            // ignore invalid/expired token on boot
-          }
-          params.delete('verify_token');
-          const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
-          window.history.replaceState({}, '', cleanUrl);
-        }
-
-        const sessionUser = await transport.getSessionUser();
-        setSurfaceMode(transport.getMode());
-        if (sessionUser) {
-          if (iToken) {
-            try {
-              await transport.acceptInvitation(iToken);
-            } catch {
-              // ignore if email mismatch or already accepted
-            }
-            params.delete('invite_token');
-            params.delete('email');
-            const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
-            window.history.replaceState({}, '', cleanUrl);
-          }
-          setUser(sessionUser);
-          await loadReviews();
-
-          const urlReviewId = params.get('review');
-          const urlTab = params.get('tab') as ActiveTab | null;
-          const validTab = urlTab && VALID_TABS.has(urlTab) ? urlTab : 'protocol';
-          if (urlReviewId) {
-            try {
-              const detail = await transport.getReview(urlReviewId);
-              setActiveReview(detail);
-              setActiveTab(validTab);
-            } catch {
-              syncUrlParams(null, 'protocol');
-            }
-          }
-        } else if (iToken) {
-          setInviteToken(iToken);
-          if (iEmail) setInviteEmail(iEmail);
-        }
-      } finally {
-        setBooting(false);
-      }
-    })();
+    void runBoot();
 
     return () => {
       offTheme();
       offHint();
     };
-  }, [loadReviews, openReview]);
+  }, [runBoot, openReview]);
 
   const handleAuthenticated = async (authedUser: UserPublic) => {
     setUser(authedUser);
@@ -238,6 +253,24 @@ export const App: React.FC = () => {
     return (
       <div className="min-h-screen flex items-center justify-center text-sm text-[var(--crivo-text-secondary)]">
         {t.loading}
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="max-w-md rounded-xl border border-rose-500/40 bg-rose-500/10 p-5 space-y-3">
+          <div className="text-sm font-bold text-rose-500">Crivo SLR — Connection Error</div>
+          <p className="text-xs text-[var(--crivo-text-secondary)] break-words">{bootError}</p>
+          <button
+            type="button"
+            onClick={() => void runBoot()}
+            className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 text-xs font-semibold cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
       </div>
     );
   }
