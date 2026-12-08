@@ -285,6 +285,16 @@ class TransportClient {
       throw new Error(textBlock?.text || `Tool '${name}' failed.`);
     }
     if (res.structuredContent !== undefined) {
+      const sc = res.structuredContent as Record<string, unknown>;
+      if (
+        sc !== null &&
+        typeof sc === 'object' &&
+        !Array.isArray(sc) &&
+        'result' in sc &&
+        Object.keys(sc).length === 1
+      ) {
+        return sc.result as T;
+      }
       return res.structuredContent as T;
     }
     const textBlock = res.content?.find((c) => c.type === 'text') as
