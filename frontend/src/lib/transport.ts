@@ -866,6 +866,55 @@ class TransportClient {
     });
   }
 
+  public async importReferenceContent(
+    reviewId: string,
+    content: string,
+    filename: string,
+    sourceName: string,
+    searchQuery: string,
+    autoResolveDuplicates: boolean
+  ): Promise<ImportBatchResult> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_import_reference_content', {
+        review_id: reviewId,
+        content,
+        source_name: sourceName,
+        filename,
+        search_query: searchQuery,
+        run_dedup: true,
+        auto_resolve_duplicates: autoResolveDuplicates,
+      });
+    }
+    const blobFile = new File([content], filename, { type: 'text/plain;charset=utf-8' });
+    return this.importReferenceFile(
+      reviewId,
+      blobFile,
+      sourceName,
+      searchQuery,
+      autoResolveDuplicates
+    );
+  }
+
+  public async importReferencePath(
+    reviewId: string,
+    filePath: string,
+    sourceName: string,
+    searchQuery: string,
+    autoResolveDuplicates: boolean
+  ): Promise<ImportBatchResult> {
+    if (this.mode !== 'mcp') {
+      throw new Error('Local path import is only available in the Antigravity MCP App.');
+    }
+    return this.mcpCall('app_import_reference_path', {
+      review_id: reviewId,
+      file_path: filePath,
+      source_name: sourceName,
+      search_query: searchQuery,
+      run_dedup: true,
+      auto_resolve_duplicates: autoResolveDuplicates,
+    });
+  }
+
   public async runSnowballing(
     reviewId: string,
     direction: SnowballDirection

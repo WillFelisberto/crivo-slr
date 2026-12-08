@@ -656,6 +656,26 @@ def create_mcp_server(
         ).model_dump()
 
     @mcp.tool(meta=APP_ONLY_META)
+    def app_import_reference_path(
+        review_id: str,
+        file_path: str,
+        source_name: str,
+        search_query: str = "",
+        run_dedup: bool = True,
+        auto_resolve_duplicates: bool = False,
+    ) -> dict[str, Any]:
+        cleaned = (file_path or "").strip().strip('"').strip("'")
+        return service.import_reference_file(
+            review_id,
+            owner.id,
+            file_path=cleaned,
+            source_name=source_name,
+            search_query=search_query,
+            run_dedup=run_dedup,
+            auto_resolve_duplicates=auto_resolve_duplicates,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
     def app_list_batches(
         review_id: str, include_deleted: bool = False
     ) -> list[dict[str, Any]]:

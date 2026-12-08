@@ -41,7 +41,14 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 }) => {
   const canImport = hasReviewPermission(review.my_role, 'import_and_curate');
 
+  const isMcpMode = transport.getMode() === 'mcp';
+  const [importMode, setImportMode] = useState<'file' | 'paste' | 'path'>(() =>
+    transport.getMode() === 'mcp' ? 'path' : 'file'
+  );
   const [file, setFile] = useState<File | null>(null);
+  const [pasteContent, setPasteContent] = useState('');
+  const [pasteFormat, setPasteFormat] = useState('.ris');
+  const [localPath, setLocalPath] = useState('');
   const [sourceName, setSourceName] = useState('PubMed');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoResolveOnImport, setAutoResolveOnImport] = useState(false);
@@ -86,24 +93,46 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file) return;
+    if (importMode === 'file' && !file) return;
+    if (importMode === 'paste' && !pasteContent.trim()) return;
+    if (importMode === 'path' && !localPath.trim()) return;
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const res = await transport.importReferenceFile(
-        review.id,
-        file,
-        sourceName,
-        searchQuery,
-        autoResolveOnImport
-      );
+      const res =
+        importMode === 'path'
+          ? await transport.importReferencePath(
+              review.id,
+              localPath.trim(),
+              sourceName,
+              searchQuery,
+              autoResolveOnImport
+            )
+          : importMode === 'paste'
+            ? await transport.importReferenceContent(
+                review.id,
+                pasteContent,
+                `pasted${pasteFormat}`,
+                sourceName,
+                searchQuery,
+                autoResolveOnImport
+              )
+            : await transport.importReferenceFile(
+                review.id,
+                file!,
+                sourceName,
+                searchQuery,
+                autoResolveOnImport
+              );
       setNotice(
         `${t.impSuccess} (+${res.imported_count} records, ${
           res.deduplication?.pending_duplicates_count ?? 0
         } pending duplicates)`
       );
       setFile(null);
+      setPasteContent('');
+      setLocalPath('');
       await loadData();
       await onReviewChanged();
     } catch (err) {
@@ -308,23 +337,110 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
           onSubmit={handleUpload}
           className="rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4"
         >
-          <div className="flex items-center gap-2">
-            <Upload className="w-4 h-4 text-emerald-500" />
-            <h3 className="font-semibold text-sm">{t.impTitle}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Upload className="w-4 h-4 text-emerald-500" />
+              <h3 className="font-semibold text-sm">{t.impTitle}</h3>
+            </div>
+            <div className="flex gap-1 text-[11px]">
+              {isMcpMode && (
+                <button
+                  type="button"
+                  onClick={() => setImportMode('path')}
+                  className={`px-2.5 py-1 rounded-md border font-semibold cursor-pointer ${
+                    importMode === 'path'
+                      ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                      : 'border-[var(--crivo-border)]'
+                  }`}
+                >
+                  {t.impModePath}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setImportMode('paste')}
+                className={`px-2.5 py-1 rounded-md border font-semibold cursor-pointer ${
+                  importMode === 'paste'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    : 'border-[var(--crivo-border)]'
+                }`}
+              >
+                {t.impModePaste}
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMode('file')}
+                className={`px-2.5 py-1 rounded-md border font-semibold cursor-pointer ${
+                  importMode === 'file'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    : 'border-[var(--crivo-border)]'
+                }`}
+              >
+                {t.impModeFile}
+              </button>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
-              {t.impFileLabel}
-            </label>
-            <input
-              type="file"
-              disabled={!canImport}
-              accept=".ris,.bib,.bibtex,.enw,.ciw,.nbib,.medline,.csv,.tsv,.xml"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-500"
-            />
-          </div>
+          {importMode === 'file' && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.impFileLabel}
+              </label>
+              <input
+                type="file"
+                disabled={!canImport}
+                accept=".ris,.bib,.bibtex,.enw,.ciw,.nbib,.medline,.csv,.tsv,.xml"
+                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                className="w-full text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-emerald-500"
+              />
+            </div>
+          )}
+
+          {importMode === 'path' && (
+            <div>
+              <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
+                {t.impFileLabel}
+              </label>
+              <input
+                type="text"
+                disabled={!canImport}
+                value={localPath}
+                onChange={(e) => setLocalPath(e.target.value)}
+                placeholder={t.impPathPlaceholder}
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs font-mono"
+              />
+            </div>
+          )}
+
+          {importMode === 'paste' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[var(--crivo-text-secondary)]">
+                  {t.impFileLabel}
+                </label>
+                <select
+                  value={pasteFormat}
+                  onChange={(e) => setPasteFormat(e.target.value)}
+                  className="rounded border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-2 py-1 text-xs font-mono"
+                >
+                  <option value=".ris">.ris</option>
+                  <option value=".bib">.bib</option>
+                  <option value=".csv">.csv</option>
+                  <option value=".enw">.enw</option>
+                  <option value=".nbib">.nbib</option>
+                  <option value=".xml">.xml</option>
+                </select>
+              </div>
+              <textarea
+                rows={4}
+                disabled={!canImport}
+                value={pasteContent}
+                onChange={(e) => setPasteContent(e.target.value)}
+                placeholder={t.impPastePlaceholder}
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 text-xs font-mono"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-[var(--crivo-text-secondary)] mb-1">
@@ -367,7 +483,13 @@ export const ImportDedupTab: React.FC<ImportDedupTabProps> = ({
 
           <button
             type="submit"
-            disabled={!canImport || !file || busy}
+            disabled={
+              !canImport ||
+              busy ||
+              (importMode === 'file' && !file) ||
+              (importMode === 'paste' && !pasteContent.trim()) ||
+              (importMode === 'path' && !localPath.trim())
+            }
             className="w-full rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2 text-xs font-semibold cursor-pointer"
           >
             {busy ? t.loading : t.impUploadBtn}

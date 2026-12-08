@@ -228,3 +228,19 @@ async def test_export_zip_job_download_and_mcp_history_user_filter(audit_env) ->
         {"review_id": rev.id, "user_id": peer.id},
     )
     assert res is not None
+
+    # MCP app_import_reference_path imports directly from disk for sandboxed plugin iframe
+    ris_file = settings.data_dir / "sample.ris"
+    ris_file.write_text(
+        "TY  - JOUR\nTI  - Disk Path Import Test\nPY  - 2026\nER  - \n",
+        encoding="utf-8",
+    )
+    imp_res = await mcp.call_tool(
+        "app_import_reference_path",
+        {
+            "review_id": rev.id,
+            "file_path": f'"{ris_file}"',
+            "source_name": "LocalRIS",
+        },
+    )
+    assert imp_res is not None

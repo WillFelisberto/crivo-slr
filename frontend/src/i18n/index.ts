@@ -122,6 +122,11 @@ export interface Dictionary {
   // Import & Dedup Tab
   impTitle: string;
   impFileLabel: string;
+  impModeFile: string;
+  impModePaste: string;
+  impModePath: string;
+  impPastePlaceholder: string;
+  impPathPlaceholder: string;
   impSourceLabel: string;
   impQueryLabel: string;
   impAutoResolveCheck: string;
@@ -563,6 +568,11 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoNoTeamManageHint: 'Apenas Owner ou Review Admin podem gerenciar membros da revisão.',
     impTitle: 'Importar Referências Bibliográficas',
     impFileLabel: 'Arquivo (.ris, .bib, .enw, .nbib, .csv, .tsv, .xml)',
+    impModeFile: 'Arquivo',
+    impModePaste: 'Colar Texto',
+    impModePath: 'Caminho Local',
+    impPastePlaceholder: 'Cole aqui o conteúdo .ris, .bib, .csv, .enw, .nbib ou .xml…',
+    impPathPlaceholder: 'C:\\Users\\...\\referencias.ris',
     impSourceLabel: 'Base / Fonte (ex.: PubMed, Scopus, IEEE)',
     impQueryLabel: 'String de Busca Exata (para Apêndice PRISMA-S)',
     impAutoResolveCheck: 'Auto-resolver duplicatas exatas (>= 98% ou mesmo DOI) na importação',
@@ -989,6 +999,11 @@ export const DICTIONARIES: Record<Locale, Dictionary> = {
     protoNoTeamManageHint: 'Only an Owner or Review Admin can manage review members.',
     impTitle: 'Import Bibliographic References',
     impFileLabel: 'File (.ris, .bib, .enw, .nbib, .csv, .tsv, .xml)',
+    impModeFile: 'File',
+    impModePaste: 'Paste Content',
+    impModePath: 'Local Path',
+    impPastePlaceholder: 'Paste .ris, .bib, .csv, .enw, .nbib, or .xml content here…',
+    impPathPlaceholder: 'C:\\Users\\...\\references.ris',
     impSourceLabel: 'Database / Source (e.g., PubMed, Scopus, IEEE)',
     impQueryLabel: 'Exact Search String (for PRISMA-S Appendix)',
     impAutoResolveCheck: 'Auto-resolve exact duplicates (>= 98% or same DOI) on import',
