@@ -557,6 +557,34 @@ def create_mcp_server(
         return {"deleted": True}
 
     @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_backup_path(
+        file_path: str,
+        title_override: str | None = None,
+    ) -> dict[str, Any]:
+        cleaned = (file_path or "").strip().strip('"').strip("'")
+        if not cleaned:
+            raise ValueError("file_path is required.")
+        p = Path(cleaned).expanduser().resolve()
+        if not p.is_file():
+            raise FileNotFoundError(f"Backup file not found: {p}")
+        return service.restore_review_backup(
+            owner.id,
+            raw_bytes=p.read_bytes(),
+            title_override=title_override.strip() if title_override else None,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
+    def app_restore_backup_content(
+        content: str,
+        title_override: str | None = None,
+    ) -> dict[str, Any]:
+        return service.restore_review_backup(
+            owner.id,
+            raw_bytes=content.encode("utf-8"),
+            title_override=title_override.strip() if title_override else None,
+        ).model_dump()
+
+    @mcp.tool(meta=APP_ONLY_META)
     def app_update_protocol(review_id: str, payload: dict[str, Any]) -> dict[str, Any]:
         req = ProtocolUpdateRequest.model_validate(payload)
         return service.update_protocol(review_id, owner.id, req).model_dump()

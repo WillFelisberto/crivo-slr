@@ -1023,7 +1023,11 @@ class TransportClient {
     titleOverride?: string
   ): Promise<ReviewBackupSummary> {
     if (this.mode === 'mcp') {
-      throw new Error('Backup restore is available via the Web/Docker interface.');
+      const content = await file.text();
+      return this.mcpCall('app_restore_backup_content', {
+        content,
+        title_override: titleOverride?.trim() || null,
+      });
     }
     const fd = new FormData();
     fd.append('file', file);
@@ -1031,6 +1035,33 @@ class TransportClient {
       fd.append('title_override', titleOverride.trim());
     }
     return this.http('/api/reviews/restore', { method: 'POST', body: fd });
+  }
+
+  public async restoreBackupFromPath(
+    filePath: string,
+    titleOverride?: string
+  ): Promise<ReviewBackupSummary> {
+    if (this.mode !== 'mcp') {
+      throw new Error('Local path restore is only available in the Antigravity MCP App.');
+    }
+    return this.mcpCall('app_restore_backup_path', {
+      file_path: filePath,
+      title_override: titleOverride?.trim() || null,
+    });
+  }
+
+  public async restoreBackupFromContent(
+    content: string,
+    titleOverride?: string
+  ): Promise<ReviewBackupSummary> {
+    if (this.mode === 'mcp') {
+      return this.mcpCall('app_restore_backup_content', {
+        content,
+        title_override: titleOverride?.trim() || null,
+      });
+    }
+    const f = new File([content], 'backup.crivo.json', { type: 'application/json' });
+    return this.restoreBackupFile(f, titleOverride);
   }
 
   // ---------------------------------------------------------------------------

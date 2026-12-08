@@ -48,6 +48,10 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const [restoreTitle, setRestoreTitle] = useState('');
+  const [showMcpRestoreModal, setShowMcpRestoreModal] = useState(false);
+  const [mcpRestoreMode, setMcpRestoreMode] = useState<'path' | 'paste'>('path');
+  const [mcpRestorePath, setMcpRestorePath] = useState('');
+  const [mcpRestoreContent, setMcpRestoreContent] = useState('');
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState<ReviewSummary | null>(null);
   const [confirmTitleInput, setConfirmTitleInput] = useState('');
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
@@ -188,7 +192,7 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {surfaceMode === 'web' && (
+          {surfaceMode === 'web' ? (
             <>
               <input
                 type="text"
@@ -214,6 +218,16 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
                 {t.dashRestoreBackup}
               </button>
             </>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setShowMcpRestoreModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] px-3 py-2 text-xs font-medium hover:border-emerald-500 transition-colors cursor-pointer"
+            >
+              <ArchiveRestore className="w-4 h-4 text-emerald-500" />
+              {t.dashRestoreBackup}
+            </button>
           )}
           {savedWizardDraft && (
             <button
@@ -234,6 +248,119 @@ export const ReviewDashboard: React.FC<ReviewDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {showMcpRestoreModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              setError(null);
+              setStatusMsg(null);
+              try {
+                const summary =
+                  mcpRestoreMode === 'path'
+                    ? await transport.restoreBackupFromPath(mcpRestorePath, restoreTitle)
+                    : await transport.restoreBackupFromContent(mcpRestoreContent, restoreTitle);
+                setShowMcpRestoreModal(false);
+                setMcpRestorePath('');
+                setMcpRestoreContent('');
+                setRestoreTitle('');
+                setStatusMsg(
+                  `Restored "${summary.title}" (${summary.articles_restored} articles, ${summary.pdfs_restored} PDFs).`
+                );
+                await onRefresh();
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Backup restore failed.');
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="w-full max-w-lg rounded-xl border border-[var(--crivo-border)] bg-[var(--crivo-bg-secondary)] p-5 space-y-4 text-xs shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm">{t.dashRestoreBackup}</h3>
+              <button
+                type="button"
+                onClick={() => setShowMcpRestoreModal(false)}
+                className="text-[var(--crivo-text-tertiary)] hover:text-[var(--crivo-text-primary)] cursor-pointer"
+              >
+                {t.close}
+              </button>
+            </div>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setMcpRestoreMode('path')}
+                className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
+                  mcpRestoreMode === 'path'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    : 'border-[var(--crivo-border)]'
+                }`}
+              >
+                {t.impModePath}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMcpRestoreMode('paste')}
+                className={`px-2.5 py-1 rounded border font-semibold cursor-pointer ${
+                  mcpRestoreMode === 'paste'
+                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                    : 'border-[var(--crivo-border)]'
+                }`}
+              >
+                {t.impModePaste}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={restoreTitle}
+              onChange={(e) => setRestoreTitle(e.target.value)}
+              placeholder={t.dashRestoreTitleOverride}
+              className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2"
+            />
+            {mcpRestoreMode === 'path' ? (
+              <input
+                type="text"
+                required
+                value={mcpRestorePath}
+                onChange={(e) => setMcpRestorePath(e.target.value)}
+                placeholder="C:\\Users\\...\\crivo_backup.zip ou .crivo.json"
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 font-mono"
+              />
+            ) : (
+              <textarea
+                rows={5}
+                required
+                value={mcpRestoreContent}
+                onChange={(e) => setMcpRestoreContent(e.target.value)}
+                placeholder="Cole aqui o conteúdo do arquivo .crivo.json…"
+                className="w-full rounded-lg border border-[var(--crivo-border)] bg-[var(--crivo-bg-primary)] px-3 py-2 font-mono"
+              />
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowMcpRestoreModal(false)}
+                className="rounded-lg border border-[var(--crivo-border)] px-3 py-1.5 cursor-pointer"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-1.5 font-semibold cursor-pointer"
+              >
+                {busy ? t.loading : t.dashRestoreBackup}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {showWizard && (
         <ReviewSetupWizard
